@@ -15,6 +15,9 @@ Bot de proteção para Discord: **anti-raid**, **backup** e **restauração** da
 | Alterações suspeitas de permissões | Overwrites e cargos; permissão crítica (Administrador, Gerenciar servidor/cargos/webhooks) concedida é **revertida na hora** |
 | Mensagens repetitivas e spam | Flood, mensagens idênticas, menções em massa, mesma mensagem de várias contas, spam por webhook |
 | Banimentos/expulsões em massa | Por pessoa |
+| Criação de webhooks em massa | Por pessoa; os webhooks criados são apagados |
+| Bot adicionado por quem não é confiável | Expulso na hora (bots de "nuke" entram assim) |
+| Links de golpe | Apaga links que imitam Discord, Nitro ou Steam (`dlscord-nitro.gift`, `discrod.com`…) e castiga quem enviou; opcionalmente bloqueia convites de outros servidores |
 
 Quando identifica um ataque:
 1. **Ativa o modo de emergência** (se `lockdown_automatico` estiver ligado).
@@ -32,7 +35,7 @@ Faz backup automático a cada 24h (configurável) e guarda os 10 mais recentes. 
 
 ### 3. Restauração
 `/backup restore` recria categorias, canais e cargos excluídos, corrige permissões e overwrites, recoloca os canais nas categorias e reorganiza a hierarquia de cargos quando possível.
-Antes de mexer em qualquer coisa, mostra **uma prévia e pede confirmação** com botão. Com `remover_extras:True`, também apaga canais e cargos que não existem no backup (por exemplo, os criados pela raid). A prévia lista o que será apagado.
+Antes de mexer em qualquer coisa, mostra **uma prévia e pede confirmação** com botão. Com `remover_extras:True`, também apaga canais e cargos que não existem no backup (por exemplo, os criados pela raid). A prévia lista o que será apagado. Antes de começar, o bot **salva um backup do estado atual**: se o resultado não ficar bom, é só restaurar esse backup.
 
 ## Comandos
 Todos exigem **Administrador**.

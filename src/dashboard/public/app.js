@@ -20,6 +20,7 @@
     entradas: 'Detecta raids pela quantidade de pessoas entrando ao mesmo tempo e pela idade das contas.',
     protecao: 'Limites por pessoa. Quem passar de um deles dentro da janela de tempo é tratado como ataque (nuke).',
     spam: 'Flood, mensagens repetidas e menções em massa. Quem tem “Gerenciar mensagens” é ignorado.',
+    links: 'Apaga links de golpe que imitam Discord, Nitro e Steam e, se quiser, convites para outros servidores.',
     backup: 'O bot salva a estrutura sozinho de tempos em tempos. Backups manuais nunca são apagados automaticamente.',
   };
   const SEV = { low: 'Baixa', medium: 'Média', high: 'Alta', critical: 'Crítica' };
@@ -620,7 +621,7 @@
         group('Cargos a recriar', p.missingRoles, '@'),
         group('Categorias a recriar', p.missingCategories),
         group('Canais a recriar', p.missingChannels, '#'),
-        el('div', { class: 'hint' }, 'Também são ajustados: permissões dos cargos e do @everyone, overwrites de cada canal, canais nas categorias certas, ordem dos canais e hierarquia dos cargos (quando possível).'),
+        el('div', { class: 'hint' }, 'Também são ajustados: permissões dos cargos e do @everyone, overwrites de cada canal, canais nas categorias certas, ordem dos canais e hierarquia dos cargos (quando possível). Antes de começar, o bot salva um backup do estado atual, para você poder desfazer.'),
         el('label', { class: 'check-row' },
           el('input', { type: 'checkbox', checked: removeExtras, onchange: (e) => { removeExtras = e.target.checked; load(); } }),
           el('span', {}, el('strong', {}, 'Apagar o que não está no backup'), el('small', {}, 'Canais e cargos criados depois do backup, como os de uma raid.'))),

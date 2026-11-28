@@ -236,6 +236,7 @@ async function securityStatus(interaction) {
           `Emergência automática: **${config.autoLockdown ? 'sim' : 'não'}**`,
           `Contra o responsável: **${ACTION_CHOICES.executor.find((c) => c.value === config.executorAction)?.name}**`,
           `Desfazer criações: **${config.undoCreations ? 'sim' : 'não'}** • reverter permissões: **${config.revertDangerousPerms ? 'sim' : 'não'}**`,
+          `Bots de não confiáveis: **${config.blockBotAdds ? 'expulsos' : 'permitidos'}** • links de golpe: **${config.blockScamLinks ? 'bloqueados' : 'permitidos'}** • convites: **${config.blockInvites ? 'bloqueados' : 'permitidos'}**`,
           `Alertas em: ${config.logChannelId ? `<#${config.logChannelId}>` : '*DM do dono (configure um canal de logs)*'}${config.alertRoleId ? ` marcando <@&${config.alertRoleId}>` : ''}`,
           `Usuários confiáveis: **${config.trustedUserIds.length}**`,
         ].join('\n'),
@@ -517,6 +518,7 @@ async function backupRestore(interaction) {
       ui.field(`📁 Categorias a recriar (${plan.missingCategories.length})`, namesPreview(plan.missingCategories, (c) => c.name)),
       ui.field(`💬 Canais a recriar (${plan.missingChannels.length})`, namesPreview(plan.missingChannels, (c) => `#${c.name}`)),
       ui.field('🔧 Também será ajustado', 'Permissões dos cargos e do @everyone • overwrites de cada canal • canais dentro das categorias certas • ordem dos canais • hierarquia dos cargos (quando possível)'),
+      ui.field('🛟 Dá para desfazer', 'Antes de começar, o bot salva automaticamente um backup do estado atual. Se o resultado não ficar bom, é só restaurar esse backup.'),
     );
   if (removeExtras) {
     embed.addFields(

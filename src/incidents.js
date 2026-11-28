@@ -67,6 +67,30 @@ const INCIDENT_INFO = {
     meaning: 'Uma pessoa baniu ou expulsou muitos membros em pouco tempo. Isso é típico de conta de staff comprometida.',
     next: ['Confira a lista de banidos em **Configurações → Banimentos** e desfaça os indevidos', 'Revise quem tem permissão de banir e expulsar'],
   },
+  bot_add: {
+    emoji: '🤖',
+    label: 'Bot adicionado sem autorização',
+    meaning: 'Alguém que não está na lista de confiáveis adicionou um bot ao servidor. Bots de "nuke" entram assim, com permissão de administrador, para apagar tudo em segundos.',
+    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em `/security config confiaveis` (ou o próprio bot) e convide-o de novo'],
+  },
+  webhook_create: {
+    emoji: '🪝',
+    label: 'Criação de webhooks em massa',
+    meaning: 'Uma pessoa criou vários webhooks em pouco tempo. Webhooks enviam mensagens sem precisar de conta e são muito usados para spam em massa.',
+    next: ['Revise os webhooks em **Configurações do servidor → Integrações**', 'Revise quem tem a permissão **Gerenciar webhooks**'],
+  },
+  scam_link: {
+    emoji: '🎣',
+    label: 'Link de golpe bloqueado',
+    meaning: 'Uma mensagem com link que imita Discord, Nitro ou Steam foi apagada. Esses links roubam contas; quem envia normalmente teve a própria conta invadida.',
+    next: ['Avise o membro para trocar a senha e ativar a autenticação em 2 fatores', 'Se o link era legítimo, desative em `/security config links bloquear_golpes:False`'],
+  },
+  invite_link: {
+    emoji: '✉️',
+    label: 'Convite de outro servidor bloqueado',
+    meaning: 'Um membro comum enviou convite para outro servidor e a mensagem foi apagada, conforme a configuração de links.',
+    next: [],
+  },
   spam: {
     emoji: '💬',
     label: 'Spam detectado',

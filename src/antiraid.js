@@ -178,6 +178,7 @@ const KIND_INFO = {
   role_delete: { limitKey: 'roleDeleteLimit', noun: 'exclusões de cargo' },
   perm_change: { limitKey: 'permChangeLimit', noun: 'alterações de permissão' },
   ban_kick: { limitKey: 'banKickLimit', noun: 'banimentos/expulsões' },
+  webhook_create: { limitKey: 'webhookCreateLimit', noun: 'criações de webhook' },
 };
 
 function targetLabel(entry) {
@@ -205,6 +206,10 @@ async function onAuditLogEntry(entry, guild) {
     case A.MemberBanAdd:
     case A.MemberKick:
       return track(guild, executorId, 'ban_kick', entry);
+    case A.WebhookCreate:
+      return track(guild, executorId, 'webhook_create', entry);
+    case A.BotAdd:
+      return handleBotAdd(guild, executorId, entry);
     case A.ChannelOverwriteCreate:
     case A.ChannelOverwriteUpdate:
     case A.ChannelOverwriteDelete:
@@ -234,7 +239,7 @@ async function track(guild, executorId, kind, entry) {
 
   // Já contido há pouco: só desfaz a criação nova, sem novo alerta.
   if (onCooldown(`nuke:${guild.id}:${executorId}`, 30_000)) {
-    if (config.undoCreations) await undoCreation(guild, kind, entry.targetId).catch(() => {});
+    if (config.undoCreations && CREATION_KINDS.has(kind)) await undoCreation(guild, kind, entry.targetId).catch(() => {});
     return;
   }
   clearBucket(key);
@@ -242,7 +247,7 @@ async function track(guild, executorId, kind, entry) {
   const reason = `${BOT_NAME}: ${events.length} ${info.noun} em ${config.actionWindowSec}s`;
   const containment = async () => {
     const actions = [await punishExecutor(guild, executorId, config.executorAction, reason)];
-    if (config.undoCreations && (kind === 'channel_create' || kind === 'role_create')) {
+    if (config.undoCreations && CREATION_KINDS.has(kind)) {
       const results = await runPool(events, 4, (e) => undoCreation(guild, kind, e.targetId));
       actions.push(`${results.filter((r) => r.ok && r.value).length}/${events.length} itens criados pelo responsável foram apagados`);
     }
@@ -261,8 +266,16 @@ async function track(guild, executorId, kind, entry) {
   });
 }
 
+const CREATION_KINDS = new Set(['channel_create', 'role_create', 'webhook_create']);
+
 async function undoCreation(guild, kind, targetId) {
   const reason = `${BOT_NAME}: desfazendo criação em massa`;
+  if (kind === 'webhook_create') {
+    const hooks = await guild.fetchWebhooks().catch(() => null);
+    const hook = hooks?.get(targetId);
+    if (hook) return Boolean(await hook.delete(reason));
+    return false;
+  }
   if (kind === 'channel_create') {
     const ch = guild.channels.cache.get(targetId);
     if (ch?.deletable) return Boolean(await ch.delete(reason));
@@ -374,6 +387,162 @@ async function checkMemberRoleGrant(guild, executorId, entry, added) {
   );
 }
 
+/** Bot adicionado por alguém fora da lista de confiáveis: expulsa na hora. */
+async function handleBotAdd(guild, executorId, entry) {
+  const { config } = getGuildState(guild.id);
+  if (!config.blockBotAdds) return;
+  const botId = entry.targetId;
+  if (config.trustedUserIds.includes(botId)) return;
+  const member = await guild.members.fetch(botId).catch(() => null);
+  const name = member?.user.tag || entry.target?.tag || entry.target?.username || botId;
+  const actions = [];
+  if (!member) actions.push('O bot já tinha saído do servidor');
+  else if (!member.kickable) actions.push('Não consegui expulsar o bot (o cargo dele está acima do meu)');
+  else {
+    await member
+      .kick(`${BOT_NAME}: bot adicionado por usuário não confiável`)
+      .then(() => actions.push('Bot expulso'))
+      .catch((e) => actions.push(`Falha ao expulsar o bot: ${errMsg(e)}`));
+  }
+  await report(
+    guild,
+    {
+      type: 'bot_add',
+      severity: 'high',
+      summary: `<@${executorId}> adicionou o bot **${name}** (\`${botId}\`) sem estar na lista de confiáveis.`,
+      executorId,
+      actions,
+    },
+    { ping: true },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Links de golpe e convites
+// ---------------------------------------------------------------------------
+
+/** Domínios oficiais que nunca são tratados como golpe. */
+const OFFICIAL_DOMAINS = [
+  'discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.media', 'discord.new', 'discord.gift', 'discord.co',
+  'discordstatus.com', 'dis.gd', 'steampowered.com', 'steamcommunity.com', 'steamstatic.com', 'steamdeck.com', 'steam.tv',
+];
+const URL_RE = /\bhttps?:\/\/([^\s/<>"'?#]+)/gi;
+const INVITE_RE = /(?:discord(?:app)?\.com\/invite|discord\.gg|dsc\.gg)\/([\w-]{2,32})/i;
+
+const isOfficial = (host) => OFFICIAL_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
+
+/** Troca letras/números parecidos (0→o, 1→l, rn→m…) para pegar imitações como "dlscord" ou "disc0rd". */
+function deconfuse(host) {
+  return host
+    .toLowerCase()
+    .replace(/rn/g, 'm')
+    .replace(/0/g, 'o')
+    .replace(/[1!|]/g, 'l')
+    .replace(/3/g, 'e')
+    .replace(/[4@]/g, 'a')
+    .replace(/[5$]/g, 's')
+    .replace(/7/g, 't')
+    .replace(/[^a-z.-]/g, '');
+}
+
+/** Distância de edição até `max`, contando troca de letras vizinhas ("discrod", "dicsord"…). */
+function closeTo(word, target, max) {
+  if (word === target || Math.abs(word.length - target.length) > max) return false;
+  const dp = Array.from({ length: word.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= target.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= word.length; i++) {
+    for (let j = 1; j <= target.length; j++) {
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (word[i - 1] === target[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && word[i - 1] === target[j - 2] && word[i - 2] === target[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return dp[word.length][target.length] <= max;
+}
+
+/** Palavras que, junto com "discord" num domínio não oficial, indicam golpe. */
+const BAIT = ['nitro', 'gift', 'free', 'promo', 'claim', 'login', 'verify', 'airdrop', 'giveaway', 'drop', 'app', 'auth', 'secur', 'support', 'boost'];
+const TYPO_TARGETS = ['discord', 'discordapp', 'steamcommunity', 'steampowered'];
+
+/** Devolve o domínio suspeito encontrado no texto, ou null. */
+function findScamHost(content) {
+  for (const m of String(content).matchAll(URL_RE)) {
+    const host = m[1].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '');
+    if (isOfficial(host)) continue;
+    const plain = deconfuse(host);
+    const flat = plain.replace(/[.-]/g, '');
+    const disguised = plain !== host.replace(/[^a-z.-]/g, ''); // usou 0→o, 1→l etc.
+    // Marcas que golpistas imitam e que não aparecem em sites legítimos de terceiros.
+    if (['nitro', 'steamcommunity', 'steampowered', 'steamgift', 'steamtrade'].some((b) => flat.includes(b))) return host;
+    // "discord" num domínio não oficial: golpe se estiver disfarçado ou vier com isca (gift, login, app…).
+    if (flat.includes('discord') && (disguised || BAIT.some((w) => flat.replace('discord', '').includes(w)))) return host;
+    // Erros de digitação de propósito: "dlscord", "discrod", "steamcommunlty".
+    const labels = plain.split(/[.-]/).filter((l) => l.length >= 6);
+    if (labels.some((l) => TYPO_TARGETS.some((t) => closeTo(l, t, t.length >= 10 ? 2 : 1)))) return host;
+  }
+  return null;
+}
+
+/** Verifica links da mensagem. Devolve true se a mensagem foi apagada. */
+async function checkLinks(message, member) {
+  const guild = message.guild;
+  const { config } = getGuildState(guild.id);
+  const content = message.content || '';
+  if (!/https?:\/\/|discord\.gg|dsc\.gg|discord(app)?\.com\/invite/i.test(content)) return false;
+
+  let type = null;
+  let found = null;
+  if (config.blockScamLinks) {
+    found = findScamHost(content);
+    if (found) type = 'scam_link';
+  }
+  if (!type && config.blockInvites) {
+    const inv = content.match(INVITE_RE);
+    if (inv && inv[1].toLowerCase() !== (guild.vanityURLCode || '').toLowerCase()) {
+      const invite = await message.client.fetchInvite(inv[1]).catch(() => null);
+      if (!invite || invite.guild?.id !== guild.id) {
+        type = 'invite_link';
+        found = inv[0];
+      }
+    }
+  }
+  if (!type) return false;
+
+  const actions = [];
+  await message
+    .delete()
+    .then(() => actions.push('Mensagem apagada'))
+    .catch((e) => actions.push(`Falha ao apagar a mensagem: ${errMsg(e)}`));
+
+  const isScam = type === 'scam_link';
+  if (isScam && config.linkTimeoutMin > 0 && member?.moderatable) {
+    await member
+      .timeout(config.linkTimeoutMin * 60_000, `${BOT_NAME}: link de golpe`)
+      .then(() => actions.push(`Castigo de ${config.linkTimeoutMin} min aplicado`))
+      .catch((e) => actions.push(`Falha ao aplicar castigo: ${errMsg(e)}`));
+  }
+
+  const dm = ui
+    .base(isScam ? COLORS.danger : COLORS.warn)
+    .setTitle(isScam ? '🎣 Sua mensagem foi apagada: link de golpe' : '✉️ Sua mensagem foi apagada: convite')
+    .setDescription(
+      isScam
+        ? `Você enviou em **${guild.name}** um link que imita Discord/Nitro/Steam (\`${found}\`). Links assim roubam contas.\n\n**Se não foi você quem mandou, sua conta provavelmente foi invadida:** troque a senha agora e ative a autenticação em 2 fatores (Configurações → Minha conta).`
+        : `**${guild.name}** não permite convites para outros servidores. A mensagem foi apagada; você pode continuar conversando normalmente.`,
+    );
+  Promise.resolve()
+    .then(() => message.author.send({ embeds: [dm] }))
+    .catch(() => {});
+
+  const summary = `<@${message.author.id}> enviou ${isScam ? 'um link de golpe' : 'um convite de outro servidor'} em <#${message.channelId}>: \`${found}\``;
+  const data = { type, severity: isScam ? 'medium' : 'low', summary, executorId: message.author.id, actions };
+  // Limita alertas para não inundar o canal de logs numa onda de golpes.
+  if (hit(`linkalerts:${guild.id}`, 60_000).length > 5) addIncident(guild, data);
+  else await report(guild, data);
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Spam
 // ---------------------------------------------------------------------------
@@ -394,6 +563,8 @@ async function onMessage(message) {
     if (isExempt(guild, message.author.id)) return;
     if (message.member?.permissions.any(STAFF_BITS)) return;
   }
+
+  if (!isWebhook && (await checkLinks(message, message.member))) return;
 
   const who = isWebhook ? `wh:${message.webhookId}` : message.author.id;
   const now = Date.now();
@@ -498,4 +669,4 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
   else await report(guild, { type: 'spam', severity: 'medium', summary, executorId, actions });
 }
 
-module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, triggerEmergency };
+module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, triggerEmergency, findScamHost };

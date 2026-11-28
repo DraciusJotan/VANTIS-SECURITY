@@ -34,6 +34,13 @@ const DEFAULT_CONFIG = {
   executorAction: 'strip', // none | strip | kick | ban
   undoCreations: true,
   revertDangerousPerms: true,
+  blockBotAdds: true,
+  webhookCreateLimit: 3,
+
+  // Links
+  blockScamLinks: true,
+  blockInvites: false,
+  linkTimeoutMin: 60,
 
   // Spam
   spamMessages: 7,
@@ -106,6 +113,17 @@ const CONFIG_SPEC = {
       { opt: 'banimentos', key: 'banKickLimit', type: 'int', min: 1, max: 100, label: 'Banimentos/expulsões', help: 'Quantos banimentos/expulsões uma pessoa pode fazer dentro da janela.' },
       { opt: 'desfazer_criacoes', key: 'undoCreations', type: 'bool', label: 'Apagar canais/cargos criados pelo atacante', help: 'Apaga automaticamente os canais e cargos criados por quem passou do limite.' },
       { opt: 'reverter_permissoes', key: 'revertDangerousPerms', type: 'bool', label: 'Reverter permissões perigosas concedidas', help: 'Desfaz na hora quando alguém não confiável concede Administrador ou permissões críticas.' },
+      { opt: 'bloquear_bots', key: 'blockBotAdds', type: 'bool', label: 'Expulsar bots adicionados por não confiáveis', help: 'Se alguém fora da lista de confiáveis adicionar um bot, ele é expulso na hora. Bots de nuke costumam entrar assim.' },
+      { opt: 'criacao_webhooks', key: 'webhookCreateLimit', type: 'int', min: 1, max: 50, label: 'Criações de webhook', help: 'Quantos webhooks uma pessoa pode criar dentro da janela. Webhooks em massa são usados para spam.' },
+    ],
+  },
+  links: {
+    title: 'Links',
+    description: 'Links de golpe (phishing) e convites de outros servidores',
+    options: [
+      { opt: 'bloquear_golpes', key: 'blockScamLinks', type: 'bool', label: 'Bloquear links de golpe', help: 'Apaga links que imitam Discord, Nitro ou Steam (ex.: "dlscord-nitro.gift"). Staff com Gerenciar mensagens é ignorada.' },
+      { opt: 'bloquear_convites', key: 'blockInvites', type: 'bool', label: 'Bloquear convites de outros servidores', help: 'Apaga links discord.gg / discord.com/invite enviados por membros comuns. Convites do próprio servidor (URL personalizada) são permitidos.' },
+      { opt: 'castigo_golpe_min', key: 'linkTimeoutMin', type: 'int', min: 0, max: 40320, label: 'Castigo por link de golpe (min, 0 = não)', help: 'Quem manda link de golpe geralmente teve a conta invadida; o castigo impede que continue espalhando.' },
     ],
   },
   spam: {

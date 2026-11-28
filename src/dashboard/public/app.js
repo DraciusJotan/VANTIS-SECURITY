@@ -582,7 +582,10 @@
             return el('li', { class: `sess${b.auto ? '' : ' is-current'}` },
               boxIcon(),
               el('div', {},
-                el('div', { class: 'sess-top' }, el('strong', {}, b.name), el('span', { class: `pill-s ${b.auto ? 'idle' : 'current'}` }, b.auto ? 'automático' : 'manual')),
+                el('div', { class: 'sess-top' }, el('strong', {}, b.name),
+                  b.id === d.recommendedBackupId ? el('span', { class: 'pill-s active' }, '⭐ recomendado') : null,
+                  b.safety ? el('span', { class: 'pill-s idle' }, 'antes de restaurar') : d.lastAttackAt && b.createdAt > d.lastAttackAt ? el('span', { class: 'sig attention' }, 'depois do ataque') : null,
+                  el('span', { class: `pill-s ${b.auto ? 'idle' : 'current'}` }, b.auto ? 'automático' : 'manual')),
                 el('div', { class: 'sess-meta' },
                   el('span', {}, `${fmtDate(b.createdAt)} (${ago(b.createdAt)})`),
                   el('span', {}, `${c.categories ?? '?'} categorias · ${c.text ?? '?'} texto · ${c.voice ?? '?'} voz · ${c.roles ?? '?'} cargos`),
@@ -627,6 +630,7 @@
           el('span', {}, el('strong', {}, 'Apagar o que não está no backup'), el('small', {}, 'Canais e cargos criados depois do backup, como os de uma raid.'))),
         removeExtras ? el('div', { class: 'form-msg error' }, rich(`**Serão apagados para sempre (${extras.length}):** ${extras.slice(0, 25).join(', ') || 'nada'}${extras.length > 25 ? '…' : ''}`)) : null,
         p.lockdown ? el('div', { class: 'form-msg info' }, 'O bloqueio está ativo e será reaplicado depois da restauração.') : null,
+        ...(p.warnings || []).map((w) => el('div', { class: 'form-msg error' }, w)),
       ].filter(Boolean));
       go.disabled = false;
     }

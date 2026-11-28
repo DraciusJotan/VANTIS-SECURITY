@@ -19,6 +19,8 @@ Bot de proteção para Discord: **anti-raid**, **backup** e **restauração** da
 | Renomeação em massa de canais/cargos | Por pessoa; os nomes são restaurados |
 | Nome, ícone e configurações do servidor | Mudança feita por quem não é confiável é **desfeita na hora** |
 | Limpeza de membros (prune) e exclusão de emojis em massa | Por pessoa |
+| Bot novo com permissões perigosas | **Quarentena**: Administrador e outras permissões perigosas são retiradas do cargo dele na entrada (bots de raid já chegam com Administrador) |
+| Alguém tentando desarmar o VANTIS | Tirar permissões ou cargos do VANTIS conta como ataque: emergência, punição, tentativa de desfazer e DM ao dono |
 | Bot adicionado por quem não é confiável | Expulso na hora (bots de "nuke" entram assim) |
 | Links de golpe | Apaga links que imitam Discord, Nitro ou Steam (`dlscord-nitro.gift`, `discrod.com`…) e castiga quem enviou; opcionalmente bloqueia convites de outros servidores |
 
@@ -36,14 +38,14 @@ O dono do servidor, o próprio bot e os usuários **confiáveis** são ignorados
 
 **Durante o bloqueio:** além de negar o envio ao @everyone, o bot fecha liberações de envio dadas a cargos comuns dentro dos canais, bloqueia os canais criados durante o bloqueio e apaga mensagens de quem não é staff (inclusive bots com Administrador e webhooks, que ignoram permissões).
 
-> **Importante:** o cargo do VANTIS precisa ficar **acima de todos os outros cargos, inclusive os de outros bots**. O Discord não deixa expulsar quem tem cargo acima. O `/security status` avisa quando isso acontece.
+> **Importante:** o cargo do VANTIS precisa ficar **acima de todos os outros cargos, inclusive os de outros bots**. O Discord não deixa expulsar quem tem cargo acima. O `/security status` avisa quando isso acontece. Com o VANTIS no topo, **só o dono do servidor** consegue mexer nas permissões dele.
 
 ### 2. Backup
 Salva categorias, canais de texto e de voz, cargos, hierarquia de cargos, permissões e overwrites dos canais. **Mensagens não são incluídas.**
-Faz backup automático a cada 24h (configurável) e guarda os 10 mais recentes. Não faz backup automático durante ou até 2h depois de um ataque, para não salvar uma estrutura destruída. Se você fizer um backup manual durante o bloqueio, ele salva as permissões de antes do bloqueio.
+Faz backup automático a cada 24h (configurável) **e 3 minutos depois de qualquer mudança em canais ou cargos**, então o backup sempre tem os canais criados recentemente. Guarda os 10 automáticos mais recentes. Se muitos canais ou cargos sumirem sem um ataque ser detectado, o backup automático pausa e avisa, para não trocar o backup bom por um servidor danificado. Não faz backup automático durante ou até 2h depois de um ataque, para não salvar uma estrutura destruída. Se você fizer um backup manual durante o bloqueio, ele salva as permissões de antes do bloqueio.
 
 ### 3. Restauração
-`/backup restore` recria categorias, canais e cargos excluídos, corrige permissões e overwrites, recoloca os canais nas categorias e reorganiza a hierarquia de cargos quando possível.
+`/backup restore` **sem ID** escolhe sozinho o ⭐ último backup bom, feito antes do último ataque (ignora os feitos durante ou depois dele). Ele recria categorias, canais e cargos excluídos, corrige permissões e overwrites, recoloca os canais nas categorias e reorganiza a hierarquia de cargos quando possível.
 Antes de mexer em qualquer coisa, mostra **uma prévia e pede confirmação** com botão. Com `remover_extras:True`, também apaga canais e cargos que não existem no backup (por exemplo, os criados pela raid). A prévia lista o que será apagado. Antes de começar, o bot **salva um backup do estado atual**: se o resultado não ficar bom, é só restaurar esse backup.
 
 ## Comandos

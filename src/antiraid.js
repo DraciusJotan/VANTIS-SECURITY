@@ -85,6 +85,21 @@ function isHostile(guild, userId) {
   return h.level;
 }
 
+/** IDs dos atacantes ativos ('nuke') deste servidor. */
+function activeHostileIds(guild) {
+  const now = Date.now();
+  const out = [];
+  for (const [key, h] of hostiles) if (key.startsWith(`${guild.id}:`) && h.until > now && h.level === 'nuke') out.push(key.slice(guild.id.length + 1));
+  return out;
+}
+
+/** Há algum atacante ativo (dentro dos 30 min) neste servidor? */
+function hasActiveHostiles(guild) {
+  const now = Date.now();
+  for (const [key, h] of hostiles) if (key.startsWith(`${guild.id}:`) && h.until > now && h.level === 'nuke') return true;
+  return false;
+}
+
 /** Staff de verdade: humano com permissão de moderação. Bot NUNCA conta como staff (bots de raid entram com Administrador). */
 function isHumanStaff(member) {
   return Boolean(member && !member.user.bot && member.permissions.any(STAFF_BITS));
@@ -157,6 +172,9 @@ async function onMemberAdd(member) {
     saveGuildState(guild.id);
     return;
   }
+
+  // Bots não contam como "onda de entradas"; mas entram em quarentena se vierem com permissões perigosas.
+  if (member.user.bot) return quarantineBot(member);
 
   const ageDays = (Date.now() - member.user.createdTimestamp) / 86_400_000;
   const joinKey = `join:${guild.id}`;
@@ -284,6 +302,19 @@ async function onAuditLogEntry(entry, guild) {
       return track(guild, executorId, 'perm_change', entry);
     }
     case A.MemberRoleUpdate: {
+      const removed = entry.changes?.find((c) => c.key === '$remove')?.new || [];
+      if (entry.targetId === client.user.id && removed.length) {
+        return selfAttack(guild, executorId, {
+          what: `removeu do VANTIS o(s) cargo(s) **${removed.map((r) => r.name).join(', ')}**`,
+          fix: async () => {
+            const me = guild.members.me;
+            const back = removed.map((r) => guild.roles.cache.get(r.id)).filter((r) => r?.editable);
+            if (!back.length) throw new Error('o cargo removido estava no mesmo nível ou acima do meu cargo mais alto restante');
+            await me.roles.add(back, `${BOT_NAME}: cargo do bot de segurança devolvido`);
+            return `Cargo(s) devolvido(s): ${back.map((r) => r.name).join(', ')}`;
+          },
+        });
+      }
       const added = entry.changes?.find((c) => c.key === '$add')?.new || [];
       if (!added.length) return;
       await checkMemberRoleGrant(guild, executorId, entry, added);
@@ -392,26 +423,17 @@ async function checkRolePermissions(guild, executorId, entry, change) {
   const newBits = BigInt(change.new ?? 0);
   const gained = newBits & ~oldBits;
   const isEveryone = entry.targetId === guild.id;
-  const myRole = guild.members.me?.roles.botRole;
-  if (myRole && entry.targetId === myRole.id && oldBits & ~newBits) {
-    markHostile(guild, executorId);
-    const actions = [];
-    await myRole
-      .setPermissions(oldBits, `${BOT_NAME}: permissões do bot de segurança restauradas`)
-      .then(() => actions.push('Permissões do meu cargo restauradas'))
-      .catch((e) => actions.push(`Falha ao restaurar minhas permissões: ${errMsg(e)}`));
-    await report(
-      guild,
-      {
-        type: 'dangerous_perm',
-        severity: 'critical',
-        summary: `<@${executorId}> tirou permissões do cargo do bot de segurança (**${permNames(oldBits & ~newBits)}**). Isso costuma ser o primeiro passo de um ataque.`,
-        executorId,
-        actions,
+  const myRoleIds = new Set(guild.members.me?.roles.cache.keys() || []);
+  if (myRoleIds.has(entry.targetId) && oldBits & ~newBits) {
+    const role = guild.roles.cache.get(entry.targetId);
+    return selfAttack(guild, executorId, {
+      what: `tirou permissões do cargo **${role?.name || entry.targetId}** do VANTIS (**${permNames(oldBits & ~newBits)}**)`,
+      fix: async () => {
+        if (!role?.editable) throw new Error('o cargo está no mesmo nível ou acima do meu, então só quem está acima pode devolver');
+        await role.setPermissions(oldBits, `${BOT_NAME}: permissões do bot de segurança restauradas`);
+        return 'Permissões do meu cargo restauradas';
       },
-      { ping: true },
-    );
-    return;
+    });
   }
   const suspicious = gained & (isEveryone ? DANGEROUS_BITS : CRITICAL_BITS);
   if (!suspicious) return;
@@ -726,6 +748,95 @@ async function onChannelCreate(channel) {
 
 
 // ---------------------------------------------------------------------------
+// Proteção do próprio VANTIS e quarentena de bots novos
+// ---------------------------------------------------------------------------
+
+/**
+ * Alguém tentou desarmar o VANTIS (tirou permissões ou cargos dele). Trata como ataque:
+ * marca como atacante, pune, tenta desfazer, ativa a emergência e avisa o dono por DM.
+ */
+async function selfAttack(guild, executorId, { what, fix }) {
+  const { config } = getGuildState(guild.id);
+  markHostile(guild, executorId, 'nuke');
+  await triggerEmergency(guild, {
+    type: 'self_attack',
+    summary: `<@${executorId}> ${what}. Isso costuma ser o primeiro passo de um ataque.`,
+    executorId,
+    containment: async () => {
+      const actions = [await punishExecutor(guild, executorId, config.executorAction === 'none' ? 'strip' : config.executorAction, `${BOT_NAME}: tentou desarmar o bot de segurança`)];
+      try {
+        actions.push(await fix());
+      } catch (e) {
+        actions.push(`Falha ao desfazer: ${errMsg(e)}`);
+      }
+      return actions;
+    },
+  });
+}
+
+/** Mudança nas permissões do próprio VANTIS (pega também o que não aparece no registro de auditoria). */
+async function onSelfUpdate(oldMember, newMember) {
+  if (!client || newMember.id !== client.user.id) return;
+  const guild = newMember.guild;
+  const lost = oldMember.permissions.has(P.Administrator) && !newMember.permissions.has(P.Administrator);
+  if (!lost || onCooldown(`selfperm:${guild.id}`, 10 * 60_000)) return;
+  const owner = await guild.fetchOwner().catch(() => null);
+  const embed = ui
+    .base(COLORS.danger)
+    .setTitle('🎯 O VANTIS perdeu a permissão de Administrador')
+    .setDescription(
+      `Em **${guild.name}**, o VANTIS não tem mais **Administrador**. Sem isso ele não consegue bloquear o servidor nem desfazer ataques.\n\nSe não foi você: devolva a permissão ao cargo do VANTIS, deixe o cargo dele no **topo** da lista (assim só o dono pode mexer nele) e revise quem tem Administrador.`,
+    );
+  await owner?.send({ embeds: [embed] }).catch(() => {});
+}
+
+/** Permissões que um bot recém-chegado não mantém sem estar na lista de confiáveis. */
+const QUARANTINE_BITS =
+  P.Administrator | P.ManageGuild | P.ManageRoles | P.ManageChannels | P.ManageWebhooks | P.BanMembers | P.KickMembers |
+  P.MentionEveryone | P.ModerateMembers | P.ManageMessages | (P.ManageGuildExpressions ?? 0n);
+
+async function quarantineBot(member) {
+  const guild = member.guild;
+  const { config } = getGuildState(guild.id);
+  if (!config.quarantineBots || member.id === client.user.id || config.trustedUserIds.includes(member.id)) return;
+
+  // O cargo gerenciado do bot pode chegar um instante depois do próprio bot.
+  let role = guild.roles.botRoleFor?.(member.user) || member.roles.botRole;
+  for (let i = 0; !role && i < 5; i++) {
+    await new Promise((r) => setTimeout(r, 800));
+    await guild.roles.fetch().catch(() => {});
+    role = guild.roles.botRoleFor?.(member.user) || member.roles.botRole;
+  }
+  if (!role) return;
+  const dangerous = role.permissions.bitfield & QUARANTINE_BITS;
+  if (!dangerous) return;
+
+  const actions = [];
+  let severity = 'medium';
+  if (role.editable) {
+    await role
+      .setPermissions(role.permissions.bitfield & ~QUARANTINE_BITS, `${BOT_NAME}: quarentena de bot novo`)
+      .then(() => actions.push(`Removido do cargo **${role.name}**: ${permNames(dangerous)}`))
+      .catch((e) => actions.push(`Falha ao aplicar a quarentena: ${errMsg(e)}`));
+  } else {
+    severity = 'high';
+    actions.push(`Falha: o cargo **${role.name}** ficou acima do meu, então não consigo tirar as permissões. Arraste o cargo do VANTIS para cima dele ou expulse o bot`);
+  }
+  await report(
+    guild,
+    {
+      type: 'bot_quarantine',
+      severity,
+      summary: `O bot **${member.user.tag}** (\`${member.id}\`) entrou com permissões perigosas: **${permNames(dangerous)}**.`,
+      executorId: member.id,
+      actions,
+    },
+    { ping: severity === 'high' },
+  );
+}
+
+
+// ---------------------------------------------------------------------------
 // Links de golpe e convites
 // ---------------------------------------------------------------------------
 
@@ -1028,4 +1139,4 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
   else await report(guild, { type: 'spam', severity: 'medium', summary, executorId, actions });
 }
 
-module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onChannelCreate, triggerEmergency, findScamHost, isHostile };
+module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onChannelCreate, onSelfUpdate, triggerEmergency, findScamHost, isHostile, hasActiveHostiles, activeHostileIds };

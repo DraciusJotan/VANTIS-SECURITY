@@ -32,7 +32,7 @@ function normalizeState(raw = {}) {
   };
 }
 
-const metaOf = (b) => ({ id: b.id, name: b.name, auto: Boolean(b.auto), createdAt: b.createdAt, createdById: b.createdById || null, counts: b.counts || {} });
+const metaOf = (b) => ({ id: b.id, name: b.name, auto: Boolean(b.auto), safety: Boolean(b.safety), createdAt: b.createdAt, createdById: b.createdById || null, counts: b.counts || {} });
 
 // ---------------------------------------------------------------------------
 // Driver: arquivos
@@ -112,13 +112,14 @@ function pgDriver() {
           counts     jsonb  NOT NULL,
           data       jsonb  NOT NULL,
           PRIMARY KEY (guild_id, id)
-        );`);
+        );
+        ALTER TABLE vs_backups ADD COLUMN IF NOT EXISTS safety boolean NOT NULL DEFAULT false;`);
       const st = await pool.query('SELECT guild_id, data FROM vs_guild_state');
       for (const r of st.rows) states.set(r.guild_id, normalizeState(r.data));
-      const bk = await pool.query('SELECT guild_id, id, name, auto, created_at, created_by, counts FROM vs_backups ORDER BY created_at DESC');
+      const bk = await pool.query('SELECT guild_id, id, name, auto, safety, created_at, created_by, counts FROM vs_backups ORDER BY created_at DESC');
       for (const r of bk.rows) {
         if (!backupIndex.has(r.guild_id)) backupIndex.set(r.guild_id, []);
-        backupIndex.get(r.guild_id).push({ id: r.id, name: r.name, auto: r.auto, createdAt: Number(r.created_at), createdById: r.created_by, counts: r.counts });
+        backupIndex.get(r.guild_id).push({ id: r.id, name: r.name, auto: r.auto, safety: r.safety, createdAt: Number(r.created_at), createdById: r.created_by, counts: r.counts });
       }
     },
     async saveState(id, state) {
@@ -130,10 +131,10 @@ function pgDriver() {
     },
     async saveBackup(gid, b) {
       await pool.query(
-        `INSERT INTO vs_backups (guild_id, id, name, auto, created_at, created_by, counts, data)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `INSERT INTO vs_backups (guild_id, id, name, auto, created_at, created_by, counts, data, safety)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (guild_id, id) DO UPDATE SET data = EXCLUDED.data, name = EXCLUDED.name, counts = EXCLUDED.counts`,
-        [gid, b.id, b.name, Boolean(b.auto), b.createdAt, b.createdById || null, JSON.stringify(b.counts || {}), JSON.stringify(b)],
+        [gid, b.id, b.name, Boolean(b.auto), b.createdAt, b.createdById || null, JSON.stringify(b.counts || {}), JSON.stringify(b), Boolean(b.safety)],
       );
     },
     async loadBackup(gid, id) {

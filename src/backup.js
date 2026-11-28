@@ -74,7 +74,7 @@ function serializeChannel(c, guild) {
   };
 }
 
-async function createBackup(guild, { name, auto = false, byId = null } = {}) {
+async function createBackup(guild, { name, auto = false, byId = null, safety = false } = {}) {
   await guild.roles.fetch();
   await guild.channels.fetch();
 
@@ -93,6 +93,7 @@ async function createBackup(guild, { name, auto = false, byId = null } = {}) {
     id: backupId(),
     name: name || (auto ? 'Automático' : 'Manual'),
     auto,
+    safety, // foto tirada logo antes de uma restauração (pode ser o servidor já destruído)
     createdAt: Date.now(),
     createdById: byId,
     guildId: guild.id,
@@ -109,10 +110,85 @@ async function createBackup(guild, { name, auto = false, byId = null } = {}) {
 
   await storage.saveBackup(guild.id, backup);
   const state = storage.getGuildState(guild.id);
-  state.lastBackupAt = backup.createdAt;
+  if (!safety) state.lastBackupAt = backup.createdAt;
   storage.saveGuildState(guild.id);
   if (auto) await pruneAutoBackups(guild.id, state.config.maxBackups);
   return backup;
+}
+
+// ---------------------------------------------------------------------------
+// Qual backup usar e backup automático após mudanças
+// ---------------------------------------------------------------------------
+
+/** Momento do último ataque (incidente crítico) no servidor, ou 0. */
+function lastAttackAt(guildId) {
+  return storage.getGuildState(guildId).incidents.find((i) => i.severity === 'critical')?.at || 0;
+}
+
+/**
+ * Backup recomendado para restaurar: o mais novo feito ANTES do último ataque,
+ * ignorando as fotos "antes de restaurar" (que podem ser o servidor já destruído).
+ */
+function bestBackup(guildId) {
+  const attack = lastAttackAt(guildId);
+  const list = storage.listBackups(guildId).filter((b) => !b.safety);
+  return (attack && list.find((b) => b.createdAt < attack)) || list[0] || null;
+}
+
+function snapshotCounts(guild) {
+  const channels = [...guild.channels.cache.values()].filter((c) => SUPPORTED_TYPES.has(c.type)).length;
+  const roles = [...guild.roles.cache.values()].filter((r) => !r.managed && r.id !== guild.id).length;
+  return { channels, roles };
+}
+
+/**
+ * Backup automático, mas só se for seguro: nunca durante/depois de um ataque e nunca se a estrutura
+ * encolheu muito desde o último backup (pode ser um ataque lento que não disparou os limites).
+ * Devolve o backup criado ou null.
+ */
+async function autoBackupIfSafe(guild, { name = 'Automático', isUnderAttack = () => false, onSkip = () => {} } = {}) {
+  const state = storage.getGuildState(guild.id);
+  if (state.lockdown?.active || isUnderAttack(guild)) return null;
+  if (state.incidents.some((i) => i.severity === 'critical' && Date.now() - i.at < 2 * 3_600_000)) return null;
+
+  await guild.channels.fetch().catch(() => {});
+  await guild.roles.fetch().catch(() => {});
+  const prev = storage.listBackups(guild.id).find((b) => !b.safety);
+  if (prev?.counts) {
+    const now = snapshotCounts(guild);
+    const prevChannels = (prev.counts.categories || 0) + (prev.counts.text || 0) + (prev.counts.voice || 0);
+    const lostChannels = prevChannels - now.channels;
+    const lostRoles = (prev.counts.roles || 0) - now.roles;
+    if (lostChannels > Math.max(3, prevChannels * 0.25) || lostRoles > Math.max(3, (prev.counts.roles || 0) * 0.25)) {
+      onSkip(guild, { lostChannels, lostRoles, prev });
+      return null;
+    }
+  }
+  return createBackup(guild, { auto: true, name });
+}
+
+const changeTimers = new Map();
+const CHANGE_DELAY = 3 * 60_000;
+
+/**
+ * Chamado a cada mudança de canal/cargo. Depois de 3 min sem novas mudanças, salva um backup
+ * automático (se for seguro) — assim o backup sempre tem os canais criados recentemente.
+ */
+function scheduleChangeBackup(guild, opts = {}) {
+  const { config } = storage.getGuildState(guild.id);
+  if (!config.backupIntervalHours) return;
+  clearTimeout(changeTimers.get(guild.id));
+  const t = setTimeout(async () => {
+    changeTimers.delete(guild.id);
+    try {
+      const b = await autoBackupIfSafe(guild, { ...opts, name: 'Automático (após mudanças)' });
+      if (b) console.log(`[backup] ${guild.name}: backup após mudanças ${b.id}`);
+    } catch (e) {
+      console.error(`[backup] ${guild.name}: ${e.message}`);
+    }
+  }, CHANGE_DELAY);
+  t.unref?.();
+  changeTimers.set(guild.id, t);
 }
 
 /** Mantém só os N backups automáticos mais recentes. Backups manuais não são apagados. */
@@ -440,4 +516,4 @@ async function updateChannel(channel, bc, parent, mapped, reason) {
   return changed;
 }
 
-module.exports = { createBackup, planRestore, executeRestore, pruneAutoBackups };
+module.exports = { createBackup, planRestore, executeRestore, pruneAutoBackups, bestBackup, lastAttackAt, snapshotCounts, scheduleChangeBackup, autoBackupIfSafe };

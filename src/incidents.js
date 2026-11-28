@@ -67,6 +67,28 @@ const INCIDENT_INFO = {
     meaning: 'Uma pessoa baniu ou expulsou muitos membros em pouco tempo. Isso é típico de conta de staff comprometida.',
     next: ['Confira a lista de banidos em **Configurações → Banimentos** e desfaça os indevidos', 'Revise quem tem permissão de banir e expulsar'],
   },
+  self_attack: {
+    emoji: '🎯',
+    label: 'Ataque contra o próprio VANTIS',
+    meaning: 'Alguém tentou desarmar o bot de segurança, tirando permissões ou cargos dele. Atacantes fazem isso logo antes de destruir o servidor.',
+    next: [
+      'Deixe o cargo do VANTIS no **topo** da lista de cargos: assim só o dono do servidor consegue mexer nele',
+      'Se as permissões não voltaram sozinhas, devolva **Administrador** ao cargo do VANTIS',
+      'Revise quem tem Administrador e troque senhas de contas suspeitas',
+    ],
+  },
+  bot_quarantine: {
+    emoji: '🧪',
+    label: 'Bot novo em quarentena',
+    meaning: 'Um bot entrou com permissões perigosas (como Administrador). Bots de raid entram assim, então o VANTIS retirou essas permissões do cargo do bot.',
+    next: ['Se o bot é legítimo: adicione-o em `/security config confiaveis` e devolva as permissões ao cargo dele', 'Se você não reconhece o bot, expulse-o'],
+  },
+  backup_paused: {
+    emoji: '⏸️',
+    label: 'Backup automático pausado',
+    meaning: 'Muitos canais ou cargos sumiram desde o último backup sem que um ataque fosse detectado. Para não trocar o backup bom por um servidor danificado, o backup automático foi pausado.',
+    next: ['Se a remoção foi intencional, crie um backup novo com `/backup create`', 'Se não foi, restaure com `/backup restore` (sem informar o ID, o bot escolhe o último backup bom)'],
+  },
   guild_update: {
     emoji: '🏷️',
     label: 'Servidor alterado sem autorização',
@@ -187,7 +209,8 @@ function addIncident(guild, data) {
 function incidentEmbed(incident, guildId) {
   const meta = INCIDENT_INFO[incident.type] || { emoji: '🛡️', label: incident.type, meaning: '', next: [] };
   const sev = SEVERITY[incident.severity] || SEVERITY.medium;
-  const latest = guildId ? listBackups(guildId)[0]?.id : null;
+  // Backup recomendado: o último feito ANTES deste incidente (nunca um tirado durante o ataque).
+  const latest = guildId ? listBackups(guildId).find((b) => !b.safety && b.createdAt < incident.at)?.id || null : null;
 
   const embed = ui
     .base(sev.color)

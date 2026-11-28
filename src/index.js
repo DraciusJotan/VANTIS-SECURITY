@@ -72,18 +72,38 @@ async function tick() {
     const { config } = state;
     if (!config.backupIntervalHours || runningBackups.has(guild.id)) continue;
     const due = !state.lastBackupAt || Date.now() - state.lastBackupAt >= config.backupIntervalHours * 3_600_000;
-    // Não faz backup automático durante/logo após um ataque, para não salvar a estrutura destruída.
-    const recentAttack = state.incidents.some((i) => i.severity === 'critical' && Date.now() - i.at < 2 * 3_600_000);
-    if (!due || state.lockdown?.active || recentAttack) continue;
+    if (!due) continue;
 
+    // autoBackupIfSafe não salva durante/depois de ataques nem se a estrutura encolheu muito.
     runningBackups.add(guild.id);
     backup
-      .createBackup(guild, { auto: true })
-      .then((b) => console.log(`[backup] ${guild.name}: backup automático ${b.id}`))
+      .autoBackupIfSafe(guild, BACKUP_GUARDS)
+      .then((b) => b && console.log(`[backup] ${guild.name}: backup automático ${b.id}`))
       .catch((e) => console.error(`[backup] ${guild.name}: ${e.message}`))
       .finally(() => runningBackups.delete(guild.id));
   }
 }
+
+// Proteções do backup automático (usadas pelo backup periódico e pelo backup após mudanças).
+const lastShrinkAlert = new Map();
+const BACKUP_GUARDS = {
+  isUnderAttack: (guild) => antiraid.hasActiveHostiles(guild),
+  onSkip: (guild, { lostChannels, lostRoles, prev }) => {
+    if (Date.now() - (lastShrinkAlert.get(guild.id) || 0) < 6 * 3_600_000) return;
+    lastShrinkAlert.set(guild.id, Date.now());
+    report(
+      guild,
+      {
+        type: 'backup_paused',
+        severity: 'medium',
+        summary: `Desde o último backup (\`${prev.id}\`) sumiram **${Math.max(lostChannels, 0)} canal(is)** e **${Math.max(lostRoles, 0)} cargo(s)**, sem nenhum ataque detectado.`,
+        actions: ['Backup automático pausado para não substituir o último backup bom'],
+      },
+      { ping: true },
+    ).catch(() => {});
+  },
+};
+const touchStructure = (guild) => guild && backup.scheduleChangeBackup(guild, BACKUP_GUARDS);
 
 // ---------------------------------------------------------------------------
 // Eventos
@@ -187,6 +207,29 @@ client.on(Events.GuildMemberAdd, safe('entrada', antiraid.onMemberAdd));
 client.on(Events.GuildAuditLogEntryCreate, safe('auditoria', antiraid.onAuditLogEntry));
 client.on(Events.MessageCreate, safe('mensagem', antiraid.onMessage));
 client.on(Events.ChannelCreate, safe('canal criado', antiraid.onChannelCreate));
+client.on(Events.GuildMemberUpdate, safe('permissões do VANTIS', antiraid.onSelfUpdate));
+
+// Mudou canal ou cargo: agenda um backup automático (3 min depois da última mudança).
+client.on(Events.ChannelCreate, (c) => touchStructure(c.guild));
+client.on(Events.ChannelDelete, (c) => touchStructure(c.guild));
+client.on(Events.ChannelUpdate, (_o, c) => touchStructure(c.guild));
+client.on(Events.GuildRoleCreate, (r) => touchStructure(r.guild));
+client.on(Events.GuildRoleDelete, (r) => touchStructure(r.guild));
+client.on(Events.GuildRoleUpdate, (_o, r) => touchStructure(r.guild));
+
+// Bot removido do servidor: avisa o dono, porque a proteção parou.
+client.on(Events.GuildDelete, async (guild) => {
+  if (!guild.available) return; // instabilidade do Discord, não remoção
+  console.warn(`[-] Fui removido de ${guild.name} (${guild.id})`);
+  const owner = await client.users.fetch(guild.ownerId).catch(() => null);
+  const embed = ui
+    .base(0xe03141)
+    .setTitle('🚨 O VANTIS foi removido do seu servidor')
+    .setDescription(
+      `Fui expulso ou banido de **${guild.name}**. **A proteção contra raids parou.**\n\nSe não foi você, é sinal de conta de staff comprometida ou de um bot de raid acima do meu cargo. Adicione o bot de novo, coloque o cargo dele no topo e revise quem tem Administrador. Os backups continuam guardados: ao me adicionar de volta, use \`/backup restore\`.`,
+    );
+  await owner?.send({ embeds: [embed] }).catch(() => {});
+});
 client.on(Events.Error, (e) => console.error('[cliente]', e));
 process.on('unhandledRejection', (e) => console.error('[promessa não tratada]', e));
 

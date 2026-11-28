@@ -11,6 +11,7 @@ const {
   ComponentType,
 } = require('discord.js');
 const storage = require('./storage');
+const antiraid = require('./antiraid');
 const lockdown = require('./lockdown');
 const backup = require('./backup');
 const actions = require('./actions');
@@ -120,7 +121,7 @@ function buildCommands() {
       s
         .setName('restore')
         .setDescription('Restaurar estrutura')
-        .addStringOption((o) => o.setName('id').setDescription('ID do backup').setRequired(true).setAutocomplete(true))
+        .addStringOption((o) => o.setName('id').setDescription('ID do backup (vazio = último backup bom, de antes do ataque)').setAutocomplete(true))
         .addBooleanOption((o) =>
           o.setName('remover_extras').setDescription('Apagar canais e cargos que não existem no backup (ex.: criados pela raid)'),
         ),
@@ -472,17 +473,20 @@ async function backupList(interaction) {
   if (!list.length) {
     return reply(interaction, ui.warn('Nenhum backup ainda', 'Este servidor ainda não tem nenhum backup. Sem backup não dá para recriar canais e cargos depois de um ataque.\n\nCrie o primeiro agora: `/backup create nome:inicial`'));
   }
+  const best = backup.bestBackup(interaction.guild.id);
+  const attack = backup.lastAttackAt(interaction.guild.id);
   const lines = list.slice(0, 15).map((b) => {
     const c = b.counts || {};
-    return `${b.auto ? '🔁' : '👤'} **${truncate(b.name, 40)}** • ${ts(b.createdAt, 'R')}\n\`${b.id}\` — ${c.categories ?? '?'} categorias, ${c.text ?? '?'} texto, ${c.voice ?? '?'} voz, ${c.roles ?? '?'} cargos`;
+    const tag = b.id === best?.id ? '⭐' : b.safety ? '🛟' : attack && b.createdAt > attack ? '⚠️' : b.auto ? '🔁' : '👤';
+    return `${tag} **${truncate(b.name, 40)}** • ${ts(b.createdAt, 'R')}\n\`${b.id}\` — ${c.categories ?? '?'} categorias, ${c.text ?? '?'} texto, ${c.voice ?? '?'} voz, ${c.roles ?? '?'} cargos`;
   });
   const embed = ui
     .base(COLORS.info)
     .setTitle(`💾 Backups do servidor (${list.length})`)
     .setDescription(truncate(lines.join('\n\n'), 4096))
     .addFields(
-      ui.field('Legenda', `🔁 automático (a cada ${config.backupIntervalHours || '—'}h, guarda os ${config.maxBackups} últimos) • 👤 manual (nunca apagado sozinho)`),
-      ui.field('📋 Para restaurar', '`/backup restore id:<ID>` — o campo ID tem autocompletar.'),
+      ui.field('Legenda', `⭐ recomendado (último antes do ataque) • 🔁 automático (a cada ${config.backupIntervalHours || '—'}h e 3 min após mudanças; guarda os ${config.maxBackups} últimos) • 👤 manual • 🛟 foto antes de uma restauração • ⚠️ feito depois de um ataque`),
+      ui.field('📋 Para restaurar', '`/backup restore` sem ID usa o ⭐ recomendado. Ou escolha outro no autocompletar do campo `id`.'),
     );
   if (list.length > 15) embed.setFooter({ text: `Mostrando 15 de ${list.length}` });
   await reply(interaction, embed);
@@ -494,14 +498,31 @@ function namesPreview(items, getName, max = 8) {
   return items.length > max ? `${names} e mais ${items.length - max}` : names;
 }
 
+/** Avisos antes de restaurar: backup feito durante/depois do ataque, atacante ainda no servidor. */
+function restoreWarnings(guild, meta) {
+  const out = [];
+  const attack = backup.lastAttackAt(guild.id);
+  if (meta.safety) out.push('Este backup é a foto tirada **logo antes de uma restauração**: ele pode ser o servidor já destruído.');
+  else if (attack && meta.createdAt > attack) out.push(`Este backup foi feito **depois** do último ataque (${ts(attack, 'R')}) e pode não ter os canais que foram apagados.`);
+  const present = antiraid.activeHostileIds(guild).filter((id) => guild.members.cache.has(id));
+  if (present.length) {
+    out.push(`O atacante ${present.map((id) => `<@${id}>`).join(', ')} **ainda está no servidor** (provavelmente com cargo acima do meu). Ele pode apagar de novo o que for restaurado: expulse-o antes, ou arraste o cargo do VANTIS para o topo.`);
+  }
+  return out;
+}
+
 async function backupRestore(interaction) {
   const guild = interaction.guild;
-  const id = interaction.options.getString('id', true).trim();
+  const typed = interaction.options.getString('id')?.trim();
   const removeExtras = interaction.options.getBoolean('remover_extras') ?? false;
+  const best = typed ? null : backup.bestBackup(guild.id);
+  const id = typed || best?.id;
+  if (!id) return reply(interaction, ui.warn('Nenhum backup', 'Este servidor ainda não tem backups para restaurar.'));
   const data = await storage.loadBackup(guild.id, id);
   if (!data) {
-    return reply(interaction, ui.error('Backup não encontrado', `Não existe backup com o ID \`${truncate(id, 40)}\` neste servidor.`, 'Veja os IDs com `/backup list` ou use o autocompletar do campo `id`.'));
+    return reply(interaction, ui.error('Backup não encontrado', `Não existe backup com o ID \`${truncate(id, 40)}\` neste servidor.`, 'Veja os IDs com `/backup list` ou deixe o campo `id` vazio para usar o último backup bom.'));
   }
+  const meta = storage.listBackups(guild.id).find((b) => b.id === id) || data;
   if (actions.isRestoring(guild.id)) {
     return reply(interaction, ui.warn('Restauração em andamento', 'Já existe uma restauração rodando neste servidor. Aguarde ela terminar.'));
   }
@@ -514,7 +535,7 @@ async function backupRestore(interaction) {
     .base(removeExtras ? COLORS.danger : COLORS.warn)
     .setTitle('♻️ Confirmar restauração')
     .setDescription(
-      `Você vai restaurar o backup **${data.name}** (\`${data.id}\`), criado ${ts(data.createdAt, 'R')}.\n\n` +
+      `Você vai restaurar o backup **${data.name}** (\`${data.id}\`), criado ${ts(data.createdAt, 'R')}.${best ? '\n⭐ Escolhido automaticamente: o último backup bom, feito antes do último ataque.' : ''}\n\n` +
         (nothingMissing
           ? 'Nada foi apagado desde esse backup — o bot só vai **corrigir** permissões, nomes, categorias e ordem do que estiver diferente.'
           : 'Confira abaixo o que será recriado. Nada é feito até você clicar em **Confirmar**.'),
@@ -535,6 +556,8 @@ async function backupRestore(interaction) {
     );
   }
   if (lockdown.isActive(guild.id)) embed.addFields(ui.field('🔒 Bloqueio ativo', 'O modo de emergência será reaplicado por cima da estrutura restaurada.'));
+  const warns = restoreWarnings(guild, meta);
+  if (warns.length) embed.addFields(ui.field('⚠️ Atenção antes de confirmar', ui.bullets(warns)));
   embed.setFooter({ text: 'Você tem 60 segundos para confirmar' });
 
   const row = new ActionRowBuilder().addComponents(
@@ -598,14 +621,19 @@ async function backupDelete(interaction) {
 async function handleAutocomplete(interaction) {
   if (interaction.commandName !== 'backup' || !interaction.guild) return interaction.respond([]);
   const typed = interaction.options.getFocused().toLowerCase();
-  const choices = storage
-    .listBackups(interaction.guild.id)
+  const gid = interaction.guild.id;
+  const best = backup.bestBackup(gid);
+  const attack = backup.lastAttackAt(gid);
+  const list = storage.listBackups(gid);
+  // O recomendado vem primeiro.
+  if (best) list.sort((a, b) => (b.id === best.id) - (a.id === best.id));
+  const choices = list
     .filter((b) => b.id.includes(typed) || (b.name || '').toLowerCase().includes(typed))
     .slice(0, 25)
-    .map((b) => ({
-      name: truncate(`${b.auto ? '🔁' : '👤'} ${b.name} — ${new Date(b.createdAt).toLocaleString('pt-BR')} — ${b.id}`, 100),
-      value: b.id,
-    }));
+    .map((b) => {
+      const tag = b.id === best?.id ? '⭐ RECOMENDADO' : b.safety ? '🛟 antes de restaurar' : attack && b.createdAt > attack ? '⚠️ pós-ataque' : b.auto ? '🔁' : '👤';
+      return { name: truncate(`${tag} ${b.name} — ${new Date(b.createdAt).toLocaleString('pt-BR')} — ${b.id}`, 100), value: b.id };
+    });
   await interaction.respond(choices);
 }
 

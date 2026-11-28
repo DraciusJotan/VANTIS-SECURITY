@@ -14,6 +14,7 @@ const storage = require('../storage');
 const backup = require('../backup');
 const actions = require('../actions');
 const lockdown = require('../lockdown');
+const antiraid = require('../antiraid');
 const { CONFIG_SPEC } = require('../config');
 const { INCIDENT_INFO } = require('../incidents');
 const { botHealth } = require('../commands');
@@ -130,6 +131,18 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       .replace(/<t:(\d+)(:\w)?>/g, (_, s) => new Date(Number(s) * 1000).toLocaleString('pt-BR'));
   }
 
+  function restoreWarningsPlain(guild, meta) {
+    const out = [];
+    const attack = backup.lastAttackAt(guild.id);
+    if (meta.safety) out.push('Este backup é a foto tirada logo antes de uma restauração: pode ser o servidor já destruído.');
+    else if (attack && meta.createdAt > attack) out.push('Este backup foi feito DEPOIS do último ataque e pode não ter os canais que foram apagados.');
+    const present = antiraid.activeHostileIds(guild).filter((id) => guild.members.cache.has(id));
+    if (present.length) {
+      out.push(`O atacante ${present.map((id) => plainMentions(`<@${id}>`, guild)).join(', ')} ainda está no servidor (provavelmente com cargo acima do VANTIS) e pode apagar de novo o que for restaurado. Expulse-o antes.`);
+    }
+    return out;
+  }
+
   async function guildPayload(guild) {
     const state = storage.getGuildState(guild.id);
     const ld = state.lockdown;
@@ -158,6 +171,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         : null,
       health: botHealth(guild),
       backups: storage.listBackups(guild.id),
+      recommendedBackupId: backup.bestBackup(guild.id)?.id || null,
+      lastAttackAt: backup.lastAttackAt(guild.id),
       restoring: actions.isRestoring(guild.id),
       lastRestore: lastRestore.get(guild.id) || null,
       incidents: state.incidents.slice(0, 60).map((i) => ({
@@ -315,6 +330,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
           extraChannels: plan.extraChannels.map((c) => c.name),
           extraRoles: plan.extraRoles.map((r) => r.name),
           lockdown: lockdown.isActive(guild.id),
+          warnings: restoreWarningsPlain(guild, storage.listBackups(guild.id).find((b) => b.id === data.id) || data),
         });
       }
       if (rest[2] === 'restore' && method === 'POST') {

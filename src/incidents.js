@@ -1,0 +1,203 @@
+'use strict';
+
+const { getGuildState, saveGuildState, listBackups } = require('./storage');
+const { COLORS, incidentId, truncate, ts } = require('./util');
+const ui = require('./ui');
+
+/**
+ * Texto de cada tipo de incidente: título, explicação em linguagem simples e o que fazer em seguida.
+ * Em `next`, {backup} vira o ID do backup mais recente.
+ */
+const INCIDENT_INFO = {
+  join_flood: {
+    emoji: '🌊',
+    label: 'Entrada em massa',
+    meaning: 'Muitas contas entraram em pouco tempo. É o padrão típico de uma raid feita com contas automatizadas ou combinada por um grupo.',
+    next: ['Confira em **Membros** quem entrou nos últimos minutos', 'Quando estiver tudo calmo, reabra o servidor com `/security unlock`'],
+  },
+  suspicious_accounts: {
+    emoji: '🕵️',
+    label: 'Contas suspeitas em massa',
+    meaning: 'Várias contas recém-criadas entraram ao mesmo tempo. Contas novas em grupo costumam ser contas descartáveis usadas em raids.',
+    next: ['Confira em **Membros** as contas que entraram agora', 'Quando estiver tudo calmo, reabra o servidor com `/security unlock`'],
+  },
+  channel_delete: {
+    emoji: '🗑️',
+    label: 'Exclusão de canais em massa',
+    meaning: 'Uma pessoa apagou vários canais ou categorias em sequência. Isso indica uma conta de staff comprometida ou um ataque de destruição do servidor (nuke).',
+    next: [
+      'Recrie o que foi apagado com `/backup restore id:{backup}`',
+      'Revise quem tem a permissão **Gerenciar canais**',
+      'Se foi alguém de confiança, adicione em `/security config confiaveis`',
+    ],
+  },
+  channel_create: {
+    emoji: '📢',
+    label: 'Criação excessiva de canais',
+    meaning: 'Uma pessoa criou muitos canais em pouco tempo. Atacantes fazem isso para poluir o servidor e espalhar spam.',
+    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em `/security config confiaveis`'],
+  },
+  role_create: {
+    emoji: '🎭',
+    label: 'Criação de cargos em massa',
+    meaning: 'Uma pessoa criou muitos cargos em sequência. Isso costuma vir junto de uma tentativa de bagunçar a hierarquia ou dar permissões a contas do atacante.',
+    next: ['Revise a lista de cargos', 'Se precisar, volte a estrutura com `/backup restore id:{backup} remover_extras:True`'],
+  },
+  role_delete: {
+    emoji: '🧨',
+    label: 'Exclusão de cargos em massa',
+    meaning: 'Uma pessoa apagou vários cargos em sequência. Membros perdem acesso e a organização do servidor é desfeita.',
+    next: ['Recrie os cargos com `/backup restore id:{backup}`', 'Revise quem tem a permissão **Gerenciar cargos**'],
+  },
+  perm_change: {
+    emoji: '🔐',
+    label: 'Alterações suspeitas de permissões',
+    meaning: 'Uma pessoa mexeu em muitas permissões de canais e cargos em pouco tempo. Pode ser uma tentativa de abrir canais privados ou tirar acesso da staff.',
+    next: ['Confira as permissões dos canais principais', 'Se algo ficou errado, corrija com `/backup restore id:{backup}`'],
+  },
+  dangerous_perm: {
+    emoji: '⚠️',
+    label: 'Permissão crítica concedida',
+    meaning: 'Alguém que não está na lista de confiáveis deu uma permissão poderosa (como Administrador) a um cargo ou membro. Com ela, quem recebe pode destruir o servidor.',
+    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em `/security config confiaveis` e refaça a alteração'],
+  },
+  ban_kick: {
+    emoji: '🔨',
+    label: 'Banimentos/expulsões em massa',
+    meaning: 'Uma pessoa baniu ou expulsou muitos membros em pouco tempo. Isso é típico de conta de staff comprometida.',
+    next: ['Confira a lista de banidos em **Configurações → Banimentos** e desfaça os indevidos', 'Revise quem tem permissão de banir e expulsar'],
+  },
+  spam: {
+    emoji: '💬',
+    label: 'Spam detectado',
+    meaning: 'Uma conta mandou mensagens rápidas demais, repetidas ou com menções em massa. As mensagens foram apagadas.',
+    next: ['Nada a fazer se foi um caso isolado', 'Se o castigo foi injusto, remova o timeout no perfil do membro'],
+  },
+  spam_raid: {
+    emoji: '🚨',
+    label: 'Raid de spam',
+    meaning: 'Várias contas começaram a fazer spam ao mesmo tempo. É uma raid coordenada para inundar os canais.',
+    next: ['Confira os membros que entraram recentemente', 'Quando estiver tudo calmo, reabra o servidor com `/security unlock`'],
+  },
+  lockdown: {
+    emoji: '🔒',
+    label: 'Modo de emergência ativado',
+    meaning: 'O servidor foi bloqueado: membros comuns não podem enviar mensagens e novas entradas estão suspensas. Administradores continuam com acesso normal.',
+    next: ['Quando o perigo passar, use `/security unlock` para voltar tudo como estava'],
+  },
+  unlock: {
+    emoji: '🔓',
+    label: 'Modo de emergência desativado',
+    meaning: 'O servidor voltou ao normal. As permissões de cada canal, o nível de verificação e os convites voltaram exatamente ao estado de antes do bloqueio.',
+    next: [],
+  },
+  backup_restore: {
+    emoji: '♻️',
+    label: 'Estrutura restaurada',
+    meaning: 'A estrutura do servidor foi restaurada a partir de um backup: canais, categorias, cargos e permissões foram recriados ou corrigidos.',
+    next: ['Confira se a ordem dos canais e cargos ficou como esperado'],
+  },
+};
+
+const INCIDENT_LABELS = Object.fromEntries(Object.entries(INCIDENT_INFO).map(([k, v]) => [k, v.label]));
+
+const SEVERITY = {
+  low: { label: 'Baixa', icon: '🟢', color: COLORS.ok },
+  medium: { label: 'Média', icon: '🟡', color: COLORS.warn },
+  high: { label: 'Alta', icon: '🟠', color: COLORS.brand },
+  critical: { label: 'Crítica', icon: '🔴', color: COLORS.danger },
+};
+const SEVERITY_LABEL = Object.fromEntries(Object.entries(SEVERITY).map(([k, v]) => [k, `${v.icon} ${v.label}`]));
+
+/**
+ * Registra um incidente no histórico do servidor.
+ * @param {{type:string, severity?:string, summary:string, executorId?:string|null, details?:string[], actions?:string[]}} data
+ */
+function addIncident(guild, data) {
+  const state = getGuildState(guild.id);
+  const incident = {
+    id: incidentId(),
+    at: Date.now(),
+    type: data.type,
+    severity: data.severity || 'medium',
+    summary: truncate(data.summary, 300),
+    executorId: data.executorId || null,
+    details: (data.details || []).map((d) => truncate(d, 300)).slice(0, 20),
+    actions: (data.actions || []).map((a) => truncate(a, 300)).slice(0, 20),
+  };
+  state.incidents.unshift(incident);
+  saveGuildState(guild.id);
+  return incident;
+}
+
+function incidentEmbed(incident, guildId) {
+  const meta = INCIDENT_INFO[incident.type] || { emoji: '🛡️', label: incident.type, meaning: '', next: [] };
+  const sev = SEVERITY[incident.severity] || SEVERITY.medium;
+  const latest = guildId ? listBackups(guildId)[0]?.id : null;
+
+  const embed = ui
+    .base(sev.color)
+    .setTitle(`${meta.emoji} ${meta.label}`)
+    .setDescription(truncate(`${incident.summary}${meta.meaning ? `\n\n> ${meta.meaning}` : ''}`, 4096))
+    .addFields(ui.field('Gravidade', `${sev.icon} ${sev.label}`, true), ui.field('Quando', ts(incident.at, 'R'), true))
+    .setFooter({ text: `Incidente ${incident.id} • /security logs incidente:${incident.id}` })
+    .setTimestamp(incident.at);
+
+  if (incident.executorId) embed.addFields(ui.field('Responsável', `<@${incident.executorId}>\n\`${incident.executorId}\``, true));
+  if (incident.details.length) embed.addFields(ui.field('🔎 O que foi detectado', ui.bullets(incident.details)));
+  if (incident.actions.length) embed.addFields(ui.field('🛡️ O que o bot fez', ui.actionLines(incident.actions)));
+
+  const next = meta.next
+    .filter((n) => latest || !n.includes('{backup}'))
+    .map((n) => n.replace('{backup}', latest || ''));
+  if (next.length) embed.addFields(ui.field('📋 Próximos passos', ui.steps(next)));
+  return embed;
+}
+
+/**
+ * Envia o incidente para o canal de logs. Se `ping` for verdadeiro, menciona o cargo
+ * de alerta e também avisa o dono do servidor por DM.
+ */
+async function alert(guild, incident, { ping = false } = {}) {
+  const { config } = getGuildState(guild.id);
+  const embed = incidentEmbed(incident, guild.id);
+  let sent = false;
+
+  if (config.logChannelId) {
+    const channel = await guild.channels.fetch(config.logChannelId).catch(() => null);
+    if (channel?.isTextBased()) {
+      const mention = ping && config.alertRoleId ? `<@&${config.alertRoleId}> — **alerta de segurança**` : undefined;
+      sent = await channel
+        .send({
+          content: mention,
+          embeds: [embed],
+          allowedMentions: { roles: ping && config.alertRoleId ? [config.alertRoleId] : [] },
+        })
+        .then(() => true)
+        .catch((e) => {
+          console.warn(`[alerta] Não consegui enviar no canal de logs de ${guild.name}: ${e.message}`);
+          return false;
+        });
+    }
+  }
+
+  // Sem canal de logs funcionando, ou ataque grave: avisa o dono direto.
+  if (!sent || ping) {
+    const owner = await guild.fetchOwner().catch(() => null);
+    if (owner) {
+      const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (`/security config geral canal_logs:`).';
+      await owner
+        .send({ content: `🛡️ Alerta de segurança em **${guild.name}**${note}`, embeds: [embed] })
+        .catch(() => {});
+    }
+  }
+}
+
+/** Atalho: registra e alerta. */
+async function report(guild, data, opts) {
+  const incident = addIncident(guild, data);
+  await alert(guild, incident, opts).catch((e) => console.error('[alerta]', e));
+  return incident;
+}
+
+module.exports = { addIncident, alert, report, incidentEmbed, INCIDENT_INFO, INCIDENT_LABELS, SEVERITY, SEVERITY_LABEL };

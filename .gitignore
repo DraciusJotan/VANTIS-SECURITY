@@ -1,0 +1,15 @@
+# Dependências
+node_modules/
+
+# Segredos — NUNCA versionar (token do bot e client secret)
+.env
+.env.*
+!.env.example
+
+# Dados do bot: configs, incidentes e backups dos servidores
+data/
+
+# Diversos
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,385 @@
+'use strict';
+
+/**
+ * Dashboard web de configuração. Roda dentro do próprio processo do bot (sem dependências extras).
+ * Login com Discord (OAuth2, escopo "identify"); a permissão é verificada AO VIVO em cada
+ * requisição: só quem é administrador (ou dono) do servidor consegue ver/alterar algo.
+ */
+const http = require('node:http');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
+const storage = require('../storage');
+const backup = require('../backup');
+const actions = require('../actions');
+const lockdown = require('../lockdown');
+const { CONFIG_SPEC } = require('../config');
+const { INCIDENT_INFO } = require('../incidents');
+const { botHealth } = require('../commands');
+const { BOT_NAME, errMsg } = require('../util');
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const STATIC = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/vantis-base.css': ['vantis-base.css', 'text/css; charset=utf-8'],
+  '/vantis.webp': ['vantis.webp', 'image/webp'],
+};
+const SESSION_TTL = 7 * 24 * 3_600_000;
+const SNOWFLAKE = /^\d{17,20}$/;
+
+const sessions = new Map(); // id -> { user, expires }
+const pendingStates = new Map(); // state -> expires
+const lastRestore = new Map(); // guildId -> { at, ok, actions, details, error }
+
+function startDashboard(client, { port, host, baseUrl, clientSecret }) {
+  const secure = baseUrl.startsWith('https://');
+  const origin = new URL(baseUrl).origin;
+  const redirectUri = `${baseUrl}/callback`;
+
+  setInterval(() => {
+    const now = Date.now();
+    for (const [k, s] of sessions) if (s.expires < now) sessions.delete(k);
+    for (const [k, t] of pendingStates) if (t < now) pendingStates.delete(k);
+  }, 10 * 60_000).unref();
+
+  // ------------------------------------------------------------------ helpers
+  const headers = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'same-origin',
+    'Content-Security-Policy':
+      "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  };
+
+  function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
+    res.writeHead(status, { ...headers, 'Content-Type': type, 'Cache-Control': 'no-store', ...extra });
+    res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+  }
+  const json = (res, status, body) => send(res, status, body);
+  const fail = (res, status, message) => json(res, status, { error: message });
+
+  function redirect(res, location, cookies = []) {
+    res.writeHead(302, { ...headers, Location: location, 'Set-Cookie': cookies, 'Cache-Control': 'no-store' });
+    res.end();
+  }
+
+  function cookie(name, value, maxAgeSec) {
+    return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
+  }
+
+  function parseCookies(req) {
+    const out = {};
+    for (const part of (req.headers.cookie || '').split(';')) {
+      const i = part.indexOf('=');
+      if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    }
+    return out;
+  }
+
+  function getSession(req) {
+    const id = parseCookies(req).vs_session;
+    const s = id && sessions.get(id);
+    if (!s || s.expires < Date.now()) return null;
+    return s;
+  }
+
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks = [];
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > 16_384) {
+          reject(Object.assign(new Error('Corpo muito grande'), { status: 413 }));
+          req.destroy();
+        } else chunks.push(c);
+      });
+      req.on('end', () => {
+        if (!chunks.length) return resolve({});
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {
+          reject(Object.assign(new Error('JSON inválido'), { status: 400 }));
+        }
+      });
+      req.on('error', reject);
+    });
+  }
+
+  const avatarUrl = (u) =>
+    u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=64` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(u.id) >> 22n) % 6n)}.png`;
+
+  async function isAdmin(guild, userId) {
+    if (guild.ownerId === userId) return true;
+    const member = await guild.members.fetch(userId).catch(() => null);
+    return Boolean(member?.permissions.has(P.Administrator));
+  }
+
+  /** Troca menções do Discord (<@id>, <@&id>, <#id>) por nomes legíveis para o painel. */
+  function plainMentions(text, guild) {
+    return String(text || '')
+      .replace(/<@&(\d+)>/g, (_, id) => `@${guild.roles.cache.get(id)?.name || 'cargo removido'}`)
+      .replace(/<@!?(\d+)>/g, (_, id) => {
+        const u = client.users.cache.get(id);
+        return `@${u ? u.username : id}`;
+      })
+      .replace(/<#(\d+)>/g, (_, id) => `#${guild.channels.cache.get(id)?.name || 'canal removido'}`)
+      .replace(/<t:(\d+)(:\w)?>/g, (_, s) => new Date(Number(s) * 1000).toLocaleString('pt-BR'));
+  }
+
+  async function guildPayload(guild) {
+    const state = storage.getGuildState(guild.id);
+    const ld = state.lockdown;
+    await Promise.all(state.config.trustedUserIds.map((id) => client.users.fetch(id).catch(() => null)));
+    const execIds = [...new Set(state.incidents.slice(0, 60).map((i) => i.executorId).filter(Boolean))];
+    await Promise.all(execIds.map((id) => client.users.fetch(id).catch(() => null)));
+
+    return {
+      guild: { id: guild.id, name: guild.name, iconUrl: guild.iconURL({ size: 128 }), memberCount: guild.memberCount },
+      config: state.config,
+      spec: CONFIG_SPEC,
+      channels: [...guild.channels.cache.values()]
+        .filter((c) => c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement)
+        .sort((a, b) => a.rawPosition - b.rawPosition)
+        .map((c) => ({ id: c.id, name: c.name, parent: c.parent?.name || null })),
+      roles: [...guild.roles.cache.values()]
+        .filter((r) => r.id !== guild.id && !r.managed)
+        .sort((a, b) => b.position - a.position)
+        .map((r) => ({ id: r.id, name: r.name, color: r.hexColor })),
+      trusted: state.config.trustedUserIds.map((id) => {
+        const u = client.users.cache.get(id);
+        return u ? { id, username: u.username, globalName: u.globalName, bot: u.bot, avatarUrl: u.displayAvatarURL({ size: 64 }) } : { id, username: null };
+      }),
+      lockdown: ld?.active
+        ? { since: ld.since, reason: plainMentions(ld.reason, guild), auto: ld.auto, by: ld.byId ? plainMentions(`<@${ld.byId}>`, guild) : null, unlockAt: ld.unlockAt, blockedJoins: ld.blockedJoins || 0 }
+        : null,
+      health: botHealth(guild),
+      backups: storage.listBackups(guild.id),
+      restoring: actions.isRestoring(guild.id),
+      lastRestore: lastRestore.get(guild.id) || null,
+      incidents: state.incidents.slice(0, 60).map((i) => ({
+        id: i.id,
+        at: i.at,
+        type: i.type,
+        label: INCIDENT_INFO[i.type]?.label || i.type,
+        emoji: INCIDENT_INFO[i.type]?.emoji || '🛡️',
+        meaning: INCIDENT_INFO[i.type]?.meaning || '',
+        severity: i.severity,
+        summary: plainMentions(i.summary, guild),
+        executor: i.executorId ? plainMentions(`<@${i.executorId}>`, guild) : null,
+        details: i.details.map((d) => plainMentions(d, guild)),
+        actions: i.actions.map((a) => plainMentions(a, guild)),
+      })),
+    };
+  }
+
+  // ------------------------------------------------------------------ OAuth
+  function login(res) {
+    const state = crypto.randomBytes(16).toString('hex');
+    pendingStates.set(state, Date.now() + 10 * 60_000);
+    const url = new URL('https://discord.com/oauth2/authorize');
+    url.searchParams.set('client_id', client.user.id);
+    url.searchParams.set('redirect_uri', redirectUri);
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('scope', 'identify');
+    url.searchParams.set('state', state);
+    url.searchParams.set('prompt', 'none');
+    redirect(res, url.toString(), [cookie('vs_state', state, 600)]);
+  }
+
+  async function callback(req, res, url) {
+    const code = url.searchParams.get('code');
+    const state = url.searchParams.get('state');
+    const cookieState = parseCookies(req).vs_state;
+    if (url.searchParams.get('error')) return redirect(res, '/?erro=cancelado');
+    if (!code || !state || state !== cookieState || !pendingStates.has(state)) return redirect(res, '/?erro=estado');
+    pendingStates.delete(state);
+
+    const tokenRes = await fetch('https://discord.com/api/v10/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: client.user.id, client_secret: clientSecret, grant_type: 'authorization_code', code, redirect_uri: redirectUri }),
+    });
+    if (!tokenRes.ok) {
+      console.warn(`[dashboard] Falha no login OAuth (${tokenRes.status}): ${await tokenRes.text().catch(() => '')}`);
+      return redirect(res, '/?erro=oauth');
+    }
+    const token = await tokenRes.json();
+    const meRes = await fetch('https://discord.com/api/v10/users/@me', { headers: { Authorization: `Bearer ${token.access_token}` } });
+    if (!meRes.ok) return redirect(res, '/?erro=oauth');
+    const me = await meRes.json();
+
+    const sid = crypto.randomBytes(32).toString('hex');
+    sessions.set(sid, {
+      user: { id: me.id, username: me.username, globalName: me.global_name, avatarUrl: avatarUrl(me) },
+      expires: Date.now() + SESSION_TTL,
+    });
+    redirect(res, '/', [cookie('vs_session', sid, SESSION_TTL / 1000), cookie('vs_state', '', 0)]);
+  }
+
+  // ------------------------------------------------------------------ API
+  async function api(req, res, url, session) {
+    const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
+    const method = req.method;
+
+    if (parts[1] === 'me' && method === 'GET') {
+      const guilds = [];
+      for (const g of client.guilds.cache.values()) {
+        if (await isAdmin(g, session.user.id)) {
+          guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: lockdown.isActive(g.id) });
+        }
+      }
+      return json(res, 200, {
+        user: session.user,
+        guilds,
+        botName: BOT_NAME,
+        botAvatar: client.user.displayAvatarURL({ size: 128 }),
+        inviteUrl: `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=8`,
+      });
+    }
+
+    if (parts[1] !== 'guilds' || !SNOWFLAKE.test(parts[2] || '')) return fail(res, 404, 'Rota não encontrada');
+    const guild = client.guilds.cache.get(parts[2]);
+    if (!guild) return fail(res, 404, 'O bot não está nesse servidor');
+    if (!(await isAdmin(guild, session.user.id))) return fail(res, 403, 'Você precisa ser administrador desse servidor');
+
+    const rest = parts.slice(3);
+    const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req);
+    const by = session.user.id;
+
+    // GET /api/guilds/:id
+    if (!rest.length && method === 'GET') return json(res, 200, await guildPayload(guild));
+
+    // PATCH /api/guilds/:id/config
+    if (rest[0] === 'config' && method === 'PATCH') {
+      const { changes, errors } = actions.applyConfig(guild, body);
+      if (errors.length) return json(res, 400, { error: errors.join('\n'), errors });
+      if (changes.length) console.log(`[dashboard] ${session.user.username} alterou ${changes.map((c) => c.spec.key).join(', ')} em ${guild.name}`);
+      return json(res, 200, { changed: changes.length, config: storage.getGuildState(guild.id).config });
+    }
+
+    // POST /api/guilds/:id/trusted  |  DELETE /api/guilds/:id/trusted/:userId
+    if (rest[0] === 'trusted') {
+      const userId = method === 'DELETE' ? rest[1] : String(body.userId || '').trim();
+      if (!SNOWFLAKE.test(userId || '')) return fail(res, 400, 'ID de usuário inválido. Ele tem 17 a 20 dígitos.');
+      if (method === 'POST') {
+        const user = await client.users.fetch(userId).catch(() => null);
+        if (!user) return fail(res, 404, 'Nenhum usuário do Discord com esse ID.');
+        actions.setTrusted(guild, userId, true);
+        return json(res, 200, { ok: true });
+      }
+      if (method === 'DELETE') {
+        actions.setTrusted(guild, userId, false);
+        return json(res, 200, { ok: true });
+      }
+    }
+
+    // POST /api/guilds/:id/lockdown | /unlock
+    if (rest[0] === 'lockdown' && method === 'POST') {
+      const reason = String(body.reason || '').trim().slice(0, 300) || 'Bloqueio manual pelo dashboard';
+      const durationMin = Math.max(0, Math.min(10080, parseInt(body.durationMin, 10) || 0));
+      const r = await actions.startLockdown(guild, { reason, durationMin, byId: by });
+      if (r.already) return fail(res, 409, 'O servidor já está em bloqueio.');
+      return json(res, 200, { ok: true, actions: r.actions });
+    }
+    if (rest[0] === 'unlock' && method === 'POST') {
+      const r = await actions.endLockdown(guild, { byId: by });
+      if (r.notActive) return fail(res, 409, 'O servidor não está em bloqueio.');
+      if (r.busy) return fail(res, 409, 'Ainda estou aplicando o bloqueio. Tente de novo em alguns segundos.');
+      return json(res, 200, { ok: true, actions: r.actions });
+    }
+
+    // Backups
+    if (rest[0] === 'backups') {
+      if (rest.length === 1 && method === 'POST') {
+        const name = String(body.name || '').trim().slice(0, 60) || undefined;
+        const b = await backup.createBackup(guild, { name, auto: false, byId: by });
+        return json(res, 200, { ok: true, id: b.id });
+      }
+      const data = rest[1] && storage.loadBackup(guild.id, rest[1]);
+      if (!data) return fail(res, 404, 'Backup não encontrado.');
+      if (rest.length === 2 && method === 'DELETE') {
+        storage.deleteBackup(guild.id, data.id);
+        return json(res, 200, { ok: true });
+      }
+      if (rest[2] === 'plan' && method === 'POST') {
+        const plan = await backup.planRestore(guild, data, { removeExtras: Boolean(body.removeExtras) });
+        return json(res, 200, {
+          backup: { id: data.id, name: data.name, createdAt: data.createdAt },
+          missingRoles: plan.missingRoles.map((r) => r.name),
+          missingCategories: plan.missingCategories.map((c) => c.name),
+          missingChannels: plan.missingChannels.map((c) => c.name),
+          extraChannels: plan.extraChannels.map((c) => c.name),
+          extraRoles: plan.extraRoles.map((r) => r.name),
+          lockdown: lockdown.isActive(guild.id),
+        });
+      }
+      if (rest[2] === 'restore' && method === 'POST') {
+        if (actions.isRestoring(guild.id)) return fail(res, 409, 'Já existe uma restauração em andamento.');
+        // Roda em segundo plano; o painel acompanha pelo campo "restoring".
+        actions
+          .runRestore(guild, data, { removeExtras: Boolean(body.removeExtras), byId: by })
+          .then((out) => lastRestore.set(guild.id, { at: Date.now(), backupId: data.id, ok: !out.details?.length, actions: out.actions || [], details: out.details || [] }))
+          .catch((e) => lastRestore.set(guild.id, { at: Date.now(), backupId: data.id, ok: false, error: errMsg(e), actions: [], details: [] }));
+        return json(res, 202, { started: true });
+      }
+    }
+
+    return fail(res, 404, 'Rota não encontrada');
+  }
+
+  // ------------------------------------------------------------------ router
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, baseUrl);
+
+      if (req.method === 'GET' && STATIC[url.pathname]) {
+        const [file, type] = STATIC[url.pathname];
+        return send(res, 200, fs.readFileSync(path.join(PUBLIC_DIR, file)), type);
+      }
+      if (req.method === 'GET' && url.pathname === '/login') return login(res);
+      if (req.method === 'GET' && url.pathname === '/callback') return await callback(req, res, url);
+      if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, ready: client.isReady() });
+
+      if (url.pathname === '/logout' && req.method === 'POST') {
+        const id = parseCookies(req).vs_session;
+        if (id) sessions.delete(id);
+        return send(res, 200, { ok: true }, undefined, { 'Set-Cookie': cookie('vs_session', '', 0) });
+      }
+
+      if (url.pathname.startsWith('/api/')) {
+        // Proteção CSRF: toda alteração precisa vir do próprio painel.
+        if (req.method !== 'GET') {
+          const reqOrigin = req.headers.origin;
+          if (req.headers['x-requested-with'] !== 'vantis-dashboard' || (reqOrigin && reqOrigin !== origin)) {
+            return fail(res, 403, 'Requisição recusada.');
+          }
+        }
+        const session = getSession(req);
+        if (!session) return fail(res, 401, 'Sessão expirada. Entre de novo.');
+        if (!client.isReady()) return fail(res, 503, 'O bot ainda está conectando ao Discord.');
+        return await api(req, res, url, session);
+      }
+
+      return send(res, 404, 'Não encontrado', 'text/plain; charset=utf-8');
+    } catch (e) {
+      console.error('[dashboard]', e);
+      if (!res.headersSent) fail(res, e.status || 500, e.status ? e.message : `Erro interno: ${errMsg(e)}`);
+    }
+  });
+
+  server.on('error', (e) => {
+    if (e.code === 'EADDRINUSE') console.error(`[dashboard] A porta ${port} já está em uso. Defina outra em DASHBOARD_PORT no .env.`);
+    else console.error('[dashboard]', e);
+  });
+  server.listen(port, host, () => {
+    console.log(`[dashboard] Painel no ar em ${baseUrl}`);
+    console.log(`[dashboard] Redirect cadastrado no Developer Portal deve ser exatamente: ${redirectUri}`);
+  });
+  return server;
+}
+
+module.exports = { startDashboard };

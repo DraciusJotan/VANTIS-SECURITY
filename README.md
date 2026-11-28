@@ -1,0 +1,150 @@
+# V A N T I S - SECURITY
+
+Bot de proteção para Discord: **anti-raid**, **backup** e **restauração** da estrutura do servidor.
+
+## O que ele faz
+
+### 1. Anti-raid
+| Monitora | Como detecta |
+|---|---|
+| Entrada de muitos membros | N entradas numa janela de tempo |
+| Contas suspeitas entrando juntas | N contas mais novas que X dias numa janela |
+| Exclusão anormal de canais/categorias | Por pessoa, via registro de auditoria |
+| Criação excessiva de canais | Por pessoa |
+| Criação (e exclusão) de cargos em massa | Por pessoa |
+| Alterações suspeitas de permissões | Overwrites e cargos; permissão crítica (Administrador, Gerenciar servidor/cargos/webhooks) concedida é **revertida na hora** |
+| Mensagens repetitivas e spam | Flood, mensagens idênticas, menções em massa, mesma mensagem de várias contas, spam por webhook |
+| Banimentos/expulsões em massa | Por pessoa |
+
+Quando identifica um ataque:
+1. **Ativa o modo de emergência** (se `lockdown_automatico` estiver ligado).
+2. **Bloqueia o envio de mensagens**: nega Enviar mensagens/threads/reações ao @everyone em todos os canais.
+3. **Impede novas entradas**: pausa os convites, eleva a verificação ao máximo e expulsa quem entrar durante o bloqueio.
+4. **Registra o responsável** (pelo registro de auditoria do Discord) no histórico de incidentes.
+5. **Alerta os administradores**: no canal de logs, menciona o cargo de alerta e manda DM ao dono.
+6. **Aplica a contenção configurada**: remove os cargos, expulsa ou bane o responsável; apaga canais/cargos que ele criou; expulsa/bane quem entrou na onda; castiga spammers e exclui webhooks de spam.
+
+O dono do servidor, o próprio bot e os usuários **confiáveis** são ignorados pelo anti-raid.
+
+### 2. Backup
+Salva categorias, canais de texto e de voz, cargos, hierarquia de cargos, permissões e overwrites dos canais. **Mensagens não são incluídas.**
+Faz backup automático a cada 24h (configurável) e guarda os 10 mais recentes. Não faz backup automático durante ou até 2h depois de um ataque, para não salvar uma estrutura destruída. Se você fizer um backup manual durante o bloqueio, ele salva as permissões de antes do bloqueio.
+
+### 3. Restauração
+`/backup restore` recria categorias, canais e cargos excluídos, corrige permissões e overwrites, recoloca os canais nas categorias e reorganiza a hierarquia de cargos quando possível.
+Antes de mexer em qualquer coisa, mostra **uma prévia e pede confirmação** com botão. Com `remover_extras:True`, também apaga canais e cargos que não existem no backup (por exemplo, os criados pela raid). A prévia lista o que será apagado.
+
+## Comandos
+Todos exigem **Administrador**.
+
+| Comando | Função |
+|---|---|
+| `/security status` | Status da proteção |
+| `/backup create` | Criar backup |
+| `/backup list` | Consultar backups |
+| `/backup restore` | Restaurar a estrutura (com confirmação) |
+| `/backup delete` | Apagar um backup |
+| `/security lockdown` | Ativar o bloqueio (opcional: motivo e duração) |
+| `/security unlock` | Desativar o bloqueio (volta tudo exatamente como era) |
+| `/security logs` | Consultar incidentes (`incidente:<ID>` mostra os detalhes) |
+| `/security config ...` | Configurar a proteção: `ver`, `geral`, `entradas`, `protecao`, `spam`, `backup`, `confiaveis` |
+| `/security dashboard` | Link do painel web |
+
+> O Discord não permite usar `/security` sozinho quando o comando tem subcomandos; por isso o status fica em `/security status`.
+
+---
+
+## Instalação
+
+### Passo 1: criar o bot e pegar o token
+1. Abra <https://discord.com/developers/applications> e clique em **New Application**. Use o nome `V A N T I S - SECURITY`.
+2. No menu da esquerda, abra **Bot**.
+3. Clique em **Reset Token** → **Yes, do it!**. Se a conta tiver 2FA, ela vai pedir o código.
+   Copie o token que aparece. **Ele só é mostrado uma vez.** Se perder, é só clicar em Reset Token de novo.
+4. Ainda em **Bot**, em **Privileged Gateway Intents**, ative e **salve** (Save Changes):
+   - ✅ **SERVER MEMBERS INTENT**
+   - ✅ **MESSAGE CONTENT INTENT**
+
+**Problemas comuns com o token**
+- *O botão Reset Token pede uma senha ou um código:* é a verificação de 2FA da sua conta Discord.
+- *"Token inválido" ao iniciar:* o token foi copiado pela metade ou com espaços, ou foi resetado depois. Gere outro e cole de novo.
+- *"Used disallowed intents":* faltou ativar as duas intents do item 4 (e clicar em Save).
+- *O token vazou (foi postado em algum lugar)?* Clique em Reset Token imediatamente. O Discord também invalida sozinho tokens que aparecem no GitHub.
+
+### Passo 2: configurar
+```powershell
+git clone https://github.com/DraciusJotan/VANTIS-SECURITY.git
+cd VANTIS-SECURITY
+npm install
+copy .env.example .env
+```
+Abra o `.env` e cole o token em `DISCORD_TOKEN=`. **Nunca envie esse arquivo para ninguém nem para o Git** (ele já está no `.gitignore`).
+
+### Passo 3: iniciar
+```powershell
+npm start
+```
+No console aparece um **link de convite**. Abra-o, escolha o servidor e autorize.
+
+### Passo 4: deixar o bot no topo
+Em **Configurações do servidor → Cargos**, arraste o cargo do bot para **o topo da lista**. O Discord só permite agir sobre quem tem cargo abaixo do cargo do bot, então um atacante com cargo acima dele não pode ser contido.
+
+### Passo 5: configurar no servidor
+```
+/security config geral canal_logs:#seguranca cargo_alerta:@Staff
+/security config confiaveis acao:Adicionar usuario:@SeuAdmin
+/backup create nome:inicial
+/security status
+```
+Adicione como **confiáveis** os administradores e os bots de confiança, por exemplo bots de música ou ticket que criam canais. Assim as ações deles não disparam o anti-raid.
+
+## Dashboard web
+Pelo painel você configura tudo pelo navegador: limites do anti-raid, canal e cargo de alerta, usuários confiáveis, modo de emergência, backups (com prévia antes de restaurar) e histórico de incidentes. O login é feito com a conta do Discord, e cada pessoa só vê os servidores em que é **administrador**. Essa permissão é conferida de novo a cada ação.
+
+O painel roda dentro do próprio bot. Para ligar:
+1. No [Developer Portal](https://discord.com/developers/applications), abra o app → **OAuth2**.
+2. Em **Client Secret**, clique em **Reset Secret** e copie o valor.
+3. Ainda em OAuth2, em **Redirects**, clique em **Add Redirect**, coloque `http://localhost:3000/callback` e salve.
+4. No `.env`, adicione:
+   ```
+   DISCORD_CLIENT_SECRET=o_secret_copiado
+   ```
+5. Reinicie o bot e abra <http://localhost:3000>. No Discord, `/security dashboard` mostra o link.
+
+Quando o bot estiver hospedado, defina `DASHBOARD_URL` com o endereço público e cadastre `<DASHBOARD_URL>/callback` também em Redirects (veja **Hospedagem**).
+
+---
+
+## Dados
+Ficam na pasta `data/` (configuração, incidentes e backups, em JSON), ou na pasta definida em `VANTIS_BOT_DATA_DIR`. Essa pasta está no `.gitignore`.
+
+## Hospedagem (Railway)
+O bot precisa ficar ligado 24h. A Vercel não serve para isso, e planos gratuitos que "dormem" sem acesso deixariam o servidor desprotegido. A recomendação é o **Railway**: ele faz deploy direto do GitHub, tem disco persistente para os backups e dá um endereço público para o painel. O plano Hobby custa US$ 5/mês, com US$ 5 de uso incluídos, o que basta para este bot. Confira o preço atual em <https://railway.com/pricing>.
+
+1. **Crie a conta.** Entre em <https://railway.com> com o GitHub e assine o plano Hobby.
+2. **Crie o projeto.** Clique em **New Project → Deploy from GitHub repo**, autorize o Railway a ver seus repositórios e escolha `DraciusJotan/VANTIS-SECURITY`. O Railway detecta o Node e roda `npm install` e `npm start` sozinho.
+3. **Adicione o disco.** No serviço, clique com o botão direito → **Attach Volume** (ou `Ctrl+K` → "volume"). Use o mount path `/data`. Sem isso, configurações e backups somem a cada deploy.
+4. **Gere o endereço público.** Vá em **Settings → Networking → Generate Domain**. Se ele pedir a porta, use `8080`. Você recebe algo como `https://vantis-security-production.up.railway.app`.
+5. **Configure as variáveis.** Em **Variables**, adicione:
+   | Nome | Valor |
+   |---|---|
+   | `DISCORD_TOKEN` | token do bot |
+   | `DISCORD_CLIENT_SECRET` | client secret do OAuth2 |
+   | `DASHBOARD_URL` | o endereço do passo 4, sem barra no final |
+   | `PORT` | `8080` |
+   | `VANTIS_BOT_DATA_DIR` | `/data` |
+
+   Salve. O Railway faz um novo deploy sozinho.
+6. **Cadastre o redirect.** No [Developer Portal](https://discord.com/developers/applications) → seu app → **OAuth2 → Redirects**, adicione `<DASHBOARD_URL>/callback` e salve. Pode manter o de `localhost`.
+7. **Desligue o bot local.** Feche o `npm start` no seu PC: duas cópias com o mesmo token brigam entre si.
+8. **Confira.** Em **Deployments → View Logs** devem aparecer `Conectado como V A N T I S - SECURITY` e `Painel no ar em https://…`. Abra o endereço e entre com o Discord.
+
+Toda vez que você der `git push` na branch `main`, o Railway publica a versão nova sozinho. Os dados no volume `/data` continuam.
+
+**Se o painel abrir mas o login falhar:** o `DASHBOARD_URL` e o redirect cadastrado no Discord precisam ser **idênticos** (mesmo `https`, sem barra no final, terminando em `/callback`).
+
+## Verificação sem token
+```powershell
+npm run check
+```
+Carrega todos os módulos e valida a definição dos comandos.

@@ -1,0 +1,718 @@
+'use strict';
+
+/* ================================================================
+   VANTIS · Security — painel do bot
+   Mesmo visual e estrutura do site de estudos (vantis-base.css).
+   Texto vindo do servidor entra no DOM só via textContent.
+   ================================================================ */
+(() => {
+  const root = document.getElementById('app');
+  const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null };
+
+  const TABS = [
+    ['overview', 'Visão geral'],
+    ['config', 'Configuração'],
+    ['backups', 'Backups'],
+    ['incidents', 'Incidentes'],
+  ];
+  const GROUP_INTRO = {
+    geral: 'Liga e desliga a proteção, define onde chegam os alertas e como o modo de emergência se comporta.',
+    entradas: 'Detecta raids pela quantidade de pessoas entrando ao mesmo tempo e pela idade das contas.',
+    protecao: 'Limites por pessoa. Quem passar de um deles dentro da janela de tempo é tratado como ataque (nuke).',
+    spam: 'Flood, mensagens repetidas e menções em massa. Quem tem “Gerenciar mensagens” é ignorado.',
+    backup: 'O bot salva a estrutura sozinho de tempos em tempos. Backups manuais nunca são apagados automaticamente.',
+  };
+  const SEV = { low: 'Baixa', medium: 'Média', high: 'Alta', critical: 'Crítica' };
+
+  // ---------------------------------------------------------------- utilidades
+  function el(tag, attrs = {}, ...kids) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === false || v == null) continue;
+      if (k === 'class') node.className = v;
+      else if (k === 'text') node.textContent = v;
+      else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat(Infinity)) {
+      if (c == null || c === false) continue;
+      node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return node;
+  }
+
+  /** **negrito** e `código` sem innerHTML. */
+  function rich(text) {
+    const s = String(text || '');
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const m of s.matchAll(/(\*\*[^*]+\*\*|`[^`]+`)/g)) {
+      frag.append(s.slice(last, m.index));
+      frag.append(m[0].startsWith('**') ? el('strong', {}, m[0].slice(2, -2)) : el('code', {}, m[0].slice(1, -1)));
+      last = m.index + m[0].length;
+    }
+    frag.append(s.slice(last));
+    return frag;
+  }
+
+  function ago(ms) {
+    const s = Math.round((Date.now() - ms) / 1000);
+    if (s < 60) return 'agora mesmo';
+    const m = Math.round(s / 60);
+    if (m < 60) return `há ${m} min`;
+    const h = Math.round(m / 60);
+    if (h < 48) return `há ${h} h`;
+    return `há ${Math.round(h / 24)} dias`;
+  }
+  const fmtDate = (ms) => new Date(ms).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+
+  function toast(text, kind = 'success') {
+    const t = el('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
+      el('span', {}, text),
+      el('button', { class: 'toast-x', type: 'button', 'aria-label': 'Fechar', onclick: () => t.remove() }, '×'));
+    document.getElementById('toasts').append(t);
+    setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 250); }, kind === 'error' ? 7000 : 4500);
+  }
+
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'vantis-dashboard', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      S.me = null;
+      mount(viewGate());
+      throw new Error(data.error || 'Sessão expirada. Entre de novo.');
+    }
+    if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+    return data;
+  }
+
+  function mount(...nodes) {
+    root.replaceChildren(...nodes.flat().filter(Boolean));
+  }
+
+  const LOGO = () => el('img', { class: 'brand-mark', src: '/vantis.webp', alt: '', 'aria-hidden': 'true' });
+
+  function guildIco(g) {
+    if (g.iconUrl) return el('img', { class: 'guild-ico', src: g.iconUrl, alt: '' });
+    return el('span', { class: 'guild-ico', 'aria-hidden': 'true' }, g.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase());
+  }
+
+  // Mesma rede de pontos da tela de entrada do site.
+  function networkBackdrop() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'net');
+    svg.setAttribute('viewBox', '0 0 1200 800');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+    svg.setAttribute('aria-hidden', 'true');
+    let seed = 11;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const pts = Array.from({ length: 46 }, () => [rnd() * 1200, rnd() * 800]);
+    const g = document.createElementNS(ns, 'g');
+    pts.forEach(([x1, y1], i) => {
+      pts.slice(i + 1).forEach(([x2, y2]) => {
+        const d = Math.hypot(x2 - x1, y2 - y1);
+        if (d > 190) return;
+        const l = document.createElementNS(ns, 'line');
+        Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => l.setAttribute(k, v.toFixed(1)));
+        l.style.setProperty('--len', d.toFixed(0));
+        l.style.animationDelay = `${(x1 / 1200) * 1.4}s`;
+        g.append(l);
+      });
+    });
+    pts.forEach(([cx, cy]) => {
+      const c = document.createElementNS(ns, 'circle');
+      c.setAttribute('cx', cx.toFixed(1)); c.setAttribute('cy', cy.toFixed(1)); c.setAttribute('r', '2.2');
+      g.append(c);
+    });
+    svg.append(g);
+    return svg;
+  }
+
+  // ---------------------------------------------------------------- diálogos
+  const dlg = document.getElementById('modal');
+  function openDialog({ title, body, actions, wide = false }) {
+    document.getElementById('modal-title').textContent = title;
+    document.getElementById('modal-body').replaceChildren(...[body].flat().filter(Boolean));
+    document.getElementById('modal-actions').replaceChildren(...actions);
+    dlg.classList.toggle('wide', wide);
+    if (!dlg.open) dlg.showModal();
+    return () => dlg.open && dlg.close();
+  }
+
+  function confirmBox({ title, text, ok = 'Confirmar', danger = true }) {
+    return new Promise((resolve) => {
+      let close;
+      const yes = el('button', { class: danger ? 'btn danger' : 'btn', type: 'button', onclick: () => { close(); resolve(true); } }, ok);
+      const no = el('button', { class: 'btn ghost', type: 'button', onclick: () => { close(); resolve(false); } }, 'Cancelar');
+      close = openDialog({ title, body: el('p', {}, rich(text)), actions: [no, yes] });
+      dlg.addEventListener('cancel', () => resolve(false), { once: true });
+      yes.focus();
+    });
+  }
+
+  // ---------------------------------------------------------------- estrutura
+  function topbar() {
+    const inGuild = Boolean(S.data);
+    const crit = inGuild ? S.data.incidents.filter((i) => i.severity === 'critical' && i.at > Date.now() - 86_400_000).length : 0;
+    const nav = inGuild
+      ? el('nav', { class: 'topnav', 'aria-label': 'Seções' },
+          TABS.map(([id, label]) => el('a', {
+            href: `#/g/${S.guildId}/${id}`, class: S.tab === id ? 'active' : '', 'aria-current': S.tab === id ? 'page' : null,
+          }, label, id === 'incidents' && crit ? el('span', { class: 'badge danger', 'aria-label': `${crit} críticos em 24h` }, crit) : null)))
+      : el('nav', { class: 'topnav', 'aria-label': 'Principal' }, el('a', { href: '#/', class: 'active', 'aria-current': 'page' }, 'Servidores'));
+    return el('header', { class: 'topbar' },
+      el('a', { class: 'brand', href: '#/' }, LOGO(), 'VANTIS', el('span', { class: 'brand-tag' }, 'SECURITY')),
+      nav,
+      profileMenu());
+  }
+
+  function profileMenu() {
+    const u = S.me.user;
+    const name = u.globalName || u.username;
+    const avatar = (cls) => el('img', { class: cls, src: u.avatarUrl, alt: '', 'aria-hidden': 'true' });
+    const btn = el('button', { class: 'profile-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': 'profile-menu' },
+      avatar('avatar'), el('span', { class: 'profile-name', 'aria-hidden': 'true' }, name), el('span', { class: 'chev', 'aria-hidden': 'true' }),
+      el('span', { class: 'sr-only' }, `Menu da conta de ${name}`));
+    const menu = el('div', { class: 'menu', id: 'profile-menu', role: 'menu', 'aria-label': 'Conta', hidden: true },
+      el('div', { class: 'menu-head' }, avatar('avatar lg'),
+        el('div', {}, el('b', {}, name), el('small', {}, `@${u.username}`), el('span', { class: 'role-tag' }, 'Administrador'))),
+      el('a', { role: 'menuitem', href: '#/' }, 'Trocar de servidor'),
+      el('a', { role: 'menuitem', href: S.me.inviteUrl, target: '_blank', rel: 'noopener' }, 'Adicionar o bot a outro servidor'),
+      el('div', { class: 'menu-sep', role: 'separator' }),
+      el('button', { role: 'menuitem', type: 'button', class: 'danger-item', onclick: logout }, 'Sair'));
+    const wrap = el('div', { class: 'profile' }, btn, menu);
+    const items = () => [...menu.querySelectorAll('[role=menuitem]')];
+    const onDoc = (e) => { if (!wrap.contains(e.target)) close(); };
+    const onKey = (e) => {
+      const list = items();
+      const i = list.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); close(); btn.focus(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+      else if (e.key === 'Tab') close();
+    };
+    function open() {
+      menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      document.addEventListener('click', onDoc); menu.addEventListener('keydown', onKey);
+      items()[0].focus();
+    }
+    function close() {
+      menu.hidden = true; btn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('click', onDoc); menu.removeEventListener('keydown', onKey);
+    }
+    btn.addEventListener('click', (e) => { e.stopPropagation(); menu.hidden ? open() : close(); });
+    menu.addEventListener('click', (e) => { if (e.target.closest('[role=menuitem]')) close(); });
+    return wrap;
+  }
+
+  function footer() {
+    return el('footer', { class: 'site-foot' },
+      el('span', {}, 'VANTIS · Security — painel de proteção do servidor'),
+      el('span', {}, 'beyond the invisible network.'));
+  }
+
+  const loading = (text) => el('main', { class: 'page' }, el('div', { class: 'loading' }, el('div', {}, el('div', { class: 'spinner' }), el('p', {}, text))));
+
+  // ---------------------------------------------------------------- entrada
+  function viewGate() {
+    const params = new URLSearchParams(location.search);
+    const erro = params.get('erro');
+    if (erro) history.replaceState(null, '', '/');
+    const errText = {
+      cancelado: 'O login foi cancelado no Discord.',
+      estado: 'O login expirou ou foi aberto em outra aba. Tente de novo.',
+      oauth: 'O Discord recusou o login. Confira o Client Secret e o Redirect no Developer Portal.',
+    }[erro];
+    const discordIco = () => {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('class', 'btn-discord-ico'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', 'M20.3 4.4A19.7 19.7 0 0 0 15.4 3l-.6 1.3a18.3 18.3 0 0 0-5.6 0L8.6 3a19.6 19.6 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18a19.9 19.9 0 0 0 6 3l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.1-.8-9.6-3.6-13.6ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.4S6.8 10.5 8 10.5s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z');
+      svg.append(p);
+      return svg;
+    };
+    return el('main', { class: 'gate' },
+      networkBackdrop(),
+      el('div', { class: 'gate-inner' },
+        el('div', { class: 'gate-brand' }, LOGO(), el('span', {}, 'VANTIS')),
+        el('p', { class: 'tagline' }, 'security · painel de proteção'),
+        el('div', { class: 'gate-card' },
+          el('h2', {}, 'Entrar no painel'),
+          el('p', { class: 'sub' }, 'Use sua conta do Discord. Você verá só os servidores em que é ', el('strong', {}, 'administrador'), '.'),
+          errText ? el('div', { class: 'form-msg error', role: 'alert' }, errText) : null,
+          el('a', { class: 'btn block', href: '/login' }, discordIco(), 'Entrar com Discord'),
+          el('p', { class: 'privacy-hint' }, 'O painel recebe apenas seu nome e avatar do Discord. Nenhuma mensagem sua é lida.'))));
+  }
+
+  async function logout() {
+    await fetch('/logout', { method: 'POST' }).catch(() => {});
+    S.me = null; S.data = null; S.guildId = null;
+    location.hash = '';
+    mount(viewGate());
+  }
+
+  // ---------------------------------------------------------------- servidores
+  function viewPicker() {
+    const { guilds, inviteUrl } = S.me;
+    const first = (S.me.user.globalName || S.me.user.username).split(' ')[0];
+    const cards = guilds.map((g) =>
+      el('button', { class: 'practice-card', type: 'button', onclick: () => (location.hash = `#/g/${g.id}/overview`) },
+        el('div', { class: 'card-top' }, guildIco(g),
+          el('div', {}, el('h2', {}, g.name), el('p', {}, `${g.memberCount ?? '?'} membros`))),
+        el('p', {}, g.lockdown ? el('span', { class: 'sig alert' }, 'Modo de emergência ativo') : el('span', { class: 'sig ok' }, 'Protegido')),
+        el('span', { class: 'go' }, 'Abrir painel →')));
+    cards.push(el('a', { class: 'practice-card add', href: inviteUrl, target: '_blank', rel: 'noopener' },
+      el('h2', {}, '+ Adicionar a outro servidor'),
+      el('p', {}, 'Convide o bot para mais um servidor. Ele aparece aqui assim que entrar.'),
+      el('span', { class: 'go' }, 'Abrir convite →')));
+    return [topbar(), el('main', { class: 'page', id: 'main' },
+      el('div', { class: 'page-head' },
+        el('h1', {}, `Olá, ${first}`),
+        el('p', {}, guilds.length ? 'Escolha o servidor que você quer proteger ou configurar.' : 'O bot ainda não está em nenhum servidor em que você é administrador.')),
+      el('div', { class: 'practice-grid' }, cards)), footer()];
+  }
+
+  // ---------------------------------------------------------------- servidor
+  async function openGuild(id, tab) {
+    S.tab = TABS.some(([t]) => t === tab) ? tab : (['geral', 'entradas', 'protecao', 'spam', 'backup', 'trusted'].includes(tab) ? 'config' : 'overview');
+    if (S.guildId !== id || !S.data) {
+      S.dirty = {};
+      mount(loading('Carregando servidor…'));
+      try {
+        S.data = await api('GET', `/api/guilds/${id}`);
+        S.guildId = id;
+      } catch (e) {
+        toast(e.message, 'error');
+        location.hash = '#/';
+        return;
+      }
+    }
+    renderGuild();
+  }
+
+  async function refresh() {
+    if (!S.guildId) return;
+    S.data = await api('GET', `/api/guilds/${S.guildId}`);
+    renderGuild();
+  }
+
+  function renderGuild() {
+    clearTimeout(S.poll);
+    if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
+    const view = { overview: viewOverview, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    mount(topbar(), el('main', { class: S.tab === 'overview' ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar());
+  }
+
+  function pageHead(title, text, extra) {
+    return el('div', { class: 'page-head' },
+      el('h1', {}, title), text ? el('p', {}, text) : null, extra ? el('div', { class: 'head-extra' }, extra) : null);
+  }
+
+  // ---------------------------------------------------------------- visão geral
+  function setupChecklist(d) {
+    // [ok, o que falta fazer]
+    return [
+      [d.config.enabled, 'Ligar a proteção (Configuração → Geral)'],
+      [Boolean(d.config.logChannelId), 'Escolher um canal para os alertas (Configuração → Geral)'],
+      [Boolean(d.config.alertRoleId), 'Escolher um cargo para ser marcado nos alertas, como @Staff (Configuração → Geral)'],
+      [d.backups.length > 0, 'Criar o primeiro backup (aba Backups)'],
+      [d.health.length === 0, 'BOT_HEALTH'],
+      [d.config.backupIntervalHours > 0, 'Ligar o backup automático (Configuração → Backup)'],
+    ];
+  }
+
+  function ring(done, total) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'ring'); svg.setAttribute('viewBox', '0 0 120 120'); svg.setAttribute('aria-hidden', 'true');
+    const C = 2 * Math.PI * 52;
+    const mk = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text) n.textContent = text; return n; };
+    svg.append(
+      mk('circle', { class: 'ring-track', cx: 60, cy: 60, r: 52 }),
+      mk('circle', { class: 'ring-fill', cx: 60, cy: 60, r: 52, 'stroke-dasharray': C.toFixed(1), 'stroke-dashoffset': (C * (1 - done / total)).toFixed(1) }),
+      mk('text', { class: 'ring-pct', x: 60, y: 66 }, `${Math.round((done / total) * 100)}%`),
+      mk('text', { class: 'ring-sub', x: 60, y: 84 }, 'pronto'));
+    return svg;
+  }
+
+  function viewOverview() {
+    const d = S.data;
+    const day = Date.now() - 86_400_000;
+    const inc24 = d.incidents.filter((i) => i.at >= day);
+    const crit = inc24.filter((i) => i.severity === 'critical').length;
+    const checks = setupChecklist(d);
+    const done = checks.filter(([ok]) => ok).length;
+    const l = d.lockdown;
+
+    let tag; let next; let meta; let actions;
+    if (l) {
+      tag = 'modo de emergência';
+      next = 'Servidor trancado';
+      meta = `Desde ${fmtDate(l.since)} · ${l.auto ? 'ativado automaticamente' : `ativado por ${l.by || 'um administrador'}`} · ${l.blockedJoins} entrada(s) barrada(s)${l.unlockAt ? ` · abre sozinho ${fmtDate(l.unlockAt)}` : ''}`;
+      actions = [el('button', { class: 'btn ok hero-cta', type: 'button', onclick: doUnlock }, 'Desbloquear servidor')];
+    } else if (!d.config.enabled) {
+      tag = 'proteção desligada';
+      next = 'O anti-raid está pausado';
+      meta = 'Nada está sendo monitorado neste servidor agora.';
+      actions = [el('button', { class: 'btn hero-cta', type: 'button', onclick: () => saveConfig({ enabled: true }) }, 'Ligar proteção')];
+    } else {
+      tag = 'beyond the invisible network';
+      next = 'Servidor protegido';
+      meta = 'Entradas, canais, cargos, permissões e spam monitorados em tempo real.';
+      actions = [el('button', { class: 'btn ghost', type: 'button', onclick: lockdownDialog }, 'Ativar modo de emergência')];
+    }
+
+    const hero = el('section', { class: `hero${l ? ' alert' : ''}` },
+      networkBackdrop(),
+      el('div', { class: 'hero-grad', 'aria-hidden': 'true' }),
+      el('div', { class: 'hero-inner' },
+        el('div', { class: 'hero-copy' },
+          el('p', { class: 'hero-tag' }, tag),
+          el('h1', { class: 'hero-title' }, d.guild.name),
+          el('p', { class: 'hero-lead' },
+            el('span', { class: 'hero-kicker' }, l ? `Motivo: ${l.reason}` : 'Situação'),
+            el('span', { class: 'hero-next' }, next),
+            el('span', { class: 'hero-meta' }, meta)),
+          el('div', { class: 'hero-actions' }, actions)),
+        el('div', { class: 'hero-ring' }, ring(done, checks.length), el('p', { class: 'hero-ring-sub' }, `${done} de ${checks.length} itens configurados`))));
+
+    const stats = el('div', { class: 'stats' },
+      el('div', { class: 'stat' }, el('b', {}, d.backups.length), el('span', {}, d.backups[0] ? `backups · último ${ago(d.backups[0].createdAt)}` : 'backups · nenhum ainda')),
+      el('div', { class: `stat${crit ? ' alert' : ''}` }, el('b', {}, inc24.length), el('span', {}, crit ? `incidentes em 24h · ${crit} crítico(s)` : 'incidentes em 24h')),
+      el('div', { class: 'stat' }, el('b', {}, d.trusted.length), el('span', {}, 'usuários confiáveis')),
+      el('div', { class: 'stat' }, el('b', {}, d.guild.memberCount ?? '—'), el('span', {}, 'membros no servidor')));
+
+    const pending = checks.filter(([ok]) => !ok);
+    const signal = pending.length
+      ? el('div', { class: `signal-card ${d.health.length ? 'alert' : 'attention'}` },
+          el('h2', {}, 'Falta pouco para a proteção ficar completa'),
+          el('p', {}, 'Faça o que está abaixo para o bot conseguir agir em qualquer ataque.'),
+          el('ul', {},
+            d.health.map((x) => el('li', { class: 'alert' }, x)),
+            pending.filter(([, label]) => label !== 'BOT_HEALTH').map(([, label]) => el('li', {}, label))),
+          el('div', { class: 'signal-facts' },
+            el('a', { href: `#/g/${d.guild.id}/config` }, 'Abrir configuração →'),
+            !d.backups.length ? el('a', { href: `#/g/${d.guild.id}/backups` }, 'Criar backup →') : null))
+      : el('div', { class: 'signal-card' },
+          el('h2', {}, 'Tudo configurado'),
+          el('p', {}, 'Canal de alertas, backups e permissões estão em ordem. O bot está pronto para agir sozinho.'));
+
+    const recent = d.incidents.slice(0, 3);
+    return [hero, stats, el('div', { class: 'section' }, signal),
+      el('div', { class: 'section' },
+        el('div', { class: 'section-head' },
+          el('div', {}, el('h2', {}, 'Últimos incidentes'), el('p', {}, 'O que o bot detectou e fez mais recentemente.')),
+          el('a', { class: 'btn ghost small', href: `#/g/${d.guild.id}/incidents` }, 'Ver todos')),
+        recent.length ? el('div', { class: 'inc-list' }, recent.map(incidentItem)) : el('div', { class: 'empty' }, 'Nenhum incidente registrado até agora.'))];
+  }
+
+  function lockdownDialog() {
+    const reason = el('input', { id: 'ld-reason', maxlength: '300', placeholder: 'Ex.: raid em andamento' });
+    const dur = el('select', { id: 'ld-dur' },
+      [['0', 'Até eu desbloquear'], ['15', '15 minutos'], ['30', '30 minutos'], ['60', '1 hora'], ['180', '3 horas'], ['720', '12 horas']].map(([v, t]) => el('option', { value: v }, t)));
+    const go = el('button', { class: 'btn', type: 'button' }, 'Ativar bloqueio');
+    const cancel = el('button', { class: 'btn ghost', type: 'button' }, 'Cancelar');
+    const close = openDialog({
+      title: 'Ativar modo de emergência?',
+      body: [
+        el('p', {}, rich('Membros comuns **não poderão enviar mensagens**, os convites ficam pausados e quem tentar entrar é expulso. Administradores continuam com acesso normal. Ao desbloquear, tudo volta exatamente como era.')),
+        el('label', { for: 'ld-reason' }, 'Motivo'), reason,
+        el('label', { for: 'ld-dur' }, 'Duração'), dur,
+      ],
+      actions: [cancel, go],
+    });
+    cancel.onclick = close;
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = 'Bloqueando…';
+      try {
+        const r = await api('POST', `/api/guilds/${S.guildId}/lockdown`, { reason: reason.value, durationMin: Number(dur.value) });
+        close();
+        toast(`Servidor bloqueado. ${r.actions[0] || ''}`);
+        await refresh();
+      } catch (e) { toast(e.message, 'error'); go.disabled = false; go.textContent = 'Ativar bloqueio'; }
+    };
+    reason.focus();
+  }
+
+  async function doUnlock(e) {
+    const b = e.currentTarget;
+    b.disabled = true; b.textContent = 'Desbloqueando…';
+    try {
+      const r = await api('POST', `/api/guilds/${S.guildId}/unlock`);
+      toast(`Servidor desbloqueado. ${r.actions[0] || ''}`);
+      await refresh();
+    } catch (err) { toast(err.message, 'error'); b.disabled = false; b.textContent = 'Desbloquear servidor'; }
+  }
+
+  // ---------------------------------------------------------------- configuração
+  function unitFor(key) {
+    if (/Sec$/.test(key)) return 's';
+    if (/Min$/.test(key)) return 'min';
+    if (/Hours$/.test(key)) return 'h';
+    if (/Days$/.test(key)) return 'dias';
+    return '';
+  }
+  const valueOf = (key) => (key in S.dirty ? S.dirty[key] : S.data.config[key]);
+
+  function setDirty(key, value) {
+    if (value === S.data.config[key]) delete S.dirty[key];
+    else S.dirty[key] = value;
+    document.querySelectorAll(`[data-key="${key}"]`).forEach((r) => r.classList.toggle('dirty', key in S.dirty));
+    document.getElementById('savebar').replaceWith(saveBar());
+  }
+
+  function control(spec) {
+    const d = S.data;
+    const v = valueOf(spec.key);
+    const id = `cfg-${spec.key}`;
+    if (spec.type === 'bool') {
+      return el('label', { class: 'toggle' },
+        el('input', { type: 'checkbox', id, checked: Boolean(v), onchange: (e) => setDirty(spec.key, e.target.checked) }), el('span', {}));
+    }
+    if (spec.type === 'int') {
+      return [el('input', { type: 'number', id, min: spec.min, max: spec.max, step: '1', value: v,
+        oninput: (e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) setDirty(spec.key, n); } }),
+      el('span', { class: 'unit' }, unitFor(spec.key))];
+    }
+    const select = (opts) => el('select', { id, onchange: (e) => setDirty(spec.key, e.target.value || null) }, opts);
+    if (spec.type === 'choice') return select(spec.choices.map((c) => el('option', { value: c.value, selected: c.value === v }, c.name)));
+    if (spec.type === 'channel') return select([el('option', { value: '' }, 'Nenhum (DM ao dono)'), ...d.channels.map((c) => el('option', { value: c.id, selected: c.id === v }, `#${c.name}${c.parent ? ` · ${c.parent}` : ''}`))]);
+    if (spec.type === 'role') return select([el('option', { value: '' }, 'Nenhum'), ...d.roles.map((r) => el('option', { value: r.id, selected: r.id === v }, `@${r.name}`))]);
+    return el('span', {}, String(v));
+  }
+
+  function viewConfig() {
+    const d = S.data;
+    const cards = Object.entries(d.spec).map(([id, group]) =>
+      el('section', { class: 'set-card', id: `grp-${id}` },
+        el('div', { class: 'set-desc' }, el('h2', {}, group.title), el('p', {}, GROUP_INTRO[id] || group.description)),
+        el('div', { class: 'set-body wide' },
+          group.options.map((spec) =>
+            el('div', { class: `cfg-row${spec.key in S.dirty ? ' dirty' : ''}`, 'data-key': spec.key },
+              el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help)),
+              el('div', { class: 'cfg-ctl' }, control(spec)))))));
+    return [pageHead('Configuração', 'Ajuste como o bot detecta e responde a ataques. As mudanças valem na hora em que você salva.'),
+      cards, trustedCard()];
+  }
+
+  function trustedCard() {
+    const d = S.data;
+    const input = el('input', { id: 'trust-id', inputmode: 'numeric', placeholder: 'ID do usuário ou bot', 'aria-label': 'ID do usuário ou bot' });
+    return el('section', { class: 'set-card', id: 'grp-trusted' },
+      el('div', { class: 'set-desc' }, el('h2', {}, 'Confiáveis'),
+        el('p', {}, 'Ignorados pelo anti-raid: podem mexer em canais, cargos e permissões sem disparar alarmes. Use só para admins e bots de confiança. O dono é sempre confiável.')),
+      el('div', { class: 'set-body wide' },
+        el('form', { class: 'trusted-form', onsubmit: async (e) => {
+          e.preventDefault();
+          try { await api('POST', `/api/guilds/${S.guildId}/trusted`, { userId: input.value.trim() }); toast('Adicionado aos confiáveis.'); await refresh(); }
+          catch (err) { toast(err.message, 'error'); }
+        } }, input, el('button', { class: 'btn', type: 'submit' }, 'Adicionar')),
+        el('div', { class: 'hint' }, 'Para copiar um ID: Discord → Configurações → Avançado → Modo desenvolvedor. Depois clique com o botão direito na pessoa → Copiar ID do usuário.'),
+        d.trusted.length
+          ? el('ul', { class: 'trust-list' }, d.trusted.map((u) =>
+              el('li', {},
+                u.avatarUrl ? el('img', { class: 'avatar', src: u.avatarUrl, alt: '' }) : el('span', { class: 'avatar' }, '?'),
+                el('div', { class: 'grow' }, el('b', {}, u.globalName || u.username || 'Usuário desconhecido', u.bot ? ' · bot' : ''), el('small', {}, u.username ? `@${u.username} · ${u.id}` : u.id)),
+                el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+                  try { await api('DELETE', `/api/guilds/${S.guildId}/trusted/${u.id}`); toast('Removido dos confiáveis.'); await refresh(); }
+                  catch (e) { toast(e.message, 'error'); }
+                } }, 'Remover'))))
+          : el('p', { class: 'hint mt-16' }, 'Ninguém na lista ainda.')));
+  }
+
+  function saveBar() {
+    const n = Object.keys(S.dirty).length;
+    if (!n) return el('div', { id: 'savebar', hidden: true });
+    return el('div', { id: 'savebar', class: 'savebar', role: 'region', 'aria-label': 'Alterações não salvas' },
+      el('span', {}, `${n} alteração(ões) não salva(s)`),
+      el('button', { class: 'btn ghost small', type: 'button', onclick: () => { S.dirty = {}; renderGuild(); } }, 'Descartar'),
+      el('button', { class: 'btn small', type: 'button', onclick: () => saveConfig(S.dirty) }, 'Salvar'));
+  }
+
+  async function saveConfig(partial) {
+    try {
+      const r = await api('PATCH', `/api/guilds/${S.guildId}/config`, partial);
+      S.data.config = r.config;
+      S.dirty = {};
+      toast(r.changed ? 'Configuração salva. Já está valendo.' : 'Nada mudou.');
+      renderGuild();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  // ---------------------------------------------------------------- backups
+  function boxIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'sess-ico'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+    for (const d of ['M3 7h18v13H3z', 'M2 3h20v4H2z', 'M9 11h6']) {
+      const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); svg.append(p);
+    }
+    return svg;
+  }
+
+  function viewBackups() {
+    const d = S.data;
+    const name = el('input', { id: 'bk-name', maxlength: '60', placeholder: 'Nome do backup (opcional)', 'aria-label': 'Nome do backup' });
+    const btn = el('button', { class: 'btn', type: 'submit' }, 'Criar backup agora');
+    const last = d.lastRestore;
+    return [
+      pageHead('Backups', 'Cada backup guarda categorias, canais de texto e voz, cargos, hierarquia, permissões e overwrites. Mensagens não são incluídas.'),
+      d.restoring ? el('div', { class: 'signal-card attention' }, el('h2', {}, 'Restauração em andamento'), el('p', {}, 'O bot está recriando a estrutura. Esta página atualiza sozinha.')) : null,
+      last && !d.restoring ? el('div', { class: `signal-card${last.ok ? '' : ' attention'}` },
+        el('h2', {}, last.error ? 'A última restauração falhou' : last.ok ? 'Última restauração concluída' : 'Última restauração concluída com avisos'),
+        el('p', {}, `Backup ${last.backupId} · ${fmtDate(last.at)}${last.error ? ` · ${last.error}` : ''}`),
+        el('ul', {}, [...last.actions, ...last.details].map((a) => el('li', { class: /falha/i.test(a) ? 'alert' : '' }, rich(a))))) : null,
+      el('form', { class: 'create-row', onsubmit: async (e) => {
+        e.preventDefault();
+        btn.disabled = true; btn.textContent = 'Salvando…';
+        try { const r = await api('POST', `/api/guilds/${S.guildId}/backups`, { name: name.value }); toast(`Backup ${r.id} criado.`); await refresh(); }
+        catch (err) { toast(err.message, 'error'); btn.disabled = false; btn.textContent = 'Criar backup agora'; }
+      } }, name, btn),
+      d.backups.length
+        ? el('ul', { class: 'sess-list' }, d.backups.map((b) => {
+            const c = b.counts || {};
+            return el('li', { class: `sess${b.auto ? '' : ' is-current'}` },
+              boxIcon(),
+              el('div', {},
+                el('div', { class: 'sess-top' }, el('strong', {}, b.name), el('span', { class: `pill-s ${b.auto ? 'idle' : 'current'}` }, b.auto ? 'automático' : 'manual')),
+                el('div', { class: 'sess-meta' },
+                  el('span', {}, `${fmtDate(b.createdAt)} (${ago(b.createdAt)})`),
+                  el('span', {}, `${c.categories ?? '?'} categorias · ${c.text ?? '?'} texto · ${c.voice ?? '?'} voz · ${c.roles ?? '?'} cargos`),
+                  el('span', { class: 'mono' }, b.id))),
+              el('div', { class: 'row-actions' },
+                el('button', { class: 'btn ghost small', type: 'button', disabled: d.restoring, onclick: () => restoreFlow(b) }, 'Restaurar'),
+                el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+                  if (!(await confirmBox({ title: 'Apagar backup?', text: `O backup **${b.name}** (\`${b.id}\`) será apagado para sempre.`, ok: 'Apagar' }))) return;
+                  try { await api('DELETE', `/api/guilds/${S.guildId}/backups/${b.id}`); toast('Backup apagado.'); await refresh(); } catch (e) { toast(e.message, 'error'); }
+                } }, 'Apagar')));
+          }))
+        : el('div', { class: 'empty mt-16' }, 'Nenhum backup ainda. Crie o primeiro acima. Sem backup não dá para recriar o servidor depois de um ataque.'),
+    ];
+  }
+
+  function restoreFlow(b) {
+    let removeExtras = false;
+    const go = el('button', { class: 'btn', type: 'button', disabled: true }, 'Confirmar restauração');
+    const cancel = el('button', { class: 'btn ghost', type: 'button' }, 'Cancelar');
+    const body = el('div', {}, el('p', {}, 'Calculando o que vai mudar…'));
+    const close = openDialog({ title: 'Restaurar backup', body, actions: [cancel, go], wide: true });
+    cancel.onclick = close;
+
+    async function load() {
+      go.disabled = true;
+      body.replaceChildren(el('p', {}, 'Calculando o que vai mudar…'));
+      let p;
+      try { p = await api('POST', `/api/guilds/${S.guildId}/backups/${b.id}/plan`, { removeExtras }); }
+      catch (e) { body.replaceChildren(el('div', { class: 'form-msg error' }, e.message)); return; }
+      const group = (title, names, prefix = '') => el('div', { class: 'plan-group' },
+        el('b', {}, `${title} (${names.length})`),
+        el('div', {}, names.length ? names.slice(0, 20).map((n) => prefix + n).join(', ') + (names.length > 20 ? ` e mais ${names.length - 20}` : '') : 'nenhum'));
+      const extras = [...p.extraChannels.map((n) => `#${n}`), ...p.extraRoles.map((n) => `@${n}`)];
+      body.replaceChildren(...[
+        el('p', {}, rich(`Backup **${p.backup.name}**, de ${fmtDate(p.backup.createdAt)}. Nada muda até você confirmar.`)),
+        group('Cargos a recriar', p.missingRoles, '@'),
+        group('Categorias a recriar', p.missingCategories),
+        group('Canais a recriar', p.missingChannels, '#'),
+        el('div', { class: 'hint' }, 'Também são ajustados: permissões dos cargos e do @everyone, overwrites de cada canal, canais nas categorias certas, ordem dos canais e hierarquia dos cargos (quando possível).'),
+        el('label', { class: 'check-row' },
+          el('input', { type: 'checkbox', checked: removeExtras, onchange: (e) => { removeExtras = e.target.checked; load(); } }),
+          el('span', {}, el('strong', {}, 'Apagar o que não está no backup'), el('small', {}, 'Canais e cargos criados depois do backup, como os de uma raid.'))),
+        removeExtras ? el('div', { class: 'form-msg error' }, rich(`**Serão apagados para sempre (${extras.length}):** ${extras.slice(0, 25).join(', ') || 'nada'}${extras.length > 25 ? '…' : ''}`)) : null,
+        p.lockdown ? el('div', { class: 'form-msg info' }, 'O bloqueio está ativo e será reaplicado depois da restauração.') : null,
+      ].filter(Boolean));
+      go.disabled = false;
+    }
+
+    go.onclick = async () => {
+      go.disabled = true;
+      try {
+        await api('POST', `/api/guilds/${S.guildId}/backups/${b.id}/restore`, { removeExtras });
+        close();
+        toast('Restauração iniciada. O resumo também vai para o canal de logs.');
+        await refresh();
+      } catch (e) { toast(e.message, 'error'); go.disabled = false; }
+    };
+    load();
+  }
+
+  // ---------------------------------------------------------------- incidentes
+  function incidentItem(i) {
+    return el('details', { class: `inc ${i.severity}` },
+      el('summary', {},
+        el('div', { class: 'inc-title' }, `${i.emoji} ${i.label}`, el('span', { class: `sig ${i.severity}` }, SEV[i.severity] || i.severity)),
+        el('div', { class: 'inc-when', title: fmtDate(i.at) }, ago(i.at)),
+        el('div', { class: 'inc-sum' }, rich(i.summary))),
+      el('div', { class: 'inc-body' },
+        i.meaning ? el('div', { class: 'recs' }, el('h4', {}, 'O que isso significa'), el('div', { class: 'muted' }, i.meaning)) : null,
+        i.executor ? el('div', {}, el('h4', {}, 'Responsável'), el('div', {}, i.executor)) : null,
+        i.details.length ? el('div', {}, el('h4', {}, 'O que foi detectado'), el('ul', {}, i.details.map((x) => el('li', {}, rich(x))))) : null,
+        i.actions.length ? el('div', {}, el('h4', {}, 'O que o bot fez'), el('ul', {}, i.actions.map((x) => el('li', {}, rich(x))))) : null,
+        el('div', { class: 'inc-foot' }, `${fmtDate(i.at)} · incidente ${i.id}`)));
+  }
+
+  function viewIncidents() {
+    const d = S.data;
+    const STAFF = ['lockdown', 'unlock', 'backup_restore'];
+    const filters = [
+      ['all', 'Todos', () => true],
+      ['critical', 'Críticos', (i) => i.severity === 'critical'],
+      ['attacks', 'Ataques', (i) => !STAFF.includes(i.type) && i.type !== 'spam' && i.type !== 'spam_raid'],
+      ['spam', 'Spam', (i) => i.type === 'spam' || i.type === 'spam_raid'],
+      ['staff', 'Ações da staff', (i) => STAFF.includes(i.type)],
+    ];
+    const active = filters.find(([id]) => id === S.filter) || filters[0];
+    const list = d.incidents.filter(active[2]);
+    return [
+      pageHead('Incidentes', 'Tudo o que o bot detectou e fez, do mais recente para o mais antigo. Clique em um incidente para ver os detalhes.',
+        el('div', { class: 'audit-filters', role: 'tablist', 'aria-label': 'Filtro' },
+          filters.map(([id, label, fn]) => el('button', { class: 'chip', type: 'button', role: 'tab', 'aria-selected': String(S.filter === id), onclick: () => { S.filter = id; renderGuild(); } },
+            label, el('span', { class: 'chip-n' }, d.incidents.filter(fn).length))))),
+      list.length ? el('div', { class: 'inc-list' }, list.map(incidentItem)) : el('div', { class: 'empty mt-16' }, S.filter === 'all' ? 'Nenhum incidente registrado até agora.' : 'Nenhum incidente neste filtro.'),
+    ];
+  }
+
+  // ---------------------------------------------------------------- rotas
+  async function leaveCheck() {
+    if (!Object.keys(S.dirty).length) return true;
+    return confirmBox({ title: 'Descartar alterações?', text: 'Você tem alterações **não salvas** na configuração.', ok: 'Descartar' });
+  }
+
+  let lastHash = location.hash;
+  async function route() {
+    if (!S.me) return;
+    const m = location.hash.match(/^#\/g\/(\d+)(?:\/(\w+))?/);
+    const leavingGuild = S.guildId && (!m || m[1] !== S.guildId);
+    const leavingConfig = S.tab === 'config' && (!m || m[2] !== 'config');
+    if ((leavingGuild || leavingConfig) && Object.keys(S.dirty).length) {
+      if (!(await leaveCheck())) { history.replaceState(null, '', lastHash || '#/'); return; }
+      S.dirty = {};
+    }
+    lastHash = location.hash;
+    window.scrollTo(0, 0);
+    if (m) return openGuild(m[1], m[2] || 'overview');
+    clearTimeout(S.poll);
+    S.data = null; S.guildId = null;
+    mount(viewPicker());
+  }
+
+  async function boot() {
+    window.addEventListener('beforeunload', (e) => { if (Object.keys(S.dirty).length) e.preventDefault(); });
+    try {
+      S.me = await api('GET', '/api/me');
+    } catch {
+      if (!S.me) mount(viewGate());
+      return;
+    }
+    window.addEventListener('hashchange', route);
+    route();
+  }
+
+  boot();
+})();

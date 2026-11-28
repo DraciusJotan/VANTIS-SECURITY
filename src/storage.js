@@ -87,7 +87,10 @@ function fileDriver() {
 // ---------------------------------------------------------------------------
 function pgDriver() {
   const { Pool } = require('pg');
-  const pool = new Pool({ connectionString: DATABASE_URL, max: 4, idleTimeoutMillis: 30_000 });
+  // O Neon entrega "sslmode=require"; o driver pg já trata isso como verify-full (valida o certificado)
+  // e avisa que vai mudar. Deixamos explícito o modo mais seguro, que também cala o aviso.
+  const connectionString = DATABASE_URL.replace(/([?&])sslmode=(require|prefer|verify-ca)(?=&|$)/, '$1sslmode=verify-full');
+  const pool = new Pool({ connectionString, max: 4, idleTimeoutMillis: 30_000 });
   pool.on('error', (e) => console.error('[storage] Erro na conexão com o banco:', e.message));
 
   return {

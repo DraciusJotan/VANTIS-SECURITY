@@ -1,0 +1,19 @@
+# Blueprint do Render (plano grátis). Importe em https://dashboard.render.com > New > Blueprint.
+# O serviço precisa de um "ping" externo a cada 5 min para não hibernar (veja o README, seção Hospedagem).
+services:
+  - type: web
+    name: vantis-security
+    runtime: node
+    region: virginia        # mesma região do banco no Neon (AWS us-east-1)
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false          # você preenche no painel do Render (não fica no repositório)
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: DATABASE_URL
+        sync: false          # connection string do Neon — guarda configs e backups

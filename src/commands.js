@@ -491,7 +491,7 @@ async function backupRestore(interaction) {
   const guild = interaction.guild;
   const id = interaction.options.getString('id', true).trim();
   const removeExtras = interaction.options.getBoolean('remover_extras') ?? false;
-  const data = storage.loadBackup(guild.id, id);
+  const data = await storage.loadBackup(guild.id, id);
   if (!data) {
     return reply(interaction, ui.error('Backup não encontrado', `Não existe backup com o ID \`${truncate(id, 40)}\` neste servidor.`, 'Veja os IDs com `/backup list` ou use o autocompletar do campo `id`.'));
   }
@@ -574,7 +574,7 @@ async function backupRestore(interaction) {
 
 async function backupDelete(interaction) {
   const id = interaction.options.getString('id', true).trim();
-  const ok = storage.deleteBackup(interaction.guild.id, id);
+  const ok = await storage.deleteBackup(interaction.guild.id, id);
   await reply(
     interaction,
     ok

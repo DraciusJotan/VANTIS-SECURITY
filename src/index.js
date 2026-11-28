@@ -1,5 +1,6 @@
 'use strict';
 
+const http = require('node:http');
 const { Client, GatewayIntentBits, Partials, Events, ActivityType, MessageFlags } = require('discord.js');
 const storage = require('./storage');
 const antiraid = require('./antiraid');
@@ -90,7 +91,6 @@ async function tick() {
 
 client.once(Events.ClientReady, async (c) => {
   console.log(`\n[${BOT_NAME}] Conectado como ${c.user.tag} em ${c.guilds.cache.size} servidor(es).`);
-  console.log(`Dados em: ${storage.DATA_DIR}`);
   console.log(`Convite: https://discord.com/oauth2/authorize?client_id=${c.user.id}&scope=bot%20applications.commands&permissions=8\n`);
 
   if (c.user.username !== BOT_NAME) {
@@ -103,7 +103,6 @@ client.once(Events.ClientReady, async (c) => {
 
   antiraid.init(c);
   ui.setBotUser(c.user);
-  startDashboardIfConfigured();
   for (const guild of c.guilds.cache.values()) {
     await registerCommands(guild);
     storage.getGuildState(guild.id);
@@ -140,13 +139,24 @@ client.on(Events.GuildCreate, async (guild) => {
 // ---------------------------------------------------------------------------
 function startDashboardIfConfigured() {
   const secret = process.env.DISCORD_CLIENT_SECRET?.trim();
-  if (!secret || secret === 'cole_o_client_secret_aqui') {
-    console.log('[dashboard] Desligado: defina DISCORD_CLIENT_SECRET no .env para ligar o painel web (veja o README).');
-    return;
-  }
   const port = Number(process.env.DASHBOARD_PORT || process.env.PORT || 3000);
   const host = process.env.DASHBOARD_HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
-  const baseUrl = (process.env.DASHBOARD_URL || `http://localhost:${port}`).replace(/\/+$/, '');
+  // No Render o endereço público vem pronto em RENDER_EXTERNAL_URL.
+  const baseUrl = (process.env.DASHBOARD_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${port}`).replace(/\/+$/, '');
+
+  if (!secret || secret === 'cole_o_client_secret_aqui') {
+    console.log('[dashboard] Desligado: defina DISCORD_CLIENT_SECRET no .env para ligar o painel web (veja o README).');
+    // Hospedado (PORT definida): mantém ao menos /health respondendo, para o serviço de ping.
+    if (process.env.PORT) {
+      http
+        .createServer((req, res) => {
+          res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: req.url === '/health', ready: client.isReady() }));
+        })
+        .listen(port, host, () => console.log(`[health] Respondendo em ${baseUrl}/health`));
+    }
+    return;
+  }
   startDashboard(client, { port, host, baseUrl, clientSecret: secret });
   setDashboardUrl(baseUrl);
 }
@@ -179,7 +189,34 @@ client.on(Events.MessageCreate, safe('mensagem', antiraid.onMessage));
 client.on(Events.Error, (e) => console.error('[cliente]', e));
 process.on('unhandledRejection', (e) => console.error('[promessa não tratada]', e));
 
-client.login(TOKEN).catch((e) => {
+// Desligamento limpo (o Render manda SIGTERM a cada deploy/reinício): grava o que estiver pendente.
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[${BOT_NAME}] ${signal} recebido — salvando dados e desligando…`);
+  await storage.close().catch((e) => console.error('[storage]', e.message));
+  await client.destroy().catch(() => {});
+  process.exit(0);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+async function main() {
+  try {
+    console.log(`[storage] Usando ${await storage.init()}`);
+  } catch (e) {
+    console.error(`[storage] Não consegui abrir o armazenamento: ${e.message}`);
+    if (process.env.DATABASE_URL) console.error('  Confira a DATABASE_URL (copie de novo a "connection string" do Neon).');
+    process.exitCode = 1;
+    return;
+  }
+  startDashboardIfConfigured();
+  await login();
+}
+
+function login() {
+  return client.login(TOKEN).catch((e) => {
   if (/disallowed intents/i.test(e.message)) {
     console.error(
       `\n[${BOT_NAME}] O Discord recusou as intents privilegiadas.\n` +
@@ -194,4 +231,8 @@ client.login(TOKEN).catch((e) => {
   // destroy() em vez de process.exit(): no Windows sair com conexões abertas derruba o Node com um assert.
   process.exitCode = 1;
   client.destroy().catch(() => {});
-});
+  storage.close().catch(() => {});
+  });
+}
+
+main();

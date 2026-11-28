@@ -79,7 +79,7 @@ function applyConfig(guild, partial) {
   }
   if (changes.length) {
     storage.saveGuildState(guild.id);
-    if ('maxBackups' in next) backup.pruneAutoBackups(guild.id, state.config.maxBackups);
+    if ('maxBackups' in next) backup.pruneAutoBackups(guild.id, state.config.maxBackups).catch((e) => console.error('[backup] limpeza:', e.message));
   }
   return { changes, errors };
 }

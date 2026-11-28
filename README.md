@@ -116,32 +116,56 @@ Quando o bot estiver hospedado, defina `DASHBOARD_URL` com o endereço público 
 ---
 
 ## Dados
-Ficam na pasta `data/` (configuração, incidentes e backups, em JSON), ou na pasta definida em `VANTIS_BOT_DATA_DIR`. Essa pasta está no `.gitignore`.
+- **No seu PC** (sem `DATABASE_URL`): ficam na pasta `data/`, em JSON. Essa pasta está no `.gitignore`.
+- **Na hospedagem** (com `DATABASE_URL`): ficam num banco Postgres, nas tabelas `vs_guild_state` e `vs_backups`, criadas sozinhas na primeira vez.
 
-## Hospedagem (Railway)
-O bot precisa ficar ligado 24h. A Vercel não serve para isso, e planos gratuitos que "dormem" sem acesso deixariam o servidor desprotegido. A recomendação é o **Railway**: ele faz deploy direto do GitHub, tem disco persistente para os backups e dá um endereço público para o painel. O plano Hobby custa US$ 5/mês, com US$ 5 de uso incluídos, o que basta para este bot. Confira o preço atual em <https://railway.com/pricing>.
+## Hospedagem grátis (Render + Neon + UptimeRobot)
+Tudo aqui é grátis e nenhum dos três pede cartão:
+- **Render**: roda o bot e o painel.
+- **Neon**: banco Postgres que guarda configurações, incidentes e backups. O disco do Render grátis é apagado a cada reinício.
+- **UptimeRobot**: acessa o painel a cada 5 minutos para o Render não colocar o bot para dormir. O Render grátis hiberna depois de 15 minutos sem acesso.
 
-1. **Crie a conta.** Entre em <https://railway.com> com o GitHub e assine o plano Hobby.
-2. **Crie o projeto.** Clique em **New Project → Deploy from GitHub repo**, autorize o Railway a ver seus repositórios e escolha `DraciusJotan/VANTIS-SECURITY`. O Railway detecta o Node e roda `npm install` e `npm start` sozinho.
-3. **Adicione o disco.** No serviço, clique com o botão direito → **Attach Volume** (ou `Ctrl+K` → "volume"). Use o mount path `/data`. Sem isso, configurações e backups somem a cada deploy.
-4. **Gere o endereço público.** Vá em **Settings → Networking → Generate Domain**. Se ele pedir a porta, use `8080`. Você recebe algo como `https://vantis-security-production.up.railway.app`.
-5. **Configure as variáveis.** Em **Variables**, adicione:
+Limites do plano grátis, para você saber:
+- O Render dá **750 horas por mês por workspace**, e um mês tem no máximo 744 horas. Ou seja, dá para **um** serviço ligado 24h. Se o site de estudos também estiver no Render grátis, crie um **workspace separado** para o bot (menu da conta → *New Workspace*). Senão as horas acabam antes do fim do mês e o Render suspende os serviços.
+- O Render pode reiniciar o serviço de vez em quando. O bot volta sozinho em cerca de 1 minuto, e os dados ficam no Neon.
+- A equipe do Render recomenda planos pagos para serviços sempre ligados. O "ping" funciona, mas não é garantido para sempre.
+
+### 1. Banco de dados (Neon)
+1. Entre em <https://neon.tech> com o GitHub e clique em **Create project**.
+2. Nome: `vantis-security`. Região: **AWS US East 1 (N. Virginia)**, a mesma do Render.
+3. Na tela do projeto, clique em **Connect** e copie a **connection string**. Ela começa com `postgresql://` e termina com `?sslmode=require`. Guarde-a.
+
+> Use um banco **novo, só do bot**. Não use o banco do site de estudos.
+
+### 2. Bot e painel (Render)
+1. Entre em <https://dashboard.render.com> com o GitHub.
+2. Clique em **New → Blueprint**, conecte o repositório `DraciusJotan/VANTIS-SECURITY` e confirme. O Render lê o `render.yaml` e cria o serviço `vantis-security` no plano Free.
+3. Ele pede três valores. Preencha e clique em **Apply**:
    | Nome | Valor |
    |---|---|
    | `DISCORD_TOKEN` | token do bot |
    | `DISCORD_CLIENT_SECRET` | client secret do OAuth2 |
-   | `DASHBOARD_URL` | o endereço do passo 4, sem barra no final |
-   | `PORT` | `8080` |
-   | `VANTIS_BOT_DATA_DIR` | `/data` |
+   | `DATABASE_URL` | a connection string do Neon |
+4. Espere o deploy terminar (alguns minutos). Em **Logs** devem aparecer `Usando Postgres`, `Painel no ar em https://vantis-security….onrender.com` e `Conectado como V A N T I S - SECURITY`.
+5. Copie o endereço que aparece no topo da página do serviço (`https://….onrender.com`).
 
-   Salve. O Railway faz um novo deploy sozinho.
-6. **Cadastre o redirect.** No [Developer Portal](https://discord.com/developers/applications) → seu app → **OAuth2 → Redirects**, adicione `<DASHBOARD_URL>/callback` e salve. Pode manter o de `localhost`.
-7. **Desligue o bot local.** Feche o `npm start` no seu PC: duas cópias com o mesmo token brigam entre si.
-8. **Confira.** Em **Deployments → View Logs** devem aparecer `Conectado como V A N T I S - SECURITY` e `Painel no ar em https://…`. Abra o endereço e entre com o Discord.
+### 3. Login do painel (Discord)
+No [Developer Portal](https://discord.com/developers/applications) → seu app → **OAuth2 → Redirects**, adicione `https://SEU-ENDERECO.onrender.com/callback` (o endereço do passo anterior + `/callback`) e salve.
 
-Toda vez que você der `git push` na branch `main`, o Railway publica a versão nova sozinho. Os dados no volume `/data` continuam.
+### 4. Manter acordado (UptimeRobot)
+1. Entre em <https://uptimerobot.com> e crie uma conta grátis.
+2. Clique em **New monitor** e preencha:
+   - Tipo: **HTTP(s)**
+   - URL: `https://SEU-ENDERECO.onrender.com/health`
+   - Intervalo: **5 minutes**
+3. Salve. Se o bot cair, o UptimeRobot também te avisa por e-mail.
 
-**Se o painel abrir mas o login falhar:** o `DASHBOARD_URL` e o redirect cadastrado no Discord precisam ser **idênticos** (mesmo `https`, sem barra no final, terminando em `/callback`).
+### 5. Desligue o bot do seu PC
+Feche o `npm start` local. Duas cópias com o mesmo token brigam entre si.
+
+Toda vez que você der `git push` na branch `main`, o Render publica a versão nova sozinho.
+
+**Se o login do painel falhar:** o redirect cadastrado no Discord precisa ser **exatamente** o endereço do Render + `/callback`, com `https` e sem barra extra.
 
 ## Verificação sem token
 ```powershell

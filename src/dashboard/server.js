@@ -299,10 +299,10 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         const b = await backup.createBackup(guild, { name, auto: false, byId: by });
         return json(res, 200, { ok: true, id: b.id });
       }
-      const data = rest[1] && storage.loadBackup(guild.id, rest[1]);
+      const data = rest[1] && (await storage.loadBackup(guild.id, rest[1]));
       if (!data) return fail(res, 404, 'Backup não encontrado.');
       if (rest.length === 2 && method === 'DELETE') {
-        storage.deleteBackup(guild.id, data.id);
+        await storage.deleteBackup(guild.id, data.id);
         return json(res, 200, { ok: true });
       }
       if (rest[2] === 'plan' && method === 'POST') {

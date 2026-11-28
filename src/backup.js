@@ -111,18 +111,18 @@ async function createBackup(guild, { name, auto = false, byId = null } = {}) {
     channels,
   };
 
-  storage.saveBackup(guild.id, backup);
+  await storage.saveBackup(guild.id, backup);
   const state = storage.getGuildState(guild.id);
   state.lastBackupAt = backup.createdAt;
   storage.saveGuildState(guild.id);
-  if (auto) pruneAutoBackups(guild.id, state.config.maxBackups);
+  if (auto) await pruneAutoBackups(guild.id, state.config.maxBackups);
   return backup;
 }
 
 /** Mantém só os N backups automáticos mais recentes. Backups manuais não são apagados. */
-function pruneAutoBackups(guildId, max) {
+async function pruneAutoBackups(guildId, max) {
   const autos = storage.listBackups(guildId).filter((b) => b.auto);
-  for (const b of autos.slice(max)) storage.deleteBackup(guildId, b.id);
+  for (const b of autos.slice(max)) await storage.deleteBackup(guildId, b.id);
 }
 
 // ---------------------------------------------------------------------------

@@ -26,7 +26,7 @@ const DEFAULT_CONFIG = {
   // Ações estruturais (contadas por executor, via registro de auditoria)
   actionWindowSec: 30,
   channelDeleteLimit: 3,
-  channelCreateLimit: 5,
+  channelCreateLimit: 3,
   roleCreateLimit: 5,
   roleDeleteLimit: 3,
   permChangeLimit: 5,
@@ -36,6 +36,8 @@ const DEFAULT_CONFIG = {
   revertDangerousPerms: true,
   blockBotAdds: true,
   webhookCreateLimit: 3,
+  renameLimit: 3,
+  protectServerSettings: true,
 
   // Links
   blockScamLinks: true,
@@ -114,6 +116,8 @@ const CONFIG_SPEC = {
       { opt: 'desfazer_criacoes', key: 'undoCreations', type: 'bool', label: 'Apagar canais/cargos criados pelo atacante', help: 'Apaga automaticamente os canais e cargos criados por quem passou do limite.' },
       { opt: 'reverter_permissoes', key: 'revertDangerousPerms', type: 'bool', label: 'Reverter permissões perigosas concedidas', help: 'Desfaz na hora quando alguém não confiável concede Administrador ou permissões críticas.' },
       { opt: 'bloquear_bots', key: 'blockBotAdds', type: 'bool', label: 'Expulsar bots adicionados por não confiáveis', help: 'Se alguém fora da lista de confiáveis adicionar um bot, ele é expulso na hora. Bots de nuke costumam entrar assim.' },
+      { opt: 'renomeacoes', key: 'renameLimit', type: 'int', min: 1, max: 50, label: 'Renomeações de canal/cargo', help: 'Quantos canais/cargos uma pessoa pode renomear dentro da janela. Raids costumam renomear tudo com o nome do grupo.' },
+      { opt: 'proteger_servidor', key: 'protectServerSettings', type: 'bool', label: 'Proteger nome, ícone e configurações do servidor', help: 'Se alguém fora da lista de confiáveis mudar nome, ícone, banner, verificação ou outras configurações do servidor, o bot desfaz na hora.' },
       { opt: 'criacao_webhooks', key: 'webhookCreateLimit', type: 'int', min: 1, max: 50, label: 'Criações de webhook', help: 'Quantos webhooks uma pessoa pode criar dentro da janela. Webhooks em massa são usados para spam.' },
     ],
   },
@@ -148,4 +152,19 @@ const CONFIG_SPEC = {
   },
 };
 
-module.exports = { DEFAULT_CONFIG, CONFIG_SPEC, ACTION_CHOICES };
+/**
+ * Ajustes em configurações já salvas quando um padrão muda por segurança.
+ * Só altera valores que ainda estão no padrão antigo (o que o admin escolheu é mantido).
+ */
+const CONFIG_VERSION = 2;
+function migrateConfig(cfg) {
+  const v = cfg.configVersion || 1;
+  if (v < 2) {
+    // v2: 4 canais criados por uma raid passavam do limite antigo de 5.
+    if (cfg.channelCreateLimit === 5) cfg.channelCreateLimit = 3;
+  }
+  cfg.configVersion = CONFIG_VERSION;
+  return cfg;
+}
+
+module.exports = { DEFAULT_CONFIG, CONFIG_SPEC, ACTION_CHOICES, migrateConfig };

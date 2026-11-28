@@ -58,6 +58,38 @@ function isExempt(guild, userId) {
   return getGuildState(guild.id).config.trustedUserIds.includes(userId);
 }
 
+// ---------------------------------------------------------------------------
+// Atacantes identificados: por 30 min, toda ação deles é desfeita na hora.
+//   'nuke'    → pego destruindo/criando em massa: também é punido de novo se continuar.
+//   'suspect' → mexeu em algo protegido (ex.: nome do servidor): só tem as ações desfeitas.
+// ---------------------------------------------------------------------------
+const hostiles = new Map();
+const HOSTILE_MS = 30 * 60_000;
+
+function markHostile(guild, userId, level = 'nuke') {
+  if (!userId || isExempt(guild, userId)) return;
+  const key = `${guild.id}:${userId}`;
+  const cur = hostiles.get(key);
+  hostiles.set(key, { until: Date.now() + HOSTILE_MS, level: cur?.level === 'nuke' ? 'nuke' : level });
+}
+
+/** Nível do atacante ('nuke' | 'suspect') ou false. */
+function isHostile(guild, userId) {
+  const key = `${guild.id}:${userId}`;
+  const h = hostiles.get(key);
+  if (!h) return false;
+  if (h.until < Date.now()) {
+    hostiles.delete(key);
+    return false;
+  }
+  return h.level;
+}
+
+/** Staff de verdade: humano com permissão de moderação. Bot NUNCA conta como staff (bots de raid entram com Administrador). */
+function isHumanStaff(member) {
+  return Boolean(member && !member.user.bot && member.permissions.any(STAFF_BITS));
+}
+
 const permNames = (bits) => new PermissionsBitField(bits).toArray().join(', ');
 
 // ---------------------------------------------------------------------------
@@ -179,6 +211,8 @@ const KIND_INFO = {
   perm_change: { limitKey: 'permChangeLimit', noun: 'alterações de permissão' },
   ban_kick: { limitKey: 'banKickLimit', noun: 'banimentos/expulsões' },
   webhook_create: { limitKey: 'webhookCreateLimit', noun: 'criações de webhook' },
+  rename: { limitKey: 'renameLimit', noun: 'renomeações de canal/cargo' },
+  emoji_delete: { limitKey: 'channelDeleteLimit', noun: 'exclusões de emoji/figurinha' },
 };
 
 function targetLabel(entry) {
@@ -194,6 +228,21 @@ async function onAuditLogEntry(entry, guild) {
   if (isExempt(guild, executorId)) return;
 
   const A = AuditLogEvent;
+
+  // Atacante já identificado: tudo o que ele fizer é desfeito na hora.
+  // Quem está só "em observação" continua sendo contado, para escalar para ataque se continuar.
+  const hostileLevel = isHostile(guild, executorId);
+  if (hostileLevel) {
+    await counterHostile(guild, executorId, entry);
+    if (hostileLevel === 'nuke' || entry.action === A.GuildUpdate) return;
+  }
+
+  // Durante o bloqueio, qualquer renomeação por não confiável é desfeita na hora.
+  if (lockdown.isActive(guild.id) && (entry.action === A.ChannelUpdate || entry.action === A.RoleUpdate)) {
+    const rv = renameRevert(entry);
+    if (rv) await revertRename(guild, rv).catch(() => {});
+  }
+
   switch (entry.action) {
     case A.ChannelDelete:
       return track(guild, executorId, 'channel_delete', entry);
@@ -208,6 +257,18 @@ async function onAuditLogEntry(entry, guild) {
       return track(guild, executorId, 'ban_kick', entry);
     case A.WebhookCreate:
       return track(guild, executorId, 'webhook_create', entry);
+    case A.EmojiDelete:
+    case A.StickerDelete:
+      return track(guild, executorId, 'emoji_delete', entry);
+    case A.MemberPrune:
+      return handlePrune(guild, executorId, entry);
+    case A.GuildUpdate:
+      return handleGuildUpdate(guild, executorId, entry);
+    case A.ChannelUpdate: {
+      const rv = renameRevert(entry);
+      if (rv) return track(guild, executorId, 'rename', entry, { revert: rv });
+      return;
+    }
     case A.BotAdd:
       return handleBotAdd(guild, executorId, entry);
     case A.ChannelOverwriteCreate:
@@ -215,6 +276,8 @@ async function onAuditLogEntry(entry, guild) {
     case A.ChannelOverwriteDelete:
       return track(guild, executorId, 'perm_change', entry);
     case A.RoleUpdate: {
+      const rv = renameRevert(entry);
+      if (rv) await track(guild, executorId, 'rename', entry, { revert: rv });
       const change = entry.changes?.find((c) => c.key === 'permissions');
       if (!change) return;
       await checkRolePermissions(guild, executorId, entry, change);
@@ -230,27 +293,29 @@ async function onAuditLogEntry(entry, guild) {
   }
 }
 
-async function track(guild, executorId, kind, entry) {
+async function track(guild, executorId, kind, entry, extra = {}) {
   const { config } = getGuildState(guild.id);
   const info = KIND_INFO[kind];
   const key = `act:${guild.id}:${executorId}:${kind}`;
-  const events = hit(key, config.actionWindowSec * 1000, { targetId: entry.targetId, label: targetLabel(entry) });
+  // Tudo o que a pessoa cria fica registrado por 10 min, para desfazer de uma vez se ela virar atacante.
+  if (CREATION_KINDS.has(kind)) hit(`created:${guild.id}:${executorId}`, 10 * 60_000, { kind, targetId: entry.targetId });
+  if (kind === 'rename' && extra.revert) hit(`renamed:${guild.id}:${executorId}`, 10 * 60_000, { revert: extra.revert });
+  const events = hit(key, config.actionWindowSec * 1000, { targetId: entry.targetId, label: targetLabel(entry), ...extra });
   if (events.length < config[info.limitKey]) return;
 
-  // Já contido há pouco: só desfaz a criação nova, sem novo alerta.
+  // Já contido há pouco: só desfaz a ação nova, sem novo alerta.
   if (onCooldown(`nuke:${guild.id}:${executorId}`, 30_000)) {
-    if (config.undoCreations && CREATION_KINDS.has(kind)) await undoCreation(guild, kind, entry.targetId).catch(() => {});
+    await counterHostile(guild, executorId, entry);
     return;
   }
   clearBucket(key);
+  markHostile(guild, executorId);
 
   const reason = `${BOT_NAME}: ${events.length} ${info.noun} em ${config.actionWindowSec}s`;
   const containment = async () => {
     const actions = [await punishExecutor(guild, executorId, config.executorAction, reason)];
-    if (config.undoCreations && CREATION_KINDS.has(kind)) {
-      const results = await runPool(events, 4, (e) => undoCreation(guild, kind, e.targetId));
-      actions.push(`${results.filter((r) => r.ok && r.value).length}/${events.length} itens criados pelo responsável foram apagados`);
-    }
+    actions.push(...(await undoEverything(guild, executorId)));
+    actions.push('Responsável marcado como atacante por 30 min: qualquer nova ação dele é desfeita na hora');
     if (kind === 'channel_delete' || kind === 'role_delete') {
       actions.push('Para recriar o que foi apagado use /backup restore');
     }
@@ -265,6 +330,7 @@ async function track(guild, executorId, kind, entry) {
     containment,
   });
 }
+
 
 const CREATION_KINDS = new Set(['channel_create', 'role_create', 'webhook_create']);
 
@@ -299,7 +365,7 @@ async function punishExecutor(guild, userId, action, reason) {
   if (!member) return 'Responsável não está mais no servidor';
 
   if (action === 'kick' || member.user.bot) {
-    if (!member.kickable) return 'Não consegui expulsar o responsável (o cargo dele está acima do meu)';
+    if (!member.kickable) return 'Falha: não consegui expulsar o responsável (o cargo dele está acima do meu). Arraste o cargo do VANTIS para o topo da lista de cargos!';
     return member
       .kick(reason)
       .then(() => (member.user.bot && action === 'strip' ? 'Responsável é um bot: expulso (cargos de bot não podem ser removidos)' : 'Responsável expulso'))
@@ -326,6 +392,27 @@ async function checkRolePermissions(guild, executorId, entry, change) {
   const newBits = BigInt(change.new ?? 0);
   const gained = newBits & ~oldBits;
   const isEveryone = entry.targetId === guild.id;
+  const myRole = guild.members.me?.roles.botRole;
+  if (myRole && entry.targetId === myRole.id && oldBits & ~newBits) {
+    markHostile(guild, executorId);
+    const actions = [];
+    await myRole
+      .setPermissions(oldBits, `${BOT_NAME}: permissões do bot de segurança restauradas`)
+      .then(() => actions.push('Permissões do meu cargo restauradas'))
+      .catch((e) => actions.push(`Falha ao restaurar minhas permissões: ${errMsg(e)}`));
+    await report(
+      guild,
+      {
+        type: 'dangerous_perm',
+        severity: 'critical',
+        summary: `<@${executorId}> tirou permissões do cargo do bot de segurança (**${permNames(oldBits & ~newBits)}**). Isso costuma ser o primeiro passo de um ataque.`,
+        executorId,
+        actions,
+      },
+      { ping: true },
+    );
+    return;
+  }
   const suspicious = gained & (isEveryone ? DANGEROUS_BITS : CRITICAL_BITS);
   if (!suspicious) return;
 
@@ -391,6 +478,7 @@ async function checkMemberRoleGrant(guild, executorId, entry, added) {
 async function handleBotAdd(guild, executorId, entry) {
   const { config } = getGuildState(guild.id);
   if (!config.blockBotAdds) return;
+  markHostile(guild, entry.targetId); // até ser expulso, o bot intruso é tratado como atacante
   const botId = entry.targetId;
   if (config.trustedUserIds.includes(botId)) return;
   const member = await guild.members.fetch(botId).catch(() => null);
@@ -416,6 +504,226 @@ async function handleBotAdd(guild, executorId, entry) {
     { ping: true },
   );
 }
+
+// ---------------------------------------------------------------------------
+// Contra-ataque: desfazer ações de atacantes, renomeações e mudanças no servidor
+// ---------------------------------------------------------------------------
+
+/** Dados para desfazer uma renomeação de canal/cargo, ou null se o nome não mudou. */
+function renameRevert(entry) {
+  const c = entry.changes?.find((x) => x.key === 'name');
+  if (!c || c.old === undefined || c.old === null || c.old === c.new) return null;
+  const kind = entry.action === AuditLogEvent.RoleUpdate ? 'role' : 'channel';
+  return { kind, id: entry.targetId, name: c.old };
+}
+
+async function revertRename(guild, rv) {
+  const reason = `${BOT_NAME}: renomeação desfeita`;
+  if (rv.kind === 'channel') {
+    const ch = guild.channels.cache.get(rv.id);
+    if (ch && ch.name !== rv.name && ch.manageable) {
+      await ch.setName(rv.name, reason);
+      return true;
+    }
+  } else {
+    const role = guild.roles.cache.get(rv.id);
+    if (role && role.name !== rv.name && role.editable) {
+      await role.setName(rv.name, reason);
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Desfaz tudo o que o atacante criou/renomeou nos últimos 10 minutos. */
+async function undoEverything(guild, executorId) {
+  const { config } = getGuildState(guild.id);
+  const out = [];
+  const createdKey = `created:${guild.id}:${executorId}`;
+  if (config.undoCreations) {
+    const created = [...new Map((buckets.get(createdKey) || []).map((c) => [c.targetId, c])).values()];
+    if (created.length) {
+      const res = await runPool(created, 4, (c) => undoCreation(guild, c.kind, c.targetId));
+      out.push(`${res.filter((r) => r.ok && r.value).length}/${created.length} canais/cargos/webhooks criados pelo responsável foram apagados`);
+    }
+    clearBucket(createdKey);
+  }
+  const renamedKey = `renamed:${guild.id}:${executorId}`;
+  const first = new Map();
+  for (const r of buckets.get(renamedKey) || []) if (!first.has(r.revert.id)) first.set(r.revert.id, r.revert);
+  if (first.size) {
+    const res = await runPool([...first.values()], 3, (rv) => revertRename(guild, rv));
+    out.push(`${res.filter((r) => r.ok && r.value).length} renomeação(ões) de canal/cargo desfeita(s)`);
+  }
+  clearBucket(renamedKey);
+  return out;
+}
+
+// Configurações do servidor que voltam ao valor anterior se um não confiável mexer.
+const GUILD_FIELDS = {
+  name: ['name', 'nome'],
+  description: ['description', 'descrição'],
+  verification_level: ['verificationLevel', 'nível de verificação'],
+  explicit_content_filter: ['explicitContentFilter', 'filtro de conteúdo'],
+  default_message_notifications: ['defaultMessageNotifications', 'notificações padrão'],
+  afk_timeout: ['afkTimeout', 'tempo de AFK'],
+  afk_channel_id: ['afkChannel', 'canal AFK'],
+  system_channel_id: ['systemChannel', 'canal do sistema'],
+  rules_channel_id: ['rulesChannel', 'canal de regras'],
+  public_updates_channel_id: ['publicUpdatesChannel', 'canal de atualizações'],
+  preferred_locale: ['preferredLocale', 'idioma'],
+};
+const GUILD_IMAGES = {
+  icon_hash: ['icon', 'icons', 'ícone'],
+  banner_hash: ['banner', 'banners', 'banner'],
+  splash_hash: ['splash', 'splashes', 'imagem de convite'],
+  discovery_splash_hash: ['discoverySplash', 'discovery-splashes', 'imagem de descoberta'],
+};
+
+/** Volta as configurações alteradas na entrada de auditoria. Devolve os nomes do que foi desfeito. */
+async function revertGuildSettings(guild, entry, actions) {
+  const edits = [];
+  for (const c of entry.changes || []) {
+    if (GUILD_FIELDS[c.key]) {
+      const [field, label] = GUILD_FIELDS[c.key];
+      if (c.old === undefined) continue;
+      edits.push({ data: { [field]: c.old }, label });
+    } else if (GUILD_IMAGES[c.key]) {
+      const [field, folder, label] = GUILD_IMAGES[c.key];
+      const url = c.old ? `https://cdn.discordapp.com/${folder}/${guild.id}/${c.old}.${String(c.old).startsWith('a_') ? 'gif' : 'png'}?size=4096` : null;
+      edits.push({ data: { [field]: url }, label });
+    }
+  }
+  if (!edits.length) return [];
+  const reason = `${BOT_NAME}: alteração do servidor desfeita`;
+  try {
+    await guild.edit({ ...Object.assign({}, ...edits.map((e) => e.data)), reason });
+    actions.push(`Desfeito: ${edits.map((e) => e.label).join(', ')}`);
+  } catch {
+    // Alguma opção exige boost ou foi recusada: tenta uma por uma.
+    for (const e of edits) {
+      await guild
+        .edit({ ...e.data, reason })
+        .then(() => actions.push(`Desfeito: ${e.label}`))
+        .catch((err) => actions.push(`Falha ao desfazer ${e.label}: ${errMsg(err)}`));
+    }
+  }
+  return edits.map((e) => e.label);
+}
+
+async function handleGuildUpdate(guild, executorId, entry) {
+  const { config } = getGuildState(guild.id);
+  if (!config.protectServerSettings) return;
+  const actions = [];
+  const labels = await revertGuildSettings(guild, entry, actions);
+  if (!labels.length) return;
+  markHostile(guild, executorId, 'suspect');
+  actions.push('Responsável em observação por 30 min: outras mudanças dele serão desfeitas');
+  const nameChange = entry.changes?.find((c) => c.key === 'name');
+  await report(
+    guild,
+    {
+      type: 'guild_update',
+      severity: 'high',
+      summary: `<@${executorId}> alterou **${labels.join(', ')}** do servidor sem estar na lista de confiáveis.`,
+      details: nameChange ? [`Nome: "${nameChange.old}" → "${nameChange.new}"`] : [],
+      executorId,
+      actions,
+    },
+    { ping: true },
+  );
+}
+
+/** Expulsão em massa por "limpeza" (prune): uma única ação que pode remover centenas de membros. */
+async function handlePrune(guild, executorId, entry) {
+  const removed = Number(entry.extra?.removed ?? entry.extra?.membersRemoved ?? 0);
+  if (removed < 5) return;
+  const { config } = getGuildState(guild.id);
+  markHostile(guild, executorId, 'nuke');
+  await triggerEmergency(guild, {
+    type: 'prune',
+    summary: `<@${executorId}> expulsou **${removed} membros** de uma vez usando a limpeza de membros.`,
+    executorId,
+    containment: async () => [await punishExecutor(guild, executorId, config.executorAction, `${BOT_NAME}: limpeza de membros em massa`)],
+  });
+}
+
+/** Ação de um atacante já identificado: desfaz na hora e tenta puni-lo de novo. */
+async function counterHostile(guild, executorId, entry) {
+  const A = AuditLogEvent;
+  const level = isHostile(guild, executorId);
+  const done = [];
+  try {
+    switch (entry.action) {
+      case A.ChannelCreate:
+        if (await undoCreation(guild, 'channel_create', entry.targetId)) done.push('Canal criado foi apagado');
+        break;
+      case A.RoleCreate:
+        if (await undoCreation(guild, 'role_create', entry.targetId)) done.push('Cargo criado foi apagado');
+        break;
+      case A.WebhookCreate:
+        if (await undoCreation(guild, 'webhook_create', entry.targetId)) done.push('Webhook criado foi apagado');
+        break;
+      case A.ChannelUpdate:
+      case A.RoleUpdate: {
+        const rv = renameRevert(entry);
+        if (rv && (await revertRename(guild, rv))) done.push(`Renomeação desfeita ("${rv.name}")`);
+        const perm = entry.action === A.RoleUpdate && entry.changes?.find((c) => c.key === 'permissions');
+        const role = perm && guild.roles.cache.get(entry.targetId);
+        if (role?.editable) {
+          await role.setPermissions(BigInt(perm.old ?? 0), `${BOT_NAME}: ação de atacante desfeita`);
+          done.push(`Permissões do cargo ${role.name} revertidas`);
+        }
+        break;
+      }
+      case A.GuildUpdate:
+        await revertGuildSettings(guild, entry, done);
+        break;
+      case A.MemberRoleUpdate: {
+        const added = (entry.changes?.find((c) => c.key === '$add')?.new || []).map((r) => guild.roles.cache.get(r.id)).filter((r) => r?.editable);
+        const member = added.length && (await guild.members.fetch(entry.targetId).catch(() => null));
+        if (member) {
+          await member.roles.remove(added, `${BOT_NAME}: ação de atacante desfeita`);
+          done.push(`Cargo(s) dado(s) por ele removido(s) de <@${entry.targetId}>`);
+        }
+        break;
+      }
+      case A.BotAdd: {
+        const bot = await guild.members.fetch(entry.targetId).catch(() => null);
+        if (bot?.kickable) {
+          await bot.kick(`${BOT_NAME}: bot adicionado por atacante`);
+          done.push('Bot adicionado por ele foi expulso');
+        }
+        break;
+      }
+      default:
+    }
+  } catch (e) {
+    done.push(`Falha ao desfazer: ${errMsg(e)}`);
+  }
+
+  // Se a primeira punição falhou (ex.: cargo acima do nosso), tenta de novo — no máx. a cada 30s.
+  if (level === 'nuke' && !onCooldown(`repunish:${guild.id}:${executorId}`, 30_000)) {
+    const { config } = getGuildState(guild.id);
+    if (config.executorAction !== 'none') done.push(await punishExecutor(guild, executorId, config.executorAction, `${BOT_NAME}: atacante continuou agindo`));
+  }
+  if (done.length && !onCooldown(`hostilelog:${guild.id}:${executorId}`, 60_000)) {
+    addIncident(guild, {
+      type: 'hostile_action',
+      severity: 'high',
+      summary: `<@${executorId}> (já identificado como atacante) continuou agindo; o bot desfez as ações.`,
+      executorId,
+      actions: done,
+    });
+  }
+}
+
+/** Canal criado: se o servidor está em bloqueio, já nasce bloqueado. */
+async function onChannelCreate(channel) {
+  if (!channel.guild) return;
+  await lockdown.lockNewChannel(channel);
+}
+
 
 // ---------------------------------------------------------------------------
 // Links de golpe e convites
@@ -559,9 +867,54 @@ async function onMessage(message) {
   if (!config.enabled) return;
 
   const isWebhook = Boolean(message.webhookId);
-  if (!isWebhook) {
-    if (isExempt(guild, message.author.id)) return;
-    if (message.member?.permissions.any(STAFF_BITS)) return;
+  const authorId = message.author.id;
+  const exempt = !isWebhook && isExempt(guild, authorId);
+
+  // Atacante identificado: mensagem apagada na hora.
+  if (!exempt && !isWebhook && isHostile(guild, authorId)) {
+    await message.delete().catch(() => {});
+    return;
+  }
+
+  // Modo de emergência: só staff humana e confiáveis falam. O resto é apagado — inclusive em canal
+  // que escapou do bloqueio, de bot com Administrador (que ignora permissões) e de webhook.
+  if (lockdown.isActive(guild.id) && !exempt && !(!isWebhook && isHumanStaff(message.member))) {
+    await message.delete().catch(() => {});
+    lockdown.countBlockedMessage(guild.id);
+    const who = isWebhook ? `wh:${message.webhookId}` : authorId;
+    if (hit(`ldmsg:${guild.id}:${who}`, 30_000).length === 3) {
+      const reason = `${BOT_NAME}: insistiu em mandar mensagens durante o bloqueio`;
+      if (isWebhook) {
+        const wh = await message.fetchWebhook().catch(() => null);
+        await wh?.delete(reason).catch(() => {});
+      } else if (message.author.bot) {
+        markHostile(guild, authorId, 'nuke');
+        await punishExecutor(guild, authorId, 'kick', reason);
+      } else if (message.member?.moderatable) {
+        await message.member.timeout(Math.max(config.spamTimeoutMin, 10) * 60_000, reason).catch(() => {});
+      }
+    }
+    return;
+  }
+
+  if (exempt) return;
+  // Staff humana é ignorada pelo filtro de spam. Bots NÃO: bot de raid costuma ter Administrador.
+  if (!isWebhook && isHumanStaff(message.member)) return;
+
+  // Muitas mensagens de contas novas no servidor todo = raid de spam espalhada entre canais.
+  if (!isWebhook && message.member) {
+    const joinedRecently = message.member.joinedTimestamp && Date.now() - message.member.joinedTimestamp < 86_400_000;
+    const youngAccount = (Date.now() - message.author.createdTimestamp) / 86_400_000 < config.minAccountAgeDays;
+    if (joinedRecently || youngAccount) {
+      const wave = hit(`fresh:${guild.id}`, 10_000, { who: authorId });
+      const users = new Set(wave.map((w) => w.who)).size;
+      if (wave.length >= 20 && users >= 3 && !onCooldown(`freshraid:${guild.id}`, 60_000)) {
+        triggerEmergency(guild, {
+          type: 'spam_raid',
+          summary: `${wave.length} mensagens de ${users} contas novas em 10 segundos.`,
+        }).catch((e) => console.error('[raid de spam]', e));
+      }
+    }
   }
 
   if (!isWebhook && (await checkLinks(message, message.member))) return;
@@ -578,11 +931,14 @@ async function onMessage(message) {
   const recent = msgs.filter((m) => now - m.t <= floodWin).length;
   const dups = hash ? msgs.filter((m) => m.hash === hash).length : 0;
   const mentions = message.mentions.users.size + message.mentions.roles.size + (message.mentions.everyone ? 5 : 0);
+  // @everyone/@here de verdade (quem tem permissão) repetido = spam, mesmo vindo de admin ou bot.
+  const everyonePings = message.mentions.everyone ? hit(`everyone:${guild.id}:${who}`, 60_000).length : 0;
 
   let reason = null;
   if (recent >= config.spamMessages) reason = `${recent} mensagens em ${config.spamWindowSec}s`;
   else if (dups >= config.spamDuplicates) reason = `${dups} mensagens idênticas`;
   else if (mentions >= config.spamMentions) reason = `${mentions} menções numa única mensagem`;
+  else if (everyonePings >= 2) reason = `${everyonePings} menções a @everyone/@here em 1 minuto`;
   else if (hash && hash.length >= 5) {
     // Várias contas mandando o mesmo texto: típico de raid com contas automatizadas.
     const same = hit(`same:${guild.id}:${hash}`, 15_000, { who });
@@ -625,6 +981,9 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
         .then(() => actions.push(`Webhook "${wh.name}" excluído`))
         .catch((e) => actions.push(`Falha ao excluir o webhook: ${errMsg(e)}`));
     }
+  } else if (message.author.bot) {
+    markHostile(guild, message.author.id);
+    actions.push(await punishExecutor(guild, message.author.id, 'kick', `${BOT_NAME}: bot fazendo spam`));
   } else if (config.spamTimeoutMin > 0 && message.member) {
     if (message.member.moderatable) {
       await message.member
@@ -669,4 +1028,4 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
   else await report(guild, { type: 'spam', severity: 'medium', summary, executorId, actions });
 }
 
-module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, triggerEmergency, findScamHost };
+module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onChannelCreate, triggerEmergency, findScamHost, isHostile };

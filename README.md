@@ -16,6 +16,9 @@ Bot de proteção para Discord: **anti-raid**, **backup** e **restauração** da
 | Mensagens repetitivas e spam | Flood, mensagens idênticas, menções em massa, mesma mensagem de várias contas, spam por webhook |
 | Banimentos/expulsões em massa | Por pessoa |
 | Criação de webhooks em massa | Por pessoa; os webhooks criados são apagados |
+| Renomeação em massa de canais/cargos | Por pessoa; os nomes são restaurados |
+| Nome, ícone e configurações do servidor | Mudança feita por quem não é confiável é **desfeita na hora** |
+| Limpeza de membros (prune) e exclusão de emojis em massa | Por pessoa |
 | Bot adicionado por quem não é confiável | Expulso na hora (bots de "nuke" entram assim) |
 | Links de golpe | Apaga links que imitam Discord, Nitro ou Steam (`dlscord-nitro.gift`, `discrod.com`…) e castiga quem enviou; opcionalmente bloqueia convites de outros servidores |
 
@@ -27,7 +30,13 @@ Quando identifica um ataque:
 5. **Alerta os administradores**: no canal de logs, menciona o cargo de alerta e manda DM ao dono.
 6. **Aplica a contenção configurada**: remove os cargos, expulsa ou bane o responsável; apaga canais/cargos que ele criou; expulsa/bane quem entrou na onda; castiga spammers e exclui webhooks de spam.
 
-O dono do servidor, o próprio bot e os usuários **confiáveis** são ignorados pelo anti-raid.
+O dono do servidor, o próprio bot e os usuários **confiáveis** são ignorados pelo anti-raid. **Bots nunca são isentos**, mesmo com Administrador: bots de raid costumam entrar assim.
+
+**Atacante identificado:** por 30 minutos, tudo o que ele fizer é desfeito na hora (canais/cargos/webhooks criados são apagados, renomeações e mudanças no servidor são revertidas, mensagens são apagadas), e o bot tenta puni-lo de novo.
+
+**Durante o bloqueio:** além de negar o envio ao @everyone, o bot fecha liberações de envio dadas a cargos comuns dentro dos canais, bloqueia os canais criados durante o bloqueio e apaga mensagens de quem não é staff (inclusive bots com Administrador e webhooks, que ignoram permissões).
+
+> **Importante:** o cargo do VANTIS precisa ficar **acima de todos os outros cargos, inclusive os de outros bots**. O Discord não deixa expulsar quem tem cargo acima. O `/security status` avisa quando isso acontece.
 
 ### 2. Backup
 Salva categorias, canais de texto e de voz, cargos, hierarquia de cargos, permissões e overwrites dos canais. **Mensagens não são incluídas.**

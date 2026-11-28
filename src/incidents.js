@@ -67,6 +67,36 @@ const INCIDENT_INFO = {
     meaning: 'Uma pessoa baniu ou expulsou muitos membros em pouco tempo. Isso é típico de conta de staff comprometida.',
     next: ['Confira a lista de banidos em **Configurações → Banimentos** e desfaça os indevidos', 'Revise quem tem permissão de banir e expulsar'],
   },
+  guild_update: {
+    emoji: '🏷️',
+    label: 'Servidor alterado sem autorização',
+    meaning: 'Alguém fora da lista de confiáveis mudou o nome, o ícone ou configurações do servidor. Raids fazem isso para "assinar" o ataque. O bot voltou tudo como estava.',
+    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em `/security config confiaveis` e refaça'],
+  },
+  rename: {
+    emoji: '✏️',
+    label: 'Renomeação em massa',
+    meaning: 'Uma pessoa renomeou vários canais ou cargos em pouco tempo, como raids costumam fazer. Os nomes foram restaurados.',
+    next: ['Confira os nomes dos canais e cargos', 'Revise quem tem permissão de gerenciar canais e cargos'],
+  },
+  emoji_delete: {
+    emoji: '😶',
+    label: 'Exclusão de emojis/figurinhas em massa',
+    meaning: 'Uma pessoa apagou vários emojis ou figurinhas em sequência.',
+    next: ['Emojis e figurinhas não entram no backup: reenvie os arquivos se tiver uma cópia'],
+  },
+  prune: {
+    emoji: '🧹',
+    label: 'Expulsão em massa (limpeza de membros)',
+    meaning: 'Alguém usou a "limpeza de membros" para expulsar muitas pessoas de uma vez. É um jeito rápido de esvaziar um servidor.',
+    next: ['Divulgue o convite do servidor de novo para os membros voltarem', 'Revise quem tem a permissão **Expulsar membros**'],
+  },
+  hostile_action: {
+    emoji: '⛔',
+    label: 'Atacante continuou agindo',
+    meaning: 'Uma conta já identificada como atacante tentou fazer mais alterações. O bot desfez tudo automaticamente.',
+    next: ['Se o atacante não foi expulso, arraste o cargo do VANTIS para o topo e expulse-o manualmente'],
+  },
   bot_add: {
     emoji: '🤖',
     label: 'Bot adicionado sem autorização',

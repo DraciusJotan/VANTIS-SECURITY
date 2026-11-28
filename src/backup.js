@@ -52,13 +52,9 @@ function serializeOverwrites(channel, guild) {
     out.push({ id: ow.id, type: ow.type, allow: ow.allow.bitfield.toString(), deny: ow.deny.bitfield.toString() });
   }
   // Com o bloqueio ativo, salva o @everyone como era ANTES do bloqueio.
-  const pre = lockdown.preLockdownEveryone(guild.id, channel.id);
-  if (pre) {
-    const i = out.findIndex((o) => o.id === guild.id);
-    if (i !== -1) out.splice(i, 1);
-    if (pre.had) out.push({ id: guild.id, type: OverwriteType.Role, allow: pre.allow, deny: pre.deny });
-  }
-  return out;
+  // Com o bloqueio ativo, salva as permissões como eram ANTES do bloqueio.
+  const pre = lockdown.preLockdownOverwrites(channel);
+  return pre || out;
 }
 
 function serializeChannel(c, guild) {

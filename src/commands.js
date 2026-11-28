@@ -161,6 +161,11 @@ function botHealth(guild) {
   }
   const above = guild.roles.cache.filter((r) => !r.managed && r.position > me.roles.highest.position).size;
   if (above) issues.push(`${above} cargo(s) estão acima do meu, e não consigo agir sobre quem os tem. Arraste meu cargo para o topo em Configurações → Cargos.`);
+  const botsAbove = guild.members.cache.filter((m) => m.user.bot && m.id !== me.id && m.roles.highest.position >= me.roles.highest.position);
+  if (botsAbove.size) {
+    const names = botsAbove.map((m) => m.user.username).slice(0, 5).join(', ');
+    issues.push(`Bot(s) com cargo acima ou no mesmo nível do meu: ${names}. Se um deles for usado num ataque, não consigo expulsá-lo. Arraste meu cargo para cima deles.`);
+  }
   return issues;
 }
 
@@ -236,6 +241,7 @@ async function securityStatus(interaction) {
           `Emergência automática: **${config.autoLockdown ? 'sim' : 'não'}**`,
           `Contra o responsável: **${ACTION_CHOICES.executor.find((c) => c.value === config.executorAction)?.name}**`,
           `Desfazer criações: **${config.undoCreations ? 'sim' : 'não'}** • reverter permissões: **${config.revertDangerousPerms ? 'sim' : 'não'}**`,
+          `Nome/ícone do servidor: **${config.protectServerSettings ? 'protegidos' : 'livres'}** • renomeações: **${config.renameLimit}** por pessoa`,
           `Bots de não confiáveis: **${config.blockBotAdds ? 'expulsos' : 'permitidos'}** • links de golpe: **${config.blockScamLinks ? 'bloqueados' : 'permitidos'}** • convites: **${config.blockInvites ? 'bloqueados' : 'permitidos'}**`,
           `Alertas em: ${config.logChannelId ? `<#${config.logChannelId}>` : '*DM do dono (configure um canal de logs)*'}${config.alertRoleId ? ` marcando <@&${config.alertRoleId}>` : ''}`,
           `Usuários confiáveis: **${config.trustedUserIds.length}**`,

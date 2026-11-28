@@ -186,6 +186,7 @@ const safe = (name, fn) => async (...args) => {
 client.on(Events.GuildMemberAdd, safe('entrada', antiraid.onMemberAdd));
 client.on(Events.GuildAuditLogEntryCreate, safe('auditoria', antiraid.onAuditLogEntry));
 client.on(Events.MessageCreate, safe('mensagem', antiraid.onMessage));
+client.on(Events.ChannelCreate, safe('canal criado', antiraid.onChannelCreate));
 client.on(Events.Error, (e) => console.error('[cliente]', e));
 process.on('unhandledRejection', (e) => console.error('[promessa não tratada]', e));
 

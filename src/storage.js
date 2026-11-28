@@ -12,7 +12,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { DEFAULT_CONFIG } = require('./config');
+const { DEFAULT_CONFIG, migrateConfig } = require('./config');
 
 const DATA_DIR = path.resolve(process.env.VANTIS_BOT_DATA_DIR || path.join(__dirname, '..', 'data'));
 const DATABASE_URL = process.env.DATABASE_URL?.trim() || null;
@@ -25,7 +25,7 @@ let driver = null;
 
 function normalizeState(raw = {}) {
   return {
-    config: { ...DEFAULT_CONFIG, ...(raw.config || {}) },
+    config: migrateConfig({ ...DEFAULT_CONFIG, ...(raw.config || {}) }),
     lockdown: raw.lockdown || null,
     incidents: raw.incidents || [],
     lastBackupAt: raw.lastBackupAt || null,

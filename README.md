@@ -61,8 +61,7 @@ Todos exigem **Administrador**.
 | `/security lockdown` | Ativar o bloqueio (opcional: motivo e duração) |
 | `/security unlock` | Desativar o bloqueio (volta tudo exatamente como era) |
 | `/security logs` | Consultar incidentes (`incidente:<ID>` mostra os detalhes) |
-| `/security config ...` | Configurar a proteção: `ver`, `geral`, `entradas`, `protecao`, `spam`, `backup`, `confiaveis` |
-| `/security dashboard` | Link do painel web |
+| `/security painel` | Link do painel, onde fica **toda** a configuração |
 
 > O Discord não permite usar `/security` sozinho quando o comando tem subcomandos; por isso o status fica em `/security status`.
 
@@ -103,14 +102,14 @@ No console aparece um **link de convite**. Abra-o, escolha o servidor e autorize
 ### Passo 4: deixar o bot no topo
 Em **Configurações do servidor → Cargos**, arraste o cargo do bot para **o topo da lista**. O Discord só permite agir sobre quem tem cargo abaixo do cargo do bot, então um atacante com cargo acima dele não pode ser contido.
 
-### Passo 5: configurar no servidor
-```
-/security config geral canal_logs:#seguranca cargo_alerta:@Staff
-/security config confiaveis acao:Adicionar usuario:@SeuAdmin
-/backup create nome:inicial
-/security status
-```
-Adicione como **confiáveis** os administradores e os bots de confiança, por exemplo bots de música ou ticket que criam canais. Assim as ações deles não disparam o anti-raid.
+### Passo 5: ativar e configurar
+1. Abra o painel (`/security painel`) e escolha o servidor.
+2. Na aba **Assinatura**, ative uma key. Servidores do dono do bot funcionam sem key.
+3. Em **Configuração**, escolha o canal de logs e o cargo de alerta (Geral) e adicione os confiáveis: administradores e bots de confiança, como bots de música ou ticket que criam canais. Assim as ações deles não disparam o anti-raid.
+
+Não existem comandos de configuração no Discord: tudo é feito no painel.
+
+---
 
 ## Dashboard web
 Pelo painel você configura tudo pelo navegador: limites do anti-raid, canal e cargo de alerta, usuários confiáveis, modo de emergência, backups (com prévia antes de restaurar) e histórico de incidentes. O login é feito com a conta do Discord, e cada pessoa só vê os servidores em que é **administrador**. Essa permissão é conferida de novo a cada ação.
@@ -128,6 +127,33 @@ O painel roda dentro do próprio bot. Para ligar:
 Quando o bot estiver hospedado, defina `DASHBOARD_URL` com o endereço público e cadastre `<DASHBOARD_URL>/callback` também em Redirects (veja **Hospedagem**).
 
 ---
+
+## Assinatura e keys
+O bot inteiro funciona por **assinatura por servidor**, ativada com uma **key** (`VNTS-XXXX-XXXX-XXXX`) na aba **Assinatura** do painel. Sem assinatura ativa, o bot fica parado no servidor: sem anti-raid, sem backups automáticos e sem painel. Continuam funcionando apenas `/security status`, `/security painel` e o desbloqueio de um servidor trancado.
+
+| Plano | Duração | Como o cliente consegue |
+|---|---|---|
+| Grátis | 24h | Botão **Pegar key grátis** → link com anúncio → volta com a key. Uma por conta a cada 24h, só em servidor sem plano pago |
+| Mensal | 30 dias | Compra com você; você gera a key no painel do dono |
+| Semestral | 180 dias | idem |
+| Anual | 365 dias | idem |
+
+Keys pagas **somam** ao tempo que ainda resta. O bot avisa o dono do servidor 3 dias e 1 dia antes de vencer, e quando vence.
+
+**Painel do dono** (aba **Dono**, só para você):
+- gerar keys (plano, quantidade e uma anotação, como "Pix do João");
+- ver e cancelar keys não usadas;
+- ver todos os servidores, dar dias ou encerrar a assinatura de qualquer um;
+- configurar preços, o texto "como comprar" e a key grátis.
+
+O dono é quem é dono do app no Developer Portal. Para incluir mais pessoas, defina `BOT_OWNER_IDS` (IDs separados por vírgula).
+
+**Key grátis com link de anúncio (work.ink, Linkvertise…):**
+1. Crie um link no encurtador cujo **destino** seja `https://SEU-ENDERECO.onrender.com/key/claim`.
+2. No painel do dono, cole esse link, ligue **Key grátis de 24h** e salve.
+3. O bot só entrega a key para quem começou pelo botão no painel, está logado com o Discord e ficou o tempo mínimo configurado no anúncio. Ainda assim, alguém determinado consegue pular o anúncio: o limite de uma key por conta a cada 24h é o que segura o abuso.
+
+**Venda:** o modo sem custo é receber por Pix e gerar a key no painel do dono. Pagamento automático (Mercado Pago, Stripe) pode ser ligado depois; esses serviços cobram só uma taxa por venda.
 
 ## Dados
 - **No seu PC** (sem `DATABASE_URL`): ficam na pasta `data/`, em JSON. Essa pasta está no `.gitignore`.

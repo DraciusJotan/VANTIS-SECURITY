@@ -10,6 +10,7 @@ const { report } = require('./incidents');
 const { buildCommands, handleCommand, handleAutocomplete, botHealth, welcomeEmbed, setDashboardUrl } = require('./commands');
 const { startDashboard } = require('./dashboard/server');
 const ui = require('./ui');
+const licensing = require('./licensing');
 const { BOT_NAME } = require('./util');
 
 const TOKEN = process.env.DISCORD_TOKEN?.trim();
@@ -69,8 +70,10 @@ async function tick() {
       }
     }
 
+    await sendLicenseNotices(guild).catch((e) => console.error('[assinatura]', e.message));
+
     const { config } = state;
-    if (!config.backupIntervalHours || runningBackups.has(guild.id)) continue;
+    if (!licensing.isActive(guild) || !config.backupIntervalHours || runningBackups.has(guild.id)) continue;
     const due = !state.lastBackupAt || Date.now() - state.lastBackupAt >= config.backupIntervalHours * 3_600_000;
     if (!due) continue;
 
@@ -103,7 +106,31 @@ const BACKUP_GUARDS = {
     ).catch(() => {});
   },
 };
-const touchStructure = (guild) => guild && backup.scheduleChangeBackup(guild, BACKUP_GUARDS);
+const touchStructure = (guild) => guild && licensing.isActive(guild) && backup.scheduleChangeBackup(guild, BACKUP_GUARDS);
+
+/** Avisa o dono do servidor (e o canal de logs) quando a assinatura está para vencer ou venceu. */
+async function sendLicenseNotices(guild) {
+  const notices = licensing.dueNotices(guild);
+  if (!notices.length) return;
+  const st = licensing.status(guild);
+  const { dashboardUrl } = require('./commands');
+  const kind = notices[notices.length - 1];
+  const title = kind === 'expired' ? 'Assinatura expirada' : kind === 'd1' ? 'Sua assinatura vence amanhã' : 'Sua assinatura vence em 3 dias';
+  const body =
+    kind === 'expired'
+      ? `A assinatura do VANTIS SECURITY em **${guild.name}** expirou.\n\n> **A proteção está desligada:** anti-raid, bloqueio automático, backups e painel pararam até a renovação.`
+      : `A assinatura do VANTIS SECURITY em **${guild.name}** vence em **${new Date(st.expiresAt).toLocaleString('pt-BR')}**.\n\n> Renove antes para o servidor não ficar sem proteção.`;
+  const embed = ui
+    .base()
+    .setTitle(title)
+    .setDescription(body)
+    .addFields(ui.field('Como renovar', `Ative uma key nova no painel${dashboardUrl() ? `: ${dashboardUrl()}` : ''}\n-# Keys de 30, 180 e 365 dias somam ao tempo que ainda resta.`));
+  const owner = await guild.fetchOwner().catch(() => null);
+  await owner?.send({ embeds: [embed] }).catch(() => {});
+  const logId = storage.getGuildState(guild.id).config.logChannelId;
+  const ch = logId && (await guild.channels.fetch(logId).catch(() => null));
+  if (ch?.isTextBased()) await ch.send({ embeds: [embed] }).catch(() => {});
+}
 
 // ---------------------------------------------------------------------------
 // Eventos
@@ -123,6 +150,14 @@ client.once(Events.ClientReady, async (c) => {
 
   antiraid.init(c);
   ui.setBotUser(c.user);
+  try {
+    const app = await c.application.fetch();
+    const ownerIds = app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id];
+    licensing.setOwners(ownerIds);
+    console.log(`[assinatura] Dono(s) do bot: ${licensing.owners().join(', ')}`);
+  } catch (e) {
+    console.warn('[assinatura] Não consegui descobrir o dono do bot:', e.message);
+  }
   for (const guild of c.guilds.cache.values()) {
     await registerCommands(guild);
     storage.getGuildState(guild.id);
@@ -187,7 +222,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isChatInputCommand()) return await handleCommand(interaction);
   } catch (e) {
     console.error('[interação]', e);
-    const msg = { content: `❌ Erro: ${e.message}`.slice(0, 1900), flags: MessageFlags.Ephemeral };
+    const msg = { content: `Erro: ${e.message}`.slice(0, 1900), flags: MessageFlags.Ephemeral };
     if (interaction.isRepliable()) {
       if (interaction.deferred || interaction.replied) await interaction.editReply(msg).catch(() => {});
       else await interaction.reply(msg).catch(() => {});
@@ -224,7 +259,7 @@ client.on(Events.GuildDelete, async (guild) => {
   const owner = await client.users.fetch(guild.ownerId).catch(() => null);
   const embed = ui
     .base(0xe03141)
-    .setTitle('🚨 O VANTIS foi removido do seu servidor')
+    .setTitle('O VANTIS foi removido do seu servidor')
     .setDescription(
       `Fui expulso ou banido de **${guild.name}**. **A proteção contra raids parou.**\n\nSe não foi você, é sinal de conta de staff comprometida ou de um bot de raid acima do meu cargo. Adicione o bot de novo, coloque o cargo dele no topo e revise quem tem Administrador. Os backups continuam guardados: ao me adicionar de volta, use \`/backup restore\`.`,
     );

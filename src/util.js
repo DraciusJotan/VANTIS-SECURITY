@@ -3,11 +3,11 @@
 const BOT_NAME = 'V A N T I S - SECURITY';
 
 const COLORS = {
-  brand: 0xf05862,
-  ok: 0x3ddc97,
-  info: 0x5b8def,
-  warn: 0xf2b84b,
-  danger: 0xe03141,
+  brand: 0xc02a38,
+  ok: 0xc02a38,
+  info: 0xc02a38,
+  warn: 0xc02a38,
+  danger: 0xc02a38,
 };
 
 /** Timestamp do Discord (<t:...>) — mostra a data no fuso de quem lê. */

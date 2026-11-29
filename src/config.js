@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Configuração padrão de cada servidor. Tudo pode ser alterado com /security config.
+ * Configuração padrão de cada servidor. Tudo é alterado pelo painel web.
  * Janelas em segundos, durações em minutos/horas conforme o nome.
  */
 const DEFAULT_CONFIG = {
@@ -73,7 +73,7 @@ const ACTION_CHOICES = {
 };
 
 /**
- * Opções de /security config <grupo>. Cada item vira uma opção do comando e
+ * Opções do painel, agrupadas por seção. Cada item vira um campo do painel e
  * aponta para uma chave de DEFAULT_CONFIG.
  */
 const CONFIG_SPEC = {

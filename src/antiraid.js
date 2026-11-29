@@ -4,6 +4,7 @@ const { AuditLogEvent, PermissionFlagsBits: P, PermissionsBitField } = require('
 const { getGuildState, saveGuildState } = require('./storage');
 const { report, addIncident } = require('./incidents');
 const lockdown = require('./lockdown');
+const licensing = require('./licensing');
 const { BOT_NAME, COLORS, runPool, errMsg } = require('./util');
 const ui = require('./ui');
 
@@ -155,13 +156,13 @@ async function onMemberAdd(member) {
   const guild = member.guild;
   const state = getGuildState(guild.id);
   const { config } = state;
-  if (!config.enabled || isExempt(guild, member.id)) return;
+  if (!config.enabled || !licensing.isActive(guild) || isExempt(guild, member.id)) return;
 
   // Durante o bloqueio, ninguém novo entra.
   if (state.lockdown?.active && config.blockJoinsInLockdown) {
     const dm = ui
       .base(COLORS.warn)
-      .setTitle(`🔒 ${guild.name} está temporariamente fechado`)
+      .setTitle(`${guild.name} está temporariamente fechado`)
       .setDescription(
         'O servidor está em **modo de emergência** por segurança e não está aceitando novos membros neste momento.\n\nNão é nada com você: tente entrar de novo mais tarde, quando o servidor for reaberto.',
       )
@@ -241,7 +242,7 @@ function targetLabel(entry) {
 
 async function onAuditLogEntry(entry, guild) {
   const { config } = getGuildState(guild.id);
-  if (!config.enabled) return;
+  if (!config.enabled || !licensing.isActive(guild)) return;
   const executorId = entry.executorId;
   if (isExempt(guild, executorId)) return;
 
@@ -742,7 +743,7 @@ async function counterHostile(guild, executorId, entry) {
 
 /** Canal criado: se o servidor está em bloqueio, já nasce bloqueado. */
 async function onChannelCreate(channel) {
-  if (!channel.guild) return;
+  if (!channel.guild || !licensing.isActive(channel.guild)) return;
   await lockdown.lockNewChannel(channel);
 }
 
@@ -783,7 +784,7 @@ async function onSelfUpdate(oldMember, newMember) {
   const owner = await guild.fetchOwner().catch(() => null);
   const embed = ui
     .base(COLORS.danger)
-    .setTitle('🎯 O VANTIS perdeu a permissão de Administrador')
+    .setTitle('O VANTIS perdeu a permissão de Administrador')
     .setDescription(
       `Em **${guild.name}**, o VANTIS não tem mais **Administrador**. Sem isso ele não consegue bloquear o servidor nem desfazer ataques.\n\nSe não foi você: devolva a permissão ao cargo do VANTIS, deixe o cargo dele no **topo** da lista (assim só o dono pode mexer nele) e revise quem tem Administrador.`,
     );
@@ -944,7 +945,7 @@ async function checkLinks(message, member) {
 
   const dm = ui
     .base(isScam ? COLORS.danger : COLORS.warn)
-    .setTitle(isScam ? '🎣 Sua mensagem foi apagada: link de golpe' : '✉️ Sua mensagem foi apagada: convite')
+    .setTitle(isScam ? 'Sua mensagem foi apagada: link de golpe' : 'Sua mensagem foi apagada: convite')
     .setDescription(
       isScam
         ? `Você enviou em **${guild.name}** um link que imita Discord/Nitro/Steam (\`${found}\`). Links assim roubam contas.\n\n**Se não foi você quem mandou, sua conta provavelmente foi invadida:** troque a senha agora e ative a autenticação em 2 fatores (Configurações → Minha conta).`
@@ -975,7 +976,7 @@ async function onMessage(message) {
   if (message.webhookId && message.applicationId) return;
 
   const { config } = getGuildState(guild.id);
-  if (!config.enabled) return;
+  if (!config.enabled || !licensing.isActive(guild)) return;
 
   const isWebhook = Boolean(message.webhookId);
   const authorId = message.author.id;
@@ -1103,7 +1104,7 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
           actions.push(`Castigo de ${config.spamTimeoutMin} min aplicado`);
           const dm = ui
             .base(COLORS.warn)
-            .setTitle('⏳ Você recebeu um castigo temporário')
+            .setTitle('Você recebeu um castigo temporário')
             .setDescription(
               `Suas mensagens em **${guild.name}** foram identificadas como spam (${reason}) e você ficou sem poder falar por **${config.spamTimeoutMin} minutos**.\n\nAs mensagens foram apagadas. Depois do castigo, você pode voltar a conversar normalmente. Se acha que foi engano, fale com a staff do servidor.`,
             );

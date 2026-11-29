@@ -1,0 +1,288 @@
+'use strict';
+
+/**
+ * Assinaturas por servidor, ativadas com keys.
+ *
+ *  - Keys pagas (mensal/semestral/anual) são geradas pelo dono do bot no painel de dono
+ *    e vendidas por fora (ex.: Pix). Ao ativar, somam dias à assinatura do servidor.
+ *  - Key grátis de 24h: o usuário passa por um link com anúncio (work.ink, Linkvertise…)
+ *    e recebe uma key pessoal. Uma por conta a cada 24h, e só em servidor sem assinatura paga.
+ *  - Sem assinatura ativa o bot fica parado no servidor (sem proteção, comandos e painel).
+ *  - Servidores cujo dono é dono do bot funcionam sempre.
+ */
+const crypto = require('node:crypto');
+const storage = require('./storage');
+
+const GLOBAL = '__global__';
+const DAY = 86_400_000;
+
+const PLANS = {
+  free: { label: 'Grátis (24h)', days: 1 },
+  monthly: { label: 'Mensal', days: 30 },
+  semiannual: { label: 'Semestral', days: 180 },
+  annual: { label: 'Anual', days: 365 },
+  custom: { label: 'Personalizado', days: null },
+};
+
+const DEFAULT_SETTINGS = {
+  freeKeyEnabled: false,
+  freeKeyUrl: '', // link do encurtador com anúncio; o destino dele deve ser <painel>/key/claim
+  freeKeyMinSeconds: 20, // tempo mínimo entre clicar e chegar no /key/claim
+  prices: { monthly: 'R$ 14,90', semiannual: 'R$ 79,90', annual: 'R$ 149,90' },
+  buyInfo: 'Fale com o dono do bot para comprar uma key.', // como comprar (Pix, Discord, site…)
+};
+
+let ownerIds = new Set((process.env.BOT_OWNER_IDS || '').split(',').map((s) => s.trim()).filter(Boolean));
+
+function setOwners(ids) {
+  for (const id of ids) if (id) ownerIds.add(id);
+}
+const isBotOwner = (userId) => ownerIds.has(userId);
+const owners = () => [...ownerIds];
+
+function globalState() {
+  const g = storage.getGuildState(GLOBAL);
+  if (!g.keys) g.keys = [];
+  if (!g.freeClaims) g.freeClaims = {};
+  g.settings = { ...DEFAULT_SETTINGS, ...(g.settings || {}), prices: { ...DEFAULT_SETTINGS.prices, ...(g.settings?.prices || {}) } };
+  return g;
+}
+const saveGlobal = () => storage.saveGuildState(GLOBAL);
+
+function settings() {
+  return globalState().settings;
+}
+
+function updateSettings(partial) {
+  const g = globalState();
+  const s = g.settings;
+  if (typeof partial.freeKeyEnabled === 'boolean') s.freeKeyEnabled = partial.freeKeyEnabled;
+  if (typeof partial.freeKeyUrl === 'string') {
+    const url = partial.freeKeyUrl.trim();
+    if (url && !/^https:\/\/[^\s]+$/i.test(url)) throw new Error('O link da key grátis precisa começar com https://');
+    s.freeKeyUrl = url;
+  }
+  if (partial.freeKeyMinSeconds !== undefined) {
+    const n = Number(partial.freeKeyMinSeconds);
+    if (!Number.isInteger(n) || n < 0 || n > 600) throw new Error('Tempo mínimo precisa ser entre 0 e 600 segundos');
+    s.freeKeyMinSeconds = n;
+  }
+  if (partial.prices && typeof partial.prices === 'object') {
+    for (const k of ['monthly', 'semiannual', 'annual']) if (typeof partial.prices[k] === 'string') s.prices[k] = partial.prices[k].slice(0, 40);
+  }
+  if (typeof partial.buyInfo === 'string') s.buyInfo = partial.buyInfo.slice(0, 500);
+  saveGlobal();
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sem 0/O/1/I para não confundir
+
+function genCode() {
+  const group = () => Array.from({ length: 4 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('');
+  return `VNTS-${group()}-${group()}-${group()}`;
+}
+
+const normalizeCode = (code) => String(code || '').trim().toUpperCase().replace(/\s+/g, '');
+
+/** Gera keys novas. `days` só é usado no plano "custom". */
+function createKeys({ plan, days, quantity = 1, note = '', createdBy, ownerId = null }) {
+  if (!PLANS[plan]) throw new Error('Plano inválido');
+  const d = plan === 'custom' ? Number(days) : PLANS[plan].days;
+  if (!Number.isInteger(d) || d < 1 || d > 3650) throw new Error('Duração inválida (1 a 3650 dias)');
+  const q = Math.max(1, Math.min(100, Number(quantity) || 1));
+  const g = globalState();
+  const used = new Set(g.keys.map((k) => k.code));
+  const out = [];
+  for (let i = 0; i < q; i++) {
+    let code;
+    do code = genCode();
+    while (used.has(code));
+    used.add(code);
+    const key = { code, plan, days: d, note: String(note || '').slice(0, 100), createdAt: Date.now(), createdBy: createdBy || null, ownerId, redeemedAt: null, redeemedGuild: null, redeemedBy: null, revoked: false };
+    g.keys.unshift(key);
+    out.push(key);
+  }
+  // Keys grátis já usadas ou vencidas não precisam ficar para sempre.
+  const cutoff = Date.now() - 30 * DAY;
+  g.keys = g.keys.filter((k) => !(k.plan === 'free' && k.createdAt < cutoff));
+  saveGlobal();
+  return out;
+}
+
+function listKeys() {
+  return globalState().keys;
+}
+
+function revokeKey(code) {
+  const key = globalState().keys.find((k) => k.code === normalizeCode(code));
+  if (!key) throw new Error('Key não encontrada');
+  if (key.redeemedAt) throw new Error('Essa key já foi usada; para tirar o acesso, cancele a assinatura do servidor');
+  key.revoked = true;
+  saveGlobal();
+  return key;
+}
+
+// ---------------------------------------------------------------------------
+// Assinatura do servidor
+// ---------------------------------------------------------------------------
+function isOwnerGuild(guild) {
+  return Boolean(guild?.ownerId && ownerIds.has(guild.ownerId));
+}
+
+/** O bot pode funcionar neste servidor? Aceita o objeto do servidor ou só o ID. */
+function isActive(guildOrId) {
+  if (typeof guildOrId === 'object' && isOwnerGuild(guildOrId)) return true;
+  const id = typeof guildOrId === 'object' ? guildOrId.id : guildOrId;
+  const lic = storage.getGuildState(id).license;
+  return Boolean(lic && lic.expiresAt > Date.now());
+}
+
+function status(guild) {
+  if (isOwnerGuild(guild)) return { active: true, owner: true, plan: 'owner', label: 'Servidor do dono do bot', expiresAt: null };
+  const lic = storage.getGuildState(guild.id).license;
+  const active = Boolean(lic && lic.expiresAt > Date.now());
+  return {
+    active,
+    owner: false,
+    plan: lic?.plan || null,
+    label: lic ? PLANS[lic.plan]?.label || lic.plan : 'Sem assinatura',
+    expiresAt: lic?.expiresAt || null,
+    since: lic?.since || null,
+    history: (lic?.history || []).slice(0, 20),
+  };
+}
+
+function applyDays(guildId, { plan, days, byId, code = null }) {
+  const st = storage.getGuildState(guildId);
+  const now = Date.now();
+  const cur = st.license;
+  const base = cur && cur.expiresAt > now ? cur.expiresAt : now;
+  // Plano grátis não soma: vale 24h a partir de agora.
+  const expiresAt = plan === 'free' ? now + days * DAY : base + days * DAY;
+  // O plano exibido é o mais "forte" já ativo (uma key grátis não rebaixa um plano pago).
+  const keepPaid = cur && cur.expiresAt > now && cur.plan !== 'free';
+  st.license = {
+    plan: keepPaid && plan === 'free' ? cur.plan : plan,
+    expiresAt,
+    since: cur && cur.expiresAt > now ? cur.since : now,
+    notified: {},
+    history: [{ at: now, plan, days, byId: byId || null, code }, ...(cur?.history || [])].slice(0, 30),
+  };
+  storage.saveGuildState(guildId);
+  return st.license;
+}
+
+/** Ativa uma key num servidor. Devolve a licença ou lança um erro com mensagem amigável. */
+function redeem(guild, rawCode, userId) {
+  const code = normalizeCode(rawCode);
+  if (!/^VNTS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) throw new Error('Formato de key inválido. Ela tem o formato VNTS-XXXX-XXXX-XXXX.');
+  const g = globalState();
+  const key = g.keys.find((k) => k.code === code);
+  if (!key || key.revoked) throw new Error('Key inválida ou cancelada.');
+  if (key.redeemedAt) throw new Error('Essa key já foi usada.');
+  if (key.plan === 'free') {
+    if (key.ownerId && key.ownerId !== userId) throw new Error('Essa key grátis é pessoal e pertence a outra conta.');
+    if (Date.now() - key.createdAt > DAY) throw new Error('Essa key grátis venceu. Pegue outra.');
+    const lic = storage.getGuildState(guild.id).license;
+    if (lic && lic.expiresAt > Date.now() && lic.plan !== 'free') throw new Error('Este servidor já tem assinatura paga ativa; a key grátis não é necessária.');
+  }
+  key.redeemedAt = Date.now();
+  key.redeemedGuild = guild.id;
+  key.redeemedBy = userId;
+  saveGlobal();
+  return applyDays(guild.id, { plan: key.plan, days: key.days, byId: userId, code });
+}
+
+/** Dono do bot: dá dias direto a um servidor (sem key). */
+function grant(guildId, days, byId, plan = 'custom') {
+  const d = Number(days);
+  if (!Number.isInteger(d) || d < 1 || d > 3650) throw new Error('Duração inválida (1 a 3650 dias)');
+  return applyDays(guildId, { plan, days: d, byId });
+}
+
+/** Dono do bot: encerra a assinatura de um servidor agora. */
+function cancel(guildId, byId) {
+  const st = storage.getGuildState(guildId);
+  if (!st.license) return null;
+  st.license.expiresAt = Date.now();
+  st.license.history = [{ at: Date.now(), plan: 'cancel', days: 0, byId }, ...(st.license.history || [])].slice(0, 30);
+  storage.saveGuildState(guildId);
+  return st.license;
+}
+
+// ---------------------------------------------------------------------------
+// Key grátis (link com anúncio)
+// ---------------------------------------------------------------------------
+function freeKeyAvailableAt(userId) {
+  const last = globalState().freeClaims[userId] || 0;
+  return last + DAY;
+}
+
+/** Gera a key grátis pessoal de 24h. Uma por conta a cada 24h. */
+function claimFreeKey(userId) {
+  const s = settings();
+  if (!s.freeKeyEnabled) throw new Error('A key grátis está desativada no momento.');
+  const g = globalState();
+  const next = freeKeyAvailableAt(userId);
+  if (Date.now() < next) {
+    const h = Math.ceil((next - Date.now()) / 3_600_000);
+    throw new Error(`Você já pegou uma key grátis nas últimas 24h. Tente de novo em ${h}h.`);
+  }
+  g.freeClaims[userId] = Date.now();
+  // limpa registros com mais de 2 dias
+  for (const [id, at] of Object.entries(g.freeClaims)) if (Date.now() - at > 2 * DAY) delete g.freeClaims[id];
+  const [key] = createKeys({ plan: 'free', quantity: 1, createdBy: userId, ownerId: userId, note: 'Key grátis (link com anúncio)' });
+  return key;
+}
+
+/**
+ * Avisos de vencimento: devolve o que precisa ser avisado agora ('d3', 'd1', 'expired') e marca como avisado.
+ * Quem chama (index.js) manda a mensagem.
+ */
+function dueNotices(guild) {
+  if (isOwnerGuild(guild)) return [];
+  const st = storage.getGuildState(guild.id);
+  const lic = st.license;
+  if (!lic) return [];
+  lic.notified = lic.notified || {};
+  const left = lic.expiresAt - Date.now();
+  const out = [];
+  if (left <= 0) {
+    if (!lic.notified.expired) out.push('expired');
+    lic.notified.expired = true;
+  } else if (lic.plan !== 'free') {
+    if (left <= DAY && !lic.notified.d1) {
+      out.push('d1');
+      lic.notified.d1 = lic.notified.d3 = true;
+    } else if (left <= 3 * DAY && !lic.notified.d3) {
+      out.push('d3');
+      lic.notified.d3 = true;
+    }
+  }
+  if (out.length) storage.saveGuildState(guild.id);
+  return out;
+}
+
+module.exports = {
+  PLANS,
+  setOwners,
+  isBotOwner,
+  owners,
+  settings,
+  updateSettings,
+  createKeys,
+  listKeys,
+  revokeKey,
+  isActive,
+  status,
+  redeem,
+  grant,
+  cancel,
+  claimFreeKey,
+  freeKeyAvailableAt,
+  dueNotices,
+  normalizeCode,
+};

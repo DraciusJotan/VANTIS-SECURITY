@@ -29,6 +29,11 @@ function normalizeState(raw = {}) {
     lockdown: raw.lockdown || null,
     incidents: raw.incidents || [],
     lastBackupAt: raw.lastBackupAt || null,
+    license: raw.license || null, // assinatura do servidor (veja licensing.js)
+    // Só no registro global ("__global__"): keys, configurações de venda e keys grátis já pegas.
+    ...(raw.keys ? { keys: raw.keys } : {}),
+    ...(raw.settings ? { settings: raw.settings } : {}),
+    ...(raw.freeClaims ? { freeClaims: raw.freeClaims } : {}),
   };
 }
 

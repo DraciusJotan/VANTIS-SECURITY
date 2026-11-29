@@ -104,7 +104,7 @@ async function runRestore(guild, data, { removeExtras = false, byId, onProgress 
     // Foto do estado atual antes de mexer: se a restauração não ficar boa, dá para voltar.
     let safety = null;
     try {
-      await onProgress?.('📸 Salvando um backup do estado atual antes de restaurar…');
+      await onProgress?.('Salvando um backup do estado atual antes de restaurar…');
       safety = await backup.createBackup(guild, { name: `Antes de restaurar ${data.id}`.slice(0, 60), auto: false, byId, safety: true });
     } catch (e) {
       console.error('[restauração] Backup de segurança falhou:', e.message);

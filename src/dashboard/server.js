@@ -14,6 +14,7 @@ const storage = require('../storage');
 const backup = require('../backup');
 const actions = require('../actions');
 const lockdown = require('../lockdown');
+const licensing = require('../licensing');
 const antiraid = require('../antiraid');
 const { CONFIG_SPEC } = require('../config');
 const { INCIDENT_INFO } = require('../incidents');
@@ -32,6 +33,7 @@ const SESSION_TTL = 7 * 24 * 3_600_000;
 const SNOWFLAKE = /^\d{17,20}$/;
 
 const sessions = new Map(); // id -> { user, expires }
+const checkpoints = new Map(); // sessão -> { at } (passo do link da key grátis)
 const pendingStates = new Map(); // state -> expires
 const lastRestore = new Map(); // guildId -> { at, ok, actions, details, error }
 
@@ -84,6 +86,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const id = parseCookies(req).vs_session;
     const s = id && sessions.get(id);
     if (!s || s.expires < Date.now()) return null;
+    s.id = id;
     return s;
   }
 
@@ -143,7 +146,18 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return out;
   }
 
-  async function guildPayload(guild) {
+  /** O que o painel mostra sobre como comprar/pegar key. */
+  function salesInfo(session) {
+    const st = licensing.settings();
+    return {
+      prices: st.prices,
+      buyInfo: st.buyInfo,
+      freeKeyEnabled: Boolean(st.freeKeyEnabled && st.freeKeyUrl),
+      freeKeyAvailableAt: session ? licensing.freeKeyAvailableAt(session.user.id) : 0,
+    };
+  }
+
+  async function guildPayload(guild, session) {
     const state = storage.getGuildState(guild.id);
     const ld = state.lockdown;
     await Promise.all(state.config.trustedUserIds.map((id) => client.users.fetch(id).catch(() => null)));
@@ -174,6 +188,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       recommendedBackupId: backup.bestBackup(guild.id)?.id || null,
       lastAttackAt: backup.lastAttackAt(guild.id),
       restoring: actions.isRestoring(guild.id),
+      license: licensing.status(guild),
+      sales: salesInfo(session),
       lastRestore: lastRestore.get(guild.id) || null,
       incidents: state.incidents.slice(0, 60).map((i) => ({
         id: i.id,
@@ -244,7 +260,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       const guilds = [];
       for (const g of client.guilds.cache.values()) {
         if (await isAdmin(g, session.user.id)) {
-          guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: lockdown.isActive(g.id) });
+          guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: lockdown.isActive(g.id), license: licensing.status(g) });
         }
       }
       return json(res, 200, {
@@ -253,8 +269,21 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         botName: BOT_NAME,
         botAvatar: client.user.displayAvatarURL({ size: 128 }),
         inviteUrl: `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=8`,
+        isOwner: licensing.isBotOwner(session.user.id),
       });
     }
+
+    // POST /api/freekey/start — começa o passo do link com anúncio
+    if (parts[1] === 'freekey' && parts[2] === 'start' && method === 'POST') {
+      const st = licensing.settings();
+      if (!st.freeKeyEnabled || !st.freeKeyUrl) return fail(res, 400, 'A key grátis está desativada no momento.');
+      const next = licensing.freeKeyAvailableAt(session.user.id);
+      if (Date.now() < next) return fail(res, 429, `Você já pegou uma key grátis. A próxima fica disponível em ${new Date(next).toLocaleString('pt-BR')}.`);
+      checkpoints.set(session.id, { at: Date.now() });
+      return json(res, 200, { url: st.freeKeyUrl });
+    }
+
+    if (parts[1] === 'owner') return ownerApi(req, res, parts.slice(2), session);
 
     if (parts[1] !== 'guilds' || !SNOWFLAKE.test(parts[2] || '')) return fail(res, 404, 'Rota não encontrada');
     const guild = client.guilds.cache.get(parts[2]);
@@ -266,7 +295,35 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const by = session.user.id;
 
     // GET /api/guilds/:id
-    if (!rest.length && method === 'GET') return json(res, 200, await guildPayload(guild));
+    if (!rest.length && method === 'GET') {
+      // Sem assinatura: o painel só mostra a tela de assinatura.
+      if (!licensing.isActive(guild)) {
+        return json(res, 200, {
+          locked: true,
+          guild: { id: guild.id, name: guild.name, iconUrl: guild.iconURL({ size: 128 }), memberCount: guild.memberCount },
+          license: licensing.status(guild),
+          sales: salesInfo(session),
+          lockdown: lockdown.isActive(guild.id),
+        });
+      }
+      return json(res, 200, await guildPayload(guild, session));
+    }
+
+    // POST /api/guilds/:id/license  — ativa uma key
+    if (rest[0] === 'license' && method === 'POST') {
+      try {
+        const lic = licensing.redeem(guild, body.code, by);
+        console.log(`[assinatura] ${session.user.username} ativou ${licensing.PLANS[lic.plan]?.label || lic.plan} em ${guild.name}`);
+        return json(res, 200, { ok: true, license: licensing.status(guild) });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+
+    // Sem assinatura, só dá para ativar key e destrancar o servidor.
+    if (!licensing.isActive(guild) && !(rest[0] === 'unlock' && method === 'POST')) {
+      return fail(res, 402, 'Este servidor não tem assinatura ativa. Ative uma key na aba Assinatura.');
+    }
 
     // PATCH /api/guilds/:id/config
     if (rest[0] === 'config' && method === 'PATCH') {
@@ -347,6 +404,119 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return fail(res, 404, 'Rota não encontrada');
   }
 
+  // ------------------------------------------------------------------ painel do dono do bot
+  async function ownerApi(req, res, rest, session) {
+    if (!licensing.isBotOwner(session.user.id)) return fail(res, 403, 'Só o dono do bot pode acessar esta área.');
+    const method = req.method;
+    const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req);
+
+    // GET /api/owner — visão geral
+    if (!rest.length && method === 'GET') {
+      const guilds = [...client.guilds.cache.values()].map((g) => ({
+        id: g.id,
+        name: g.name,
+        iconUrl: g.iconURL({ size: 64 }),
+        memberCount: g.memberCount,
+        ownerId: g.ownerId,
+        license: licensing.status(g),
+      }));
+      guilds.sort((a, b) => Number(b.license.active) - Number(a.license.active) || a.name.localeCompare(b.name));
+      const keys = licensing.listKeys().slice(0, 400).map((k) => ({
+        ...k,
+        redeemedGuildName: k.redeemedGuild ? client.guilds.cache.get(k.redeemedGuild)?.name || null : null,
+      }));
+      return json(res, 200, { guilds, keys, settings: licensing.settings(), plans: licensing.PLANS });
+    }
+
+    // POST /api/owner/keys — gera keys
+    if (rest[0] === 'keys' && rest.length === 1 && method === 'POST') {
+      try {
+        const keys = licensing.createKeys({ plan: body.plan, days: body.days, quantity: body.quantity, note: body.note, createdBy: session.user.id });
+        console.log(`[assinatura] ${session.user.username} gerou ${keys.length} key(s) ${body.plan}`);
+        return json(res, 200, { keys });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+
+    // DELETE /api/owner/keys/:code — cancela uma key não usada
+    if (rest[0] === 'keys' && rest[1] && method === 'DELETE') {
+      try {
+        licensing.revokeKey(decodeURIComponent(rest[1]));
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+
+    // POST /api/owner/guilds/:id/grant {days}  |  POST /api/owner/guilds/:id/cancel
+    if (rest[0] === 'guilds' && SNOWFLAKE.test(rest[1] || '') && method === 'POST') {
+      try {
+        if (rest[2] === 'grant') licensing.grant(rest[1], body.days, session.user.id);
+        else if (rest[2] === 'cancel') licensing.cancel(rest[1], session.user.id);
+        else return fail(res, 404, 'Rota não encontrada');
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+
+    // PATCH /api/owner/settings
+    if (rest[0] === 'settings' && method === 'PATCH') {
+      try {
+        return json(res, 200, { settings: licensing.updateSettings(body) });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+
+    return fail(res, 404, 'Rota não encontrada');
+  }
+
+  // ------------------------------------------------------------------ página da key grátis
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+  function claimHtml(title, body) {
+    return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>VANTIS · Key grátis</title><link rel="icon" href="/vantis.webp"><link rel="stylesheet" href="/vantis-base.css"><link rel="stylesheet" href="/styles.css"></head>
+<body><main class="gate"><div class="gate-inner"><div class="gate-brand"><img class="brand-mark" src="/vantis.webp" alt=""><span>VANTIS</span></div>
+<p class="tagline">security · key grátis</p><div class="gate-card"><h2>${esc(title)}</h2>${body}</div></div></main></body></html>`;
+  }
+
+  /**
+   * Destino do link com anúncio. Só entrega a key se: a pessoa está logada, começou o passo pelo painel
+   * (checkpoint desta sessão), passou o tempo mínimo e não pegou outra key nas últimas 24h.
+   */
+  function claimPage(req, res) {
+    const session = getSession(req);
+    const page = (status, title, body) => send(res, status, claimHtml(title, body), 'text/html; charset=utf-8');
+    if (!session) return page(401, 'Entre no painel primeiro', '<p class="sub">Para pegar a key grátis, entre no painel com o Discord e clique em <strong>Pegar key grátis</strong>.</p><a class="btn block" href="/login">Entrar com Discord</a>');
+    const cp = checkpoints.get(session.id);
+    const min = licensing.settings().freeKeyMinSeconds * 1000;
+    if (!cp || Date.now() - cp.at > 30 * 60_000) {
+      return page(400, 'Comece pelo painel', '<p class="sub">Este link só funciona depois de clicar em <strong>Pegar key grátis</strong> no painel e passar pelo link de anúncio. Volte ao painel e tente de novo.</p><a class="btn block" href="/">Voltar ao painel</a>');
+    }
+    if (Date.now() - cp.at < min) {
+      return page(400, 'Muito rápido', '<p class="sub">Você precisa concluir o link de anúncio antes de pegar a key. Volte ao painel e tente de novo.</p><a class="btn block" href="/">Voltar ao painel</a>');
+    }
+    checkpoints.delete(session.id);
+    let key;
+    try {
+      key = licensing.claimFreeKey(session.user.id);
+    } catch (e) {
+      return page(429, 'Não foi possível gerar a key', `<p class="sub">${esc(e.message)}</p><a class="btn block" href="/">Voltar ao painel</a>`);
+    }
+    console.log(`[assinatura] ${session.user.username} pegou uma key grátis`);
+    return page(
+      200,
+      'Sua key grátis de 24h',
+      `<p class="sub">Copie a key abaixo e ative no painel, na aba <strong>Assinatura</strong> do servidor. Ela vale 24h a partir de agora e é pessoal.</p>
+<div class="key-box">${esc(key.code)}</div>
+<a class="btn block" href="/#/ativar/${encodeURIComponent(key.code)}">Ativar no painel</a>
+<p class="privacy-hint">Uma key grátis por conta a cada 24h. Para não depender disso, assine um plano.</p>`,
+    );
+  }
+
   // ------------------------------------------------------------------ router
   const server = http.createServer(async (req, res) => {
     try {
@@ -359,6 +529,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       if (req.method === 'GET' && url.pathname === '/login') return login(res);
       if (req.method === 'GET' && url.pathname === '/callback') return await callback(req, res, url);
       if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, ready: client.isReady() });
+      if (req.method === 'GET' && url.pathname === '/key/claim') return claimPage(req, res);
 
       if (url.pathname === '/logout' && req.method === 'POST') {
         const id = parseCookies(req).vs_session;

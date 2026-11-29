@@ -289,9 +289,9 @@ async function reapply(guild) {
  * Overwrites do canal como eram ANTES do bloqueio (usado pelo backup para não salvar o bloqueio).
  * Devolve undefined se não há bloqueio ativo para esse canal.
  */
-function preLockdownOverwrites(channel) {
-  const ld = getGuildState(channel.guild.id).lockdown;
-  const prev = ld?.active ? normalizePrev(ld.previous.channels[channel.id], channel.guild.id) : null;
+function preLockdownOverwrites(channel, guild = channel.guild) {
+  const ld = getGuildState(guild.id).lockdown;
+  const prev = ld?.active ? normalizePrev(ld.previous.channels[channel.id], guild.id) : null;
   if (!prev) return undefined;
   return unlockedOverwrites(channel, prev).map((o) => ({ id: o.id, type: o.type, allow: o.allow.toString(), deny: o.deny.toString() }));
 }

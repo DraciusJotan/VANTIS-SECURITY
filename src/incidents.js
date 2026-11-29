@@ -10,65 +10,65 @@ const ui = require('./ui');
  */
 const INCIDENT_INFO = {
   join_flood: {
-    emoji: '🌊',
+    emoji: '',
     label: 'Entrada em massa',
     meaning: 'Muitas contas entraram em pouco tempo. É o padrão típico de uma raid feita com contas automatizadas ou combinada por um grupo.',
     next: ['Confira em **Membros** quem entrou nos últimos minutos', 'Quando estiver tudo calmo, reabra o servidor com `/security unlock`'],
   },
   suspicious_accounts: {
-    emoji: '🕵️',
+    emoji: '',
     label: 'Contas suspeitas em massa',
     meaning: 'Várias contas recém-criadas entraram ao mesmo tempo. Contas novas em grupo costumam ser contas descartáveis usadas em raids.',
     next: ['Confira em **Membros** as contas que entraram agora', 'Quando estiver tudo calmo, reabra o servidor com `/security unlock`'],
   },
   channel_delete: {
-    emoji: '🗑️',
+    emoji: '',
     label: 'Exclusão de canais em massa',
     meaning: 'Uma pessoa apagou vários canais ou categorias em sequência. Isso indica uma conta de staff comprometida ou um ataque de destruição do servidor (nuke).',
     next: [
       'Recrie o que foi apagado com `/backup restore id:{backup}`',
       'Revise quem tem a permissão **Gerenciar canais**',
-      'Se foi alguém de confiança, adicione em `/security config confiaveis`',
+      'Se foi alguém de confiança, adicione em **Painel → Configuração → Confiáveis**',
     ],
   },
   channel_create: {
-    emoji: '📢',
+    emoji: '',
     label: 'Criação excessiva de canais',
     meaning: 'Uma pessoa criou muitos canais em pouco tempo. Atacantes fazem isso para poluir o servidor e espalhar spam.',
-    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em `/security config confiaveis`'],
+    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em **Painel → Configuração → Confiáveis**'],
   },
   role_create: {
-    emoji: '🎭',
+    emoji: '',
     label: 'Criação de cargos em massa',
     meaning: 'Uma pessoa criou muitos cargos em sequência. Isso costuma vir junto de uma tentativa de bagunçar a hierarquia ou dar permissões a contas do atacante.',
     next: ['Revise a lista de cargos', 'Se precisar, volte a estrutura com `/backup restore id:{backup} remover_extras:True`'],
   },
   role_delete: {
-    emoji: '🧨',
+    emoji: '',
     label: 'Exclusão de cargos em massa',
     meaning: 'Uma pessoa apagou vários cargos em sequência. Membros perdem acesso e a organização do servidor é desfeita.',
     next: ['Recrie os cargos com `/backup restore id:{backup}`', 'Revise quem tem a permissão **Gerenciar cargos**'],
   },
   perm_change: {
-    emoji: '🔐',
+    emoji: '',
     label: 'Alterações suspeitas de permissões',
     meaning: 'Uma pessoa mexeu em muitas permissões de canais e cargos em pouco tempo. Pode ser uma tentativa de abrir canais privados ou tirar acesso da staff.',
     next: ['Confira as permissões dos canais principais', 'Se algo ficou errado, corrija com `/backup restore id:{backup}`'],
   },
   dangerous_perm: {
-    emoji: '⚠️',
+    emoji: '',
     label: 'Permissão crítica concedida',
     meaning: 'Alguém que não está na lista de confiáveis deu uma permissão poderosa (como Administrador) a um cargo ou membro. Com ela, quem recebe pode destruir o servidor.',
-    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em `/security config confiaveis` e refaça a alteração'],
+    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em **Painel → Configuração → Confiáveis** e refaça a alteração'],
   },
   ban_kick: {
-    emoji: '🔨',
+    emoji: '',
     label: 'Banimentos/expulsões em massa',
     meaning: 'Uma pessoa baniu ou expulsou muitos membros em pouco tempo. Isso é típico de conta de staff comprometida.',
     next: ['Confira a lista de banidos em **Configurações → Banimentos** e desfaça os indevidos', 'Revise quem tem permissão de banir e expulsar'],
   },
   self_attack: {
-    emoji: '🎯',
+    emoji: '',
     label: 'Ataque contra o próprio VANTIS',
     meaning: 'Alguém tentou desarmar o bot de segurança, tirando permissões ou cargos dele. Atacantes fazem isso logo antes de destruir o servidor.',
     next: [
@@ -78,97 +78,97 @@ const INCIDENT_INFO = {
     ],
   },
   bot_quarantine: {
-    emoji: '🧪',
+    emoji: '',
     label: 'Bot novo em quarentena',
     meaning: 'Um bot entrou com permissões perigosas (como Administrador). Bots de raid entram assim, então o VANTIS retirou essas permissões do cargo do bot.',
-    next: ['Se o bot é legítimo: adicione-o em `/security config confiaveis` e devolva as permissões ao cargo dele', 'Se você não reconhece o bot, expulse-o'],
+    next: ['Se o bot é legítimo: adicione-o em **Painel → Configuração → Confiáveis** e devolva as permissões ao cargo dele', 'Se você não reconhece o bot, expulse-o'],
   },
   backup_paused: {
-    emoji: '⏸️',
+    emoji: '',
     label: 'Backup automático pausado',
     meaning: 'Muitos canais ou cargos sumiram desde o último backup sem que um ataque fosse detectado. Para não trocar o backup bom por um servidor danificado, o backup automático foi pausado.',
     next: ['Se a remoção foi intencional, crie um backup novo com `/backup create`', 'Se não foi, restaure com `/backup restore` (sem informar o ID, o bot escolhe o último backup bom)'],
   },
   guild_update: {
-    emoji: '🏷️',
+    emoji: '',
     label: 'Servidor alterado sem autorização',
     meaning: 'Alguém fora da lista de confiáveis mudou o nome, o ícone ou configurações do servidor. Raids fazem isso para "assinar" o ataque. O bot voltou tudo como estava.',
-    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em `/security config confiaveis` e refaça'],
+    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em **Painel → Configuração → Confiáveis** e refaça'],
   },
   rename: {
-    emoji: '✏️',
+    emoji: '',
     label: 'Renomeação em massa',
     meaning: 'Uma pessoa renomeou vários canais ou cargos em pouco tempo, como raids costumam fazer. Os nomes foram restaurados.',
     next: ['Confira os nomes dos canais e cargos', 'Revise quem tem permissão de gerenciar canais e cargos'],
   },
   emoji_delete: {
-    emoji: '😶',
+    emoji: '',
     label: 'Exclusão de emojis/figurinhas em massa',
     meaning: 'Uma pessoa apagou vários emojis ou figurinhas em sequência.',
     next: ['Emojis e figurinhas não entram no backup: reenvie os arquivos se tiver uma cópia'],
   },
   prune: {
-    emoji: '🧹',
+    emoji: '',
     label: 'Expulsão em massa (limpeza de membros)',
     meaning: 'Alguém usou a "limpeza de membros" para expulsar muitas pessoas de uma vez. É um jeito rápido de esvaziar um servidor.',
     next: ['Divulgue o convite do servidor de novo para os membros voltarem', 'Revise quem tem a permissão **Expulsar membros**'],
   },
   hostile_action: {
-    emoji: '⛔',
+    emoji: '',
     label: 'Atacante continuou agindo',
     meaning: 'Uma conta já identificada como atacante tentou fazer mais alterações. O bot desfez tudo automaticamente.',
     next: ['Se o atacante não foi expulso, arraste o cargo do VANTIS para o topo e expulse-o manualmente'],
   },
   bot_add: {
-    emoji: '🤖',
+    emoji: '',
     label: 'Bot adicionado sem autorização',
     meaning: 'Alguém que não está na lista de confiáveis adicionou um bot ao servidor. Bots de "nuke" entram assim, com permissão de administrador, para apagar tudo em segundos.',
-    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em `/security config confiaveis` (ou o próprio bot) e convide-o de novo'],
+    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em **Painel → Configuração → Confiáveis** (ou o próprio bot) e convide-o de novo'],
   },
   webhook_create: {
-    emoji: '🪝',
+    emoji: '',
     label: 'Criação de webhooks em massa',
     meaning: 'Uma pessoa criou vários webhooks em pouco tempo. Webhooks enviam mensagens sem precisar de conta e são muito usados para spam em massa.',
     next: ['Revise os webhooks em **Configurações do servidor → Integrações**', 'Revise quem tem a permissão **Gerenciar webhooks**'],
   },
   scam_link: {
-    emoji: '🎣',
+    emoji: '',
     label: 'Link de golpe bloqueado',
     meaning: 'Uma mensagem com link que imita Discord, Nitro ou Steam foi apagada. Esses links roubam contas; quem envia normalmente teve a própria conta invadida.',
-    next: ['Avise o membro para trocar a senha e ativar a autenticação em 2 fatores', 'Se o link era legítimo, desative em `/security config links bloquear_golpes:False`'],
+    next: ['Avise o membro para trocar a senha e ativar a autenticação em 2 fatores', 'Se o link era legítimo, desative em **Painel → Configuração → Links**'],
   },
   invite_link: {
-    emoji: '✉️',
+    emoji: '',
     label: 'Convite de outro servidor bloqueado',
     meaning: 'Um membro comum enviou convite para outro servidor e a mensagem foi apagada, conforme a configuração de links.',
     next: [],
   },
   spam: {
-    emoji: '💬',
+    emoji: '',
     label: 'Spam detectado',
     meaning: 'Uma conta mandou mensagens rápidas demais, repetidas ou com menções em massa. As mensagens foram apagadas.',
     next: ['Nada a fazer se foi um caso isolado', 'Se o castigo foi injusto, remova o timeout no perfil do membro'],
   },
   spam_raid: {
-    emoji: '🚨',
+    emoji: '',
     label: 'Raid de spam',
     meaning: 'Várias contas começaram a fazer spam ao mesmo tempo. É uma raid coordenada para inundar os canais.',
     next: ['Confira os membros que entraram recentemente', 'Quando estiver tudo calmo, reabra o servidor com `/security unlock`'],
   },
   lockdown: {
-    emoji: '🔒',
+    emoji: '',
     label: 'Modo de emergência ativado',
     meaning: 'O servidor foi bloqueado: membros comuns não podem enviar mensagens e novas entradas estão suspensas. Administradores continuam com acesso normal.',
     next: ['Quando o perigo passar, use `/security unlock` para voltar tudo como estava'],
   },
   unlock: {
-    emoji: '🔓',
+    emoji: '',
     label: 'Modo de emergência desativado',
     meaning: 'O servidor voltou ao normal. As permissões de cada canal, o nível de verificação e os convites voltaram exatamente ao estado de antes do bloqueio.',
     next: [],
   },
   backup_restore: {
-    emoji: '♻️',
+    emoji: '',
     label: 'Estrutura restaurada',
     meaning: 'A estrutura do servidor foi restaurada a partir de um backup: canais, categorias, cargos e permissões foram recriados ou corrigidos.',
     next: ['Confira se a ordem dos canais e cargos ficou como esperado'],
@@ -178,12 +178,14 @@ const INCIDENT_INFO = {
 const INCIDENT_LABELS = Object.fromEntries(Object.entries(INCIDENT_INFO).map(([k, v]) => [k, v.label]));
 
 const SEVERITY = {
-  low: { label: 'Baixa', icon: '🟢', color: COLORS.ok },
-  medium: { label: 'Média', icon: '🟡', color: COLORS.warn },
-  high: { label: 'Alta', icon: '🟠', color: COLORS.brand },
-  critical: { label: 'Crítica', icon: '🔴', color: COLORS.danger },
+  low: { label: 'Baixa', icon: '', color: COLORS.ok },
+  medium: { label: 'Média', icon: '', color: COLORS.warn },
+  high: { label: 'Alta', icon: '', color: COLORS.brand },
+  critical: { label: 'Crítica', icon: '', color: COLORS.danger },
 };
-const SEVERITY_LABEL = Object.fromEntries(Object.entries(SEVERITY).map(([k, v]) => [k, `${v.icon} ${v.label}`]));
+const SEVERITY_LABEL = Object.fromEntries(Object.entries(SEVERITY).map(([k, v]) => [k, v.label]));
+/** Barra de gravidade em texto: ■■■□ */
+const SEVERITY_BAR = { low: '■□□□', medium: '■■□□', high: '■■■□', critical: '■■■■' };
 
 /**
  * Registra um incidente no histórico do servidor.
@@ -207,27 +209,32 @@ function addIncident(guild, data) {
 }
 
 function incidentEmbed(incident, guildId) {
-  const meta = INCIDENT_INFO[incident.type] || { emoji: '🛡️', label: incident.type, meaning: '', next: [] };
+  const meta = INCIDENT_INFO[incident.type] || { emoji: '', label: incident.type, meaning: '', next: [] };
   const sev = SEVERITY[incident.severity] || SEVERITY.medium;
   // Backup recomendado: o último feito ANTES deste incidente (nunca um tirado durante o ataque).
   const latest = guildId ? listBackups(guildId).find((b) => !b.safety && b.createdAt < incident.at)?.id || null : null;
 
   const embed = ui
-    .base(sev.color)
-    .setTitle(`${meta.emoji} ${meta.label}`)
-    .setDescription(truncate(`${incident.summary}${meta.meaning ? `\n\n> ${meta.meaning}` : ''}`, 4096))
-    .addFields(ui.field('Gravidade', `${sev.icon} ${sev.label}`, true), ui.field('Quando', ts(incident.at, 'R'), true))
-    .setFooter({ text: `Incidente ${incident.id} • /security logs incidente:${incident.id}` })
+    .base()
+    .setTitle(meta.label.toUpperCase())
+    .setDescription(
+      truncate(`-# ALERTA DE SEGURANÇA  ·  INCIDENTE ${incident.id.toUpperCase()}\n### Resumo\n${incident.summary}${meta.meaning ? `\n\n>>> ${meta.meaning}` : ''}`, 4096),
+    )
+    .addFields(
+      ui.field('Gravidade', `\`${SEVERITY_BAR[incident.severity] || '■■□□'}\`  **${sev.label.toUpperCase()}**`, true),
+      ui.field('Quando', ts(incident.at, 'R'), true),
+    )
+    .setFooter({ text: `VANTIS SECURITY  ·  /security logs incidente:${incident.id}` })
     .setTimestamp(incident.at);
 
   if (incident.executorId) embed.addFields(ui.field('Responsável', `<@${incident.executorId}>\n\`${incident.executorId}\``, true));
-  if (incident.details.length) embed.addFields(ui.field('🔎 O que foi detectado', ui.bullets(incident.details)));
-  if (incident.actions.length) embed.addFields(ui.field('🛡️ O que o bot fez', ui.actionLines(incident.actions)));
+  if (incident.details.length) embed.addFields(ui.field('O que foi detectado', ui.bullets(incident.details)));
+  if (incident.actions.length) embed.addFields(ui.field('O que o bot fez', ui.actionLines(incident.actions)));
 
   const next = meta.next
     .filter((n) => latest || !n.includes('{backup}'))
     .map((n) => n.replace('{backup}', latest || ''));
-  if (next.length) embed.addFields(ui.field('📋 Próximos passos', ui.steps(next)));
+  if (next.length) embed.addFields(ui.field('Próximos passos', ui.steps(next)));
   return embed;
 }
 
@@ -262,9 +269,9 @@ async function alert(guild, incident, { ping = false } = {}) {
   if (!sent || ping) {
     const owner = await guild.fetchOwner().catch(() => null);
     if (owner) {
-      const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (`/security config geral canal_logs:`).';
+      const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (**Painel → Configuração → Geral**).';
       await owner
-        .send({ content: `🛡️ Alerta de segurança em **${guild.name}**${note}`, embeds: [embed] })
+        .send({ content: `Alerta de segurança em **${guild.name}**${note}`, embeds: [embed] })
         .catch(() => {});
     }
   }
@@ -277,4 +284,4 @@ async function report(guild, data, opts) {
   return incident;
 }
 
-module.exports = { addIncident, alert, report, incidentEmbed, INCIDENT_INFO, INCIDENT_LABELS, SEVERITY, SEVERITY_LABEL };
+module.exports = { addIncident, alert, report, incidentEmbed, INCIDENT_INFO, INCIDENT_LABELS, SEVERITY, SEVERITY_LABEL, SEVERITY_BAR };

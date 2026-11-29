@@ -14,6 +14,7 @@
     ['config', 'Configuração'],
     ['backups', 'Backups'],
     ['incidents', 'Incidentes'],
+    ['license', 'Assinatura'],
   ];
   const GROUP_INTRO = {
     geral: 'Liga e desliga a proteção, define onde chegam os alertas e como o modo de emergência se comporta.',
@@ -160,13 +161,15 @@
   // ---------------------------------------------------------------- estrutura
   function topbar() {
     const inGuild = Boolean(S.data);
-    const crit = inGuild ? S.data.incidents.filter((i) => i.severity === 'critical' && i.at > Date.now() - 86_400_000).length : 0;
+    const crit = inGuild && S.data.incidents ? S.data.incidents.filter((i) => i.severity === 'critical' && i.at > Date.now() - 86_400_000).length : 0;
+    const tabs = inGuild && S.data.locked ? TABS.filter(([id]) => id === 'license') : TABS;
+    const ownerLink = S.me.isOwner ? el('a', { href: '#/dono', class: S.ownerView ? 'active' : '' }, 'Dono') : null;
     const nav = inGuild
       ? el('nav', { class: 'topnav', 'aria-label': 'Seções' },
-          TABS.map(([id, label]) => el('a', {
+          tabs.map(([id, label]) => el('a', {
             href: `#/g/${S.guildId}/${id}`, class: S.tab === id ? 'active' : '', 'aria-current': S.tab === id ? 'page' : null,
-          }, label, id === 'incidents' && crit ? el('span', { class: 'badge danger', 'aria-label': `${crit} críticos em 24h` }, crit) : null)))
-      : el('nav', { class: 'topnav', 'aria-label': 'Principal' }, el('a', { href: '#/', class: 'active', 'aria-current': 'page' }, 'Servidores'));
+          }, label, id === 'incidents' && crit ? el('span', { class: 'badge danger', 'aria-label': `${crit} críticos em 24h` }, crit) : null)), ownerLink)
+      : el('nav', { class: 'topnav', 'aria-label': 'Principal' }, el('a', { href: '#/', class: S.ownerView ? '' : 'active' }, 'Servidores'), ownerLink);
     return el('header', { class: 'topbar' },
       el('a', { class: 'brand', href: '#/' }, LOGO(), 'VANTIS', el('span', { class: 'brand-tag' }, 'SECURITY')),
       nav,
@@ -267,7 +270,7 @@
       el('button', { class: 'practice-card', type: 'button', onclick: () => (location.hash = `#/g/${g.id}/overview`) },
         el('div', { class: 'card-top' }, guildIco(g),
           el('div', {}, el('h2', {}, g.name), el('p', {}, `${g.memberCount ?? '?'} membros`))),
-        el('p', {}, g.lockdown ? el('span', { class: 'sig alert' }, 'Modo de emergência ativo') : el('span', { class: 'sig ok' }, 'Protegido')),
+        el('p', {}, g.lockdown ? el('span', { class: 'sig alert' }, 'Modo de emergência ativo') : null, ' ', licenseBadge(g.license)),
         el('span', { class: 'go' }, 'Abrir painel →')));
     cards.push(el('a', { class: 'practice-card add', href: inviteUrl, target: '_blank', rel: 'noopener' },
       el('h2', {}, '+ Adicionar a outro servidor'),
@@ -276,6 +279,7 @@
     return [topbar(), el('main', { class: 'page', id: 'main' },
       el('div', { class: 'page-head' },
         el('h1', {}, `Olá, ${first}`),
+        sessionStorage.getItem('vs_pending_key') ? el('div', { class: 'form-msg info' }, `Key ${sessionStorage.getItem('vs_pending_key')} pronta: escolha o servidor em que quer ativá-la.`) : null,
         el('p', {}, guilds.length ? 'Escolha o servidor que você quer proteger ou configurar.' : 'O bot ainda não está em nenhum servidor em que você é administrador.')),
       el('div', { class: 'practice-grid' }, cards)), footer()];
   }
@@ -289,6 +293,7 @@
       try {
         S.data = await api('GET', `/api/guilds/${id}`);
         S.guildId = id;
+        if (sessionStorage.getItem('vs_pending_key') && S.tab === 'overview') S.tab = 'license';
       } catch (e) {
         toast(e.message, 'error');
         location.hash = '#/';
@@ -306,8 +311,10 @@
 
   function renderGuild() {
     clearTimeout(S.poll);
+    S.ownerView = false;
+    if (S.data.locked && S.tab !== 'license') S.tab = 'license';
     if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
-    const view = { overview: viewOverview, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    const view = { overview: viewOverview, config: viewConfig, backups: viewBackups, incidents: viewIncidents, license: viewLicense }[S.tab];
     mount(topbar(), el('main', { class: S.tab === 'overview' ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar());
   }
 
@@ -450,6 +457,199 @@
       toast(`Servidor desbloqueado. ${r.actions[0] || ''}`);
       await refresh();
     } catch (err) { toast(err.message, 'error'); b.disabled = false; b.textContent = 'Desbloquear servidor'; }
+  }
+
+  // ---------------------------------------------------------------- assinatura
+  const fmtDay = (ms) => new Date(ms).toLocaleString('pt-BR', { dateStyle: 'long', timeStyle: 'short' });
+
+  function licenseBadge(lic) {
+    if (lic.owner) return el('span', { class: 'sig ok' }, 'Servidor do dono');
+    if (lic.active) return el('span', { class: 'sig ok' }, `${lic.label} · até ${new Date(lic.expiresAt).toLocaleDateString('pt-BR')}`);
+    return el('span', { class: 'sig alert' }, lic.expiresAt ? 'Assinatura expirada' : 'Sem assinatura');
+  }
+
+  function viewLicense() {
+    const d = S.data;
+    const lic = d.license;
+    const sales = d.sales || {};
+    const pending = sessionStorage.getItem('vs_pending_key') || '';
+    const input = el('input', { id: 'key-code', class: 'mono', placeholder: 'VNTS-XXXX-XXXX-XXXX', value: pending, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Key' });
+    const btn = el('button', { class: 'btn', type: 'submit' }, 'Ativar key');
+
+    const statusCard = lic.owner
+      ? el('div', { class: 'signal-card' }, el('h2', {}, 'Servidor do dono do bot'), el('p', {}, 'Este servidor pertence ao dono do VANTIS SECURITY e funciona sem assinatura.'))
+      : lic.active
+        ? el('div', { class: 'signal-card' },
+            el('h2', {}, `Assinatura ativa · ${lic.label}`),
+            el('p', {}, `Válida até ${fmtDay(lic.expiresAt)} (${Math.max(1, Math.ceil((lic.expiresAt - Date.now()) / 86_400_000))} dia(s) restantes).`),
+            el('div', { class: 'signal-facts' }, el('span', {}, 'Ativar outra key soma o tempo dela ao que ainda resta.')))
+        : el('div', { class: 'signal-card alert' },
+            el('h2', {}, lic.expiresAt ? 'Assinatura expirada' : 'Este servidor não tem assinatura'),
+            el('p', {}, 'Sem assinatura o VANTIS fica parado aqui: sem anti-raid, sem bloqueio automático, sem backups e sem painel. Ative uma key abaixo.'),
+            d.lockdown ? el('div', { class: 'signal-facts' }, el('span', {}, 'O servidor está trancado em modo de emergência. Você pode destrancá-lo mesmo sem assinatura.'), el('button', { class: 'btn ok small', type: 'button', onclick: doUnlock }, 'Desbloquear servidor')) : null);
+
+    const redeem = el('form', { class: 'create-row', onsubmit: async (e) => {
+      e.preventDefault();
+      btn.disabled = true; btn.textContent = 'Ativando…';
+      try {
+        await api('POST', `/api/guilds/${S.guildId}/license`, { code: input.value });
+        sessionStorage.removeItem('vs_pending_key');
+        toast('Key ativada. O VANTIS SECURITY já está protegendo este servidor.');
+        S.data = null;
+        S.tab = 'overview';
+        location.hash = `#/g/${S.guildId}/overview`;
+        await openGuild(S.guildId, 'overview');
+      } catch (err) { toast(err.message, 'error'); btn.disabled = false; btn.textContent = 'Ativar key'; }
+    } }, input, btn);
+
+    const freeAvailable = sales.freeKeyEnabled && Date.now() >= (sales.freeKeyAvailableAt || 0);
+    const freeCard = sales.freeKeyEnabled
+      ? el('section', { class: 'set-card' },
+          el('div', { class: 'set-desc' }, el('h2', {}, 'Key grátis de 24h'), el('p', {}, 'Passe por um link rápido com anúncio e receba uma key pessoal válida por 24h. Uma por conta a cada 24h.')),
+          el('div', { class: 'set-body wide' },
+            freeAvailable
+              ? el('button', { class: 'btn', type: 'button', onclick: async (e) => {
+                  e.currentTarget.disabled = true;
+                  try { const r = await api('POST', '/api/freekey/start'); location.href = r.url; }
+                  catch (err) { toast(err.message, 'error'); e.currentTarget.disabled = false; }
+                } }, 'Pegar key grátis')
+              : el('p', { class: 'hint' }, `Você já pegou uma key grátis. A próxima fica disponível em ${fmtDay(sales.freeKeyAvailableAt)}.`),
+            el('p', { class: 'hint' }, 'Depois do anúncio você volta para cá com a key pronta para ativar.')))
+      : null;
+
+    const prices = sales.prices || {};
+    const plans = el('section', { class: 'set-card' },
+      el('div', { class: 'set-desc' }, el('h2', {}, 'Planos'), el('p', {}, 'Cada key vale para um servidor. O tempo soma ao que ainda resta.')),
+      el('div', { class: 'set-body wide' },
+        el('div', { class: 'stats plans' },
+          el('div', { class: 'stat' }, el('b', {}, prices.monthly || '—'), el('span', {}, 'Mensal · 30 dias')),
+          el('div', { class: 'stat' }, el('b', {}, prices.semiannual || '—'), el('span', {}, 'Semestral · 180 dias')),
+          el('div', { class: 'stat' }, el('b', {}, prices.annual || '—'), el('span', {}, 'Anual · 365 dias'))),
+        sales.buyInfo ? el('div', { class: 'recs mt-16' }, el('h4', {}, 'Como comprar'), el('div', { class: 'muted' }, sales.buyInfo)) : null));
+
+    const history = (lic.history || []).length
+      ? el('section', { class: 'set-card' },
+          el('div', { class: 'set-desc' }, el('h2', {}, 'Histórico'), el('p', {}, 'Ativações e alterações da assinatura deste servidor.')),
+          el('div', { class: 'set-body wide' },
+            el('ul', { class: 'trust-list' }, lic.history.map((h) =>
+              el('li', {}, el('div', { class: 'grow' },
+                el('b', {}, h.plan === 'cancel' ? 'Assinatura encerrada' : `${PLAN_LABEL[h.plan] || h.plan} · +${h.days} dia(s)`),
+                el('small', {}, `${fmtDay(h.at)}${h.code ? ` · ${h.code}` : ''}`)))))))
+      : null;
+
+    return [
+      pageHead('Assinatura', 'O VANTIS SECURITY funciona por assinatura, ativada com uma key por servidor.'),
+      statusCard,
+      lic.owner ? null : el('section', { class: 'set-card' },
+        el('div', { class: 'set-desc' }, el('h2', {}, 'Ativar key'), el('p', {}, 'Cole a key que você recebeu (formato VNTS-XXXX-XXXX-XXXX).')),
+        el('div', { class: 'set-body wide' }, redeem)),
+      lic.owner ? null : freeCard,
+      lic.owner ? null : plans,
+      history,
+    ];
+  }
+
+  const PLAN_LABEL = { free: 'Grátis (24h)', monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual', custom: 'Personalizado' };
+
+  // ---------------------------------------------------------------- painel do dono
+  async function openOwner() {
+    S.data = null; S.guildId = null;
+    mount(loading('Carregando painel do dono…'));
+    try {
+      S.owner = await api('GET', '/api/owner');
+    } catch (e) {
+      toast(e.message, 'error');
+      location.hash = '#/';
+      return;
+    }
+    mount(viewOwner());
+  }
+
+  function viewOwner() {
+    const o = S.owner;
+    const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Personalizado']].map(([v, t]) => el('option', { value: v }, t)));
+    const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '7', 'aria-label': 'Dias' });
+    const qty = el('input', { id: 'k-qty', type: 'number', min: '1', max: '100', value: '1', 'aria-label': 'Quantidade' });
+    const note = el('input', { id: 'k-note', maxlength: '100', placeholder: 'Anotação (ex.: comprador, Pix)', 'aria-label': 'Anotação' });
+    const out = el('div', {});
+    const gen = el('form', { class: 'owner-gen', onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('POST', '/api/owner/keys', { plan: plan.value, days: Number(days.value), quantity: Number(qty.value), note: note.value });
+        out.replaceChildren(el('div', { class: 'key-box' }, r.keys.map((k) => k.code).join('\n')), el('p', { class: 'hint' }, 'Copie e envie ao comprador. Cada key ativa um servidor.'));
+        S.owner = await api('GET', '/api/owner');
+        document.getElementById('owner-keys').replaceWith(keysTable());
+      } catch (err) { toast(err.message, 'error'); }
+    } }, plan, days, qty, note, el('button', { class: 'btn', type: 'submit' }, 'Gerar'));
+
+    const s = o.settings;
+    const fFree = el('input', { type: 'checkbox', checked: s.freeKeyEnabled });
+    const fUrl = el('input', { id: 's-url', value: s.freeKeyUrl, placeholder: 'https://work.ink/… ou https://link-target.net/…' });
+    const fMin = el('input', { id: 's-min', type: 'number', min: '0', max: '600', value: s.freeKeyMinSeconds });
+    const pM = el('input', { id: 's-pm', value: s.prices.monthly });
+    const pS = el('input', { id: 's-ps', value: s.prices.semiannual });
+    const pA = el('input', { id: 's-pa', value: s.prices.annual });
+    const buy = el('textarea', { id: 's-buy', maxlength: '500', rows: '3' }, s.buyInfo);
+    const settingsForm = el('form', { onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        await api('PATCH', '/api/owner/settings', { freeKeyEnabled: fFree.checked, freeKeyUrl: fUrl.value, freeKeyMinSeconds: Number(fMin.value), prices: { monthly: pM.value, semiannual: pS.value, annual: pA.value }, buyInfo: buy.value });
+        toast('Configurações de venda salvas.');
+      } catch (err) { toast(err.message, 'error'); }
+    } },
+      el('label', { class: 'check-row' }, fFree, el('span', {}, el('strong', {}, 'Key grátis de 24h ativada'), el('small', {}, 'Mostra o botão "Pegar key grátis" no painel dos clientes.'))),
+      el('label', { for: 's-url' }, 'Link com anúncio (work.ink, Linkvertise…)'), fUrl,
+      el('div', { class: 'hint' }, `No encurtador, configure o DESTINO do link como: ${location.origin}/key/claim`),
+      el('label', { for: 's-min' }, 'Tempo mínimo no anúncio (segundos)'), fMin,
+      el('label', { for: 's-pm' }, 'Preço mensal'), pM,
+      el('label', { for: 's-ps' }, 'Preço semestral'), pS,
+      el('label', { for: 's-pa' }, 'Preço anual'), pA,
+      el('label', { for: 's-buy' }, 'Como comprar (aparece para os clientes)'), buy,
+      el('div', { class: 'form-actions' }, el('button', { class: 'btn', type: 'submit' }, 'Salvar')));
+
+    const guildRows = el('ul', { class: 'sess-list' }, o.guilds.map((g) => {
+      const daysIn = el('input', { type: 'number', min: '1', max: '3650', value: '30', 'aria-label': 'Dias', class: 'days-in' });
+      return el('li', { class: 'sess' },
+        guildIco(g),
+        el('div', {},
+          el('div', { class: 'sess-top' }, el('strong', {}, g.name), licenseBadge(g.license)),
+          el('div', { class: 'sess-meta' }, el('span', {}, `${g.memberCount} membros`), el('span', { class: 'mono' }, g.id))),
+        el('div', { class: 'row-actions' }, daysIn,
+          el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+            try { await api('POST', `/api/owner/guilds/${g.id}/grant`, { days: Number(daysIn.value) }); toast(`+${daysIn.value} dia(s) para ${g.name}.`); await openOwner(); } catch (e) { toast(e.message, 'error'); }
+          } }, 'Dar dias'),
+          g.license.active && !g.license.owner ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+            if (!(await confirmBox({ title: 'Encerrar assinatura?', text: `A proteção de **${g.name}** para agora.`, ok: 'Encerrar' }))) return;
+            try { await api('POST', `/api/owner/guilds/${g.id}/cancel`); toast('Assinatura encerrada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }
+          } }, 'Encerrar') : null));
+    }));
+
+    return [topbar(), el('main', { class: 'page', id: 'main' },
+      pageHead('Painel do dono', 'Gere keys para vender, acompanhe os servidores e configure a key grátis.'),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e a quantidade. "Personalizado" usa o campo de dias.')), el('div', { class: 'set-body wide' }, gen, out)),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Keys'), el('p', {}, 'Todas as keys geradas. Keys não usadas podem ser canceladas.')), el('div', { class: 'set-body wide' }, keysTable())),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Servidores'), el('p', {}, 'Todos os servidores em que o bot está, com a situação da assinatura.')), el('div', { class: 'set-body wide' }, guildRows)),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Venda e key grátis'), el('p', {}, 'Preços e instruções que os clientes veem, e o link com anúncio da key de 24h.')), el('div', { class: 'set-body wide' }, settingsForm))),
+      footer()];
+  }
+
+  function keysTable() {
+    const keys = S.owner.keys;
+    const statusOf = (k) => (k.revoked ? 'cancelada' : k.redeemedAt ? `usada em ${k.redeemedGuildName || k.redeemedGuild}` : 'disponível');
+    return el('div', { class: 'table-wrap', id: 'owner-keys' },
+      keys.length
+        ? el('table', {},
+            el('thead', {}, el('tr', {}, ['Key', 'Plano', 'Situação', 'Criada', 'Anotação', ''].map((t) => el('th', {}, t)))),
+            el('tbody', {}, keys.map((k) => el('tr', {},
+              el('td', { class: 'mono' }, k.code),
+              el('td', {}, `${PLAN_LABEL[k.plan] || k.plan} · ${k.days}d`),
+              el('td', {}, statusOf(k)),
+              el('td', {}, new Date(k.createdAt).toLocaleDateString('pt-BR')),
+              el('td', {}, k.note || ''),
+              el('td', {}, !k.redeemedAt && !k.revoked ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+                try { await api('DELETE', `/api/owner/keys/${encodeURIComponent(k.code)}`); toast('Key cancelada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }
+              } }, 'Cancelar') : null)))))
+        : el('div', { class: 'empty' }, 'Nenhuma key gerada ainda.'));
   }
 
   // ---------------------------------------------------------------- configuração
@@ -701,6 +901,13 @@
     }
     lastHash = location.hash;
     window.scrollTo(0, 0);
+    const act = location.hash.match(/^#\/ativar\/([\w-]+)/);
+    if (act) {
+      sessionStorage.setItem('vs_pending_key', decodeURIComponent(act[1]));
+      history.replaceState(null, '', '#/');
+    }
+    if (location.hash.startsWith('#/dono') && S.me.isOwner) { S.ownerView = true; return openOwner(); }
+    S.ownerView = false;
     if (m) return openGuild(m[1], m[2] || 'overview');
     clearTimeout(S.poll);
     S.data = null; S.guildId = null;

@@ -53,7 +53,7 @@ function serializeOverwrites(channel, guild) {
   }
   // Com o bloqueio ativo, salva o @everyone como era ANTES do bloqueio.
   // Com o bloqueio ativo, salva as permissões como eram ANTES do bloqueio.
-  const pre = lockdown.preLockdownOverwrites(channel);
+  const pre = lockdown.preLockdownOverwrites(channel, guild);
   return pre || out;
 }
 
@@ -341,7 +341,7 @@ async function executeRestore(guild, backup, { removeExtras = false } = {}, onPr
 
   // 1) Remove extras primeiro (canais/cargos criados pelo ataque), para liberar nomes e limites.
   if (removeExtras && (plan.extraChannels.length || plan.extraRoles.length)) {
-    await onProgress(`🧹 Removendo ${plan.extraChannels.length} canais e ${plan.extraRoles.length} cargos que não estão no backup…`);
+    await onProgress(`Removendo ${plan.extraChannels.length} canais e ${plan.extraRoles.length} cargos que não estão no backup…`);
     for (const res of await runPool(plan.extraChannels, 4, (c) => c.delete(reason))) {
       if (res.ok) r.deleted++;
       else fail(`Apagar canal ${res.item.name}`, res.error);
@@ -353,7 +353,7 @@ async function executeRestore(guild, backup, { removeExtras = false } = {}, onPr
   }
 
   // 2) Cargos: recria os que faltam e corrige permissões/cores dos que existem.
-  await onProgress('🎭 Restaurando cargos e permissões…');
+  await onProgress('Restaurando cargos e permissões…');
   const backupRoles = backup.roles.filter((x) => !x.everyone).sort((a, b) => a.rawPosition - b.rawPosition);
   for (const br of backupRoles) {
     const role = roleMap.get(br.id);
@@ -417,7 +417,7 @@ async function executeRestore(guild, backup, { removeExtras = false } = {}, onPr
   // 4) Categorias, depois canais.
   const categories = backup.channels.filter((c) => c.type === ChannelType.GuildCategory);
   const others = backup.channels.filter((c) => c.type !== ChannelType.GuildCategory);
-  await onProgress(`📁 Restaurando ${categories.length} categorias e ${others.length} canais…`);
+  await onProgress(`Restaurando ${categories.length} categorias e ${others.length} canais…`);
 
   for (const bc of [...categories, ...others]) {
     const parent = bc.parentId ? chanMap.get(bc.parentId) || null : null;

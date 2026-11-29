@@ -65,6 +65,8 @@ Todos exigem **Administrador**.
 | `/security logs` | Consultar incidentes (`incidente:<ID>` mostra os detalhes) |
 | `/security painel` | Link do painel, onde fica **toda** a configuração |
 
+**Marcar o bot** (`@VANTIS SECURITY`) em qualquer canal responde com um embed que leva ao painel (botão **Abrir painel**). Funciona para qualquer membro, sem pingar ninguém, no máximo uma vez a cada 15 segundos por pessoa.
+
 > O Discord não permite usar `/security` sozinho quando o comando tem subcomandos; por isso o status fica em `/security status`.
 
 ---

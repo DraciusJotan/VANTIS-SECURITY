@@ -131,7 +131,7 @@ Quando o bot estiver hospedado, defina `DASHBOARD_URL` com o endereço público 
 ---
 
 ## Assinatura e keys
-A assinatura é da **conta do Discord** de quem compra. Ela cobre **todos os servidores em que essa pessoa é dona ou administradora**; servidores em que ela é só membro não entram. Sem nenhuma cobertura, o bot fica parado no servidor: sem anti-raid, sem backups automáticos e sem painel. Continuam funcionando apenas `/security status`, `/security painel` e o desbloqueio de um servidor trancado.
+A assinatura é da **conta do Discord** de quem compra. Cada conta tem **uma única key paga**, mostrada na aba **Assinatura**. Ela cobre **até 3 servidores em que a pessoa é dona ou administradora**, que entram sozinhos nas vagas (servidores em que ela é só membro não entram). Renovar soma tempo na mesma key. Para mais de 3 servidores, a pessoa compra **servidores adicionais** (preço menor, configurado na aba Pagamento): cada um libera mais uma vaga. Na aba Assinatura dá para liberar a vaga de um servidor e usar em outro. Sem nenhuma cobertura, o bot fica parado no servidor: sem anti-raid, sem backups automáticos e sem painel. Continuam funcionando apenas `/security status`, `/security painel` e o desbloqueio de um servidor trancado.
 
 | Plano | Duração | Como o cliente consegue |
 |---|---|---|

@@ -272,6 +272,7 @@ const safe = (name, fn) => async (...args) => {
 client.on(Events.GuildMemberAdd, safe('entrada', antiraid.onMemberAdd));
 client.on(Events.GuildAuditLogEntryCreate, safe('auditoria', antiraid.onAuditLogEntry));
 client.on(Events.MessageCreate, safe('mensagem', antiraid.onMessage));
+client.on(Events.MessageCreate, safe('menção ao bot', require('./commands').handleMention));
 client.on(Events.ChannelCreate, safe('canal criado', antiraid.onChannelCreate));
 client.on(Events.GuildMemberUpdate, safe('permissões do VANTIS', antiraid.onSelfUpdate));
 

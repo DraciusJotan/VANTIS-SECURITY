@@ -10,6 +10,7 @@ const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 function termsHtml() {
   const s = licensing.settings();
   const p = s.prices;
+  const xp = s.extraPrices?.monthly || '';
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Termos de uso · VANTIS SECURITY</title><link rel="icon" href="/vantis.webp"><link rel="stylesheet" href="/vantis-base.css"><link rel="stylesheet" href="/styles.css"></head>
 <body>
@@ -20,17 +21,19 @@ function termsHtml() {
 <p class="lead">Estas regras valem para quem compra, ativa ou usa uma key do VANTIS SECURITY. Ao comprar ou ativar uma key, você concorda com elas.</p>
 
 <h2>1. O que você compra</h2>
-<p>Uma assinatura para a <strong>sua conta do Discord</strong>. Ela libera o bot VANTIS SECURITY e o painel em <strong>todos os servidores em que você é dono ou administrador</strong>, pelo período do plano:</p>
+<p>Uma assinatura para a <strong>sua conta do Discord</strong>. Sua conta fica com <strong>uma única key paga</strong>, que libera o bot VANTIS SECURITY e o painel em <strong>até 3 servidores em que você é dono ou administrador</strong>, pelo período do plano:</p>
 <ul>
 <li><strong>Mensal</strong>: 30 dias (${esc(p.monthly)})</li>
 <li><strong>Semestral</strong>: 180 dias (${esc(p.semiannual)})</li>
 <li><strong>Anual</strong>: 365 dias (${esc(p.annual)})</li>
 </ul>
 <p>O período começa quando o plano é ativado na sua conta. Um novo plano soma o tempo dele ao que ainda resta. Se você deixar de ser dono ou administrador de um servidor, ele deixa de ser coberto pela sua assinatura. Servidores em que você é só membro não são cobertos.</p>
+<p>Seus servidores ocupam as 3 vagas sozinhos, na ordem em que o bot os encontra; você pode liberar a vaga de um servidor no painel para usar em outro. Para proteger mais de 3, compre <strong>servidores adicionais</strong>: cada um libera mais uma vaga pelo período comprado${xp ? ` (a partir de ${esc(xp)} por 30 dias)` : ''} e só funciona enquanto a conta tiver um plano ativo.</p>
 
 <h2>2. Keys</h2>
 <ul>
 <li>Cada key ativa uma única vez, na conta de quem ativou. Depois de ativada, não pode ser transferida para outra conta.</li>
+<li>A conta tem uma key só: renovar ou ativar outra key de plano soma o tempo na key que você já tem.</li>
 <li>Guardar a key é responsabilidade de quem comprou. Key perdida, vazada ou usada por outra pessoa não é substituída.</li>
 <li>Não é permitido revender keys sem autorização.</li>
 </ul>

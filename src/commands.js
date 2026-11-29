@@ -607,4 +607,42 @@ function welcomeEmbed(guild) {
     );
 }
 
-module.exports = { buildCommands, handleCommand, handleAutocomplete, botHealth, welcomeEmbed, setDashboardUrl, dashboardUrl: getDashboardUrl, fmtValue, licenseRequiredEmbed, licenseButtons };
+/**
+ * Alguém marcou o bot (@VANTIS) numa mensagem: responde com um embed que leva ao painel.
+ * Só responde quando a menção é direta (não conta @everyone, cargo ou resposta),
+ * e no máximo uma vez a cada 15s por pessoa, para não virar spam.
+ */
+const mentionCooldown = new Map(); // userId -> último aviso
+async function handleMention(message) {
+  const me = message.client.user;
+  if (!message.guild || message.author.bot || message.webhookId || !me) return;
+  if (!new RegExp(`<@!?${me.id}>`).test(message.content || '')) return;
+  const now = Date.now();
+  if (now - (mentionCooldown.get(message.author.id) || 0) < 15_000) return;
+  mentionCooldown.set(message.author.id, now);
+  if (mentionCooldown.size > 5000) for (const [id, t] of mentionCooldown) if (now - t > 15_000) mentionCooldown.delete(id);
+
+  const perms = message.channel?.permissionsFor?.(me);
+  if (perms && !perms.has([P.ViewChannel, P.SendMessages, P.EmbedLinks])) return;
+
+  const lic = licensing.status(message.guild);
+  const embed = ui.info(
+    'Painel do VANTIS SECURITY',
+    dashboardUrl
+      ? `Toda a configuração do VANTIS é feita pelo **painel web**: proteção anti-raid e anti-nuke, limites, canal de logs, confiáveis, bloqueio, backups e assinatura.\n\nEntre com a sua conta do Discord. Você só verá os servidores em que é **dono ou administrador**.`
+      : 'O painel web ainda não foi configurado neste bot. Quem hospeda o bot precisa ligar o dashboard.',
+  ).addFields(
+    ui.field('Neste servidor', lic.active ? '`ATIVO`  a proteção está ligada' : '`INATIVO`  ative uma assinatura no painel', true),
+    ui.field('Comandos', '`/security painel`  ·  `/security status`', true),
+  );
+  const buttons = [];
+  if (dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Abrir painel').setStyle(ButtonStyle.Link).setURL(dashboardUrl));
+  if (dashboardUrl && require('./store').enabled()) buttons.push(new ButtonBuilder().setLabel('Planos').setStyle(ButtonStyle.Link).setURL(`${dashboardUrl}/loja`));
+  await message.reply({
+    embeds: [embed],
+    components: buttons.length ? [new ActionRowBuilder().addComponents(...buttons)] : [],
+    allowedMentions: { parse: [], repliedUser: false },
+  });
+}
+
+module.exports = { handleMention, buildCommands, handleCommand, handleAutocomplete, botHealth, welcomeEmbed, setDashboardUrl, dashboardUrl: getDashboardUrl, fmtValue, licenseRequiredEmbed, licenseButtons };

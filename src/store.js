@@ -21,8 +21,15 @@ const licensing = require('./licensing');
 
 const GLOBAL = '__global__';
 const MP_API = 'https://api.mercadopago.com';
-const PLAN_DAYS = { monthly: 30, semiannual: 180, annual: 365 };
-const PLAN_NAMES = { monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual' };
+const PLAN_DAYS = { monthly: 30, semiannual: 180, annual: 365, extra_monthly: 30, extra_semiannual: 180, extra_annual: 365 };
+const PLAN_NAMES = {
+  monthly: 'Mensal',
+  semiannual: 'Semestral',
+  annual: 'Anual',
+  extra_monthly: 'Servidor adicional (30 dias)',
+  extra_semiannual: 'Servidor adicional (180 dias)',
+  extra_annual: 'Servidor adicional (365 dias)',
+};
 
 const token = () => process.env.MP_ACCESS_TOKEN?.trim() || '';
 const enabled = () => Boolean(token());
@@ -47,8 +54,12 @@ function parsePrice(text) {
 }
 
 function plans() {
-  const p = licensing.settings().prices;
-  return Object.keys(PLAN_DAYS).map((id) => ({ id, name: PLAN_NAMES[id], days: PLAN_DAYS[id], label: p[id], amount: parsePrice(p[id]) }));
+  const s = licensing.settings();
+  return Object.keys(PLAN_DAYS).map((id) => {
+    const extra = id.startsWith('extra_');
+    const label = extra ? s.extraPrices[id.slice(6)] : s.prices[id];
+    return { id, extra, name: PLAN_NAMES[id], days: PLAN_DAYS[id], label, amount: parsePrice(label) };
+  });
 }
 
 async function mp(method, path, body, idempotencyKey) {
@@ -91,7 +102,7 @@ async function createCheckout({ user, plan, baseUrl }) {
     'POST',
     '/checkout/preferences',
     {
-      items: [{ id: `vantis-${plan}`, title: `VANTIS SECURITY · Plano ${p.name} (${p.days} dias)`, quantity: 1, currency_id: 'BRL', unit_price: p.amount }],
+      items: [{ id: `vantis-${plan}`, title: p.extra ? `VANTIS SECURITY · ${p.name}` : `VANTIS SECURITY · Plano ${p.name} (${p.days} dias)`, quantity: 1, currency_id: 'BRL', unit_price: p.amount }],
       external_reference: order.id,
       metadata: { order_id: order.id },
       notification_url: `${baseUrl}/webhooks/mercadopago`,
@@ -170,7 +181,8 @@ async function confirmPayment(paymentId) {
       return publicOrder(order);
     }
 
-    const [key] = licensing.createKeys({ plan: order.plan, quantity: 1, createdBy: 'loja', note: `Loja · pedido ${order.id} · @${order.username}` });
+    const extra = order.plan.startsWith('extra_');
+    const [key] = licensing.createKeys({ plan: extra ? 'extra' : order.plan, days: order.days, quantity: 1, createdBy: 'loja', note: `Loja · pedido ${order.id} · @${order.username}` });
     order.paymentId = String(pay.id);
     order.paidAt = Date.now();
     order.keyCode = key.code;

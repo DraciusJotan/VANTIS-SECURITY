@@ -67,22 +67,24 @@
           el('div', { class: 'hero-copy' },
             el('p', { class: 'hero-hello' }, 'VANTIS SECURITY'),
             el('h1', { class: 'hero-title' }, 'Proteção para todos os seus servidores'),
-            el('p', { class: 'hero-lead' }, el('span', { class: 'hero-next' }, 'Um plano por conta: ele cobre todos os servidores do Discord em que você é dono ou administrador.'))))),
+            el('p', { class: 'hero-lead' }, el('span', { class: 'hero-next' }, 'Cada plano protege até 3 servidores do Discord em que você é dono ou administrador. Precisa de mais? Adicione servidores pagando menos por cada um.'))))),
     );
 
     if (me?.account?.active) {
       nodes.push(el('div', { class: 'signal-card' },
         el('h2', {}, me.account.owner ? 'Você é dono do bot' : `Seu plano está ativo · ${me.account.label}`),
-        el('p', {}, me.account.owner ? 'Seus servidores já funcionam sem plano.' : `Válido até ${fmtDate(me.account.expiresAt)}. Comprar outro plano soma o tempo ao que ainda resta.`)));
+        el('p', {}, me.account.owner ? 'Seus servidores já funcionam sem plano.' : `Válido até ${fmtDate(me.account.expiresAt)}. ${(me.account.servers || []).length} de ${me.account.slots} vagas de servidor em uso. Comprar outro plano soma o tempo ao que ainda resta.`)));
     }
 
     nodes.push(el('section', { class: 'plans-sheet', 'aria-label': 'Planos' },
-      info.plans.map((p) => planColumn(p, info, me))));
+      info.plans.filter((p) => !p.extra).map((p) => planColumn(p, info, me))));
 
     nodes.push(el('p', { class: 'store-terms' },
       info.enabled ? 'Pagamento pelo Mercado Pago: Pix, cartão ou boleto, sem precisar ter conta lá. ' : '',
       'Ao comprar, você concorda com os ',
       el('a', { href: '/termos' }, 'Termos de uso'), '. As vendas são definitivas: não há reembolso.'));
+
+    nodes.push(extraSection(info, me));
 
     nodes.push(el('section', { class: 'features' }, FEATURES.map(([t, d]) => el('div', { class: 'feature' }, el('h3', {}, t), el('p', {}, d)))));
 
@@ -119,11 +121,36 @@
     });
     return el('div', { class: `plan${best ? ' plan-best' : ''}` },
       el('h2', {}, p.name),
-      el('p', { class: 'plan-days' }, `${p.days} dias`),
+      el('p', { class: 'plan-days' }, `${p.days} dias · até 3 servidores`),
       el('p', { class: 'plan-price' }, p.label),
       p.id !== 'monthly' && perMonth ? el('p', { class: 'plan-sub' }, `equivale a ${perMonth} por mês`) : el('p', { class: 'plan-sub' }, 'renove quando quiser'),
       btn,
       !info.enabled ? el('p', { class: 'plan-note' }, info.buyDiscordUrl ? 'Por enquanto a compra é feita pelo nosso Discord.' : 'Pagamento online em breve.') : null);
+  }
+
+  /** Servidor adicional: +1 vaga na assinatura, pelo período escolhido. */
+  function extraSection(info, me) {
+    const extras = info.plans.filter((p) => p.extra);
+    const sel = el('select', { id: 'extra-period', 'aria-label': 'Período' }, extras.map((p) => el('option', { value: p.id }, `${p.days} dias · ${p.label}`)));
+    const btn = el('button', { class: 'btn', type: 'button' }, 'Adicionar servidor');
+    const hasPlan = me?.account?.active && !me.account.owner;
+    btn.addEventListener('click', async () => {
+      if (!me) { location.href = '/login?next=/loja'; return; }
+      if (!hasPlan) { toast('Compre um plano primeiro: o servidor adicional aumenta as vagas do plano.', 'error'); return; }
+      if (!info.enabled) { if (info.buyDiscordUrl) location.href = info.buyDiscordUrl; else toast('O pagamento online ainda não está disponível.', 'error'); return; }
+      btn.disabled = true; btn.textContent = 'Abrindo pagamento…';
+      try {
+        const r = await api('POST', '/api/store/checkout', { plan: sel.value });
+        location.href = r.checkoutUrl;
+      } catch (e) { toast(e.message, 'error'); btn.disabled = false; btn.textContent = 'Adicionar servidor'; }
+    });
+    return el('section', { class: 'extra-sheet', id: 'adicional' },
+      el('div', {},
+        el('h2', {}, 'Servidor adicional'),
+        el('p', {}, hasPlan
+          ? `Seu plano protege ${me.account.baseSlots} servidores${me.account.slots > me.account.baseSlots ? ` e você já tem ${me.account.slots - me.account.baseSlots} adicional(is)` : ''}. Cada adicional libera mais uma vaga pelo período escolhido.`
+          : 'Libera mais uma vaga de servidor na sua assinatura, pelo período escolhido. Precisa de um plano ativo.')),
+      el('div', { class: 'extra-buy' }, sel, btn));
   }
 
   async function orderPanel(orderId, me) {
@@ -144,7 +171,7 @@
         box.className = 'signal-card order-box';
         box.replaceChildren(
           el('h2', {}, `Pagamento aprovado · Plano ${order.planName}`),
-          el('p', {}, order.activated ? 'O plano já está ativo na sua conta: vale para todos os servidores em que você é dono ou administrador. A key também foi enviada por DM.' : 'Ative a key abaixo no painel, na aba Assinatura.'),
+          el('p', {}, order.activated ? 'O plano já está ativo na sua conta e protege sozinho até 3 servidores em que você é dono ou administrador. Sua key fica na aba Assinatura do painel e também foi enviada por DM.' : 'Ative a key abaixo no painel, na aba Assinatura.'),
           el('div', { class: 'key-box' }, order.keyCode),
           el('a', { class: 'btn', href: '/' }, 'Ir para o painel'));
         return;

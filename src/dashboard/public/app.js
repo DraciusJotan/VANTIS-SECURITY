@@ -479,25 +479,74 @@
     const input = el('input', { id: 'key-code', class: 'mono', placeholder: 'VNTS-XXXX-XXXX-XXXX', value: pending, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Key' });
     const btn = el('button', { class: 'btn', type: 'submit' }, 'Ativar key');
 
-    const statusCard = lic.owner
-      ? el('div', { class: 'signal-card' }, el('h2', {}, 'Servidor do dono do bot'), el('p', {}, 'Este servidor pertence ao dono do VANTIS SECURITY e funciona sem assinatura.'))
-      : lic.active
-        ? el('div', { class: 'signal-card' },
-            el('h2', {}, `Assinatura ativa · ${lic.label}`),
-            el('p', {}, lic.via === 'account'
-              ? (lic.subscriberId === S.me.user.id
-                ? `Coberto pela sua conta até ${fmtDay(lic.expiresAt)} (${daysLeft(lic.expiresAt)} dia(s) restantes). Ela vale para todos os servidores em que você é dono ou administrador.`
-                : `Coberto pela assinatura de @${lic.subscriberName || 'outro administrador'} até ${fmtDay(lic.expiresAt)}.`)
-              : `Plano deste servidor, válido até ${fmtDay(lic.expiresAt)} (${daysLeft(lic.expiresAt)} dia(s) restantes).`),
-            el('div', { class: 'signal-facts' },
-              el('span', {}, 'Ativar outra key soma o tempo dela ao que ainda resta.'),
-              lic.via === 'server' || lic.subscriberId === S.me.user.id
-                ? el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')
-                : null))
-        : el('div', { class: 'signal-card alert' },
-            el('h2', {}, lic.expiresAt ? 'Assinatura expirada' : 'Este servidor não tem assinatura'),
-            el('p', {}, 'Sem assinatura o VANTIS fica parado aqui: sem anti-raid, sem bloqueio automático, sem backups e sem painel. Ative uma key abaixo.'),
-            d.lockdown ? el('div', { class: 'signal-facts' }, el('span', {}, 'O servidor está trancado em modo de emergência. Você pode destrancá-lo mesmo sem assinatura.'), el('button', { class: 'btn ok small', type: 'button', onclick: doUnlock }, 'Desbloquear servidor')) : null);
+    const acc = d.account || {};
+    const mine = lic.via === 'account' && lic.subscriberId === S.me.user.id;
+    const free = (acc.slots || 0) - (acc.servers || []).length;
+    const slotsLine = acc.active && !acc.owner ? `${(acc.servers || []).length} de ${acc.slots} vagas em uso` : '';
+
+    let statusCard;
+    if (lic.owner) {
+      statusCard = el('div', { class: 'signal-card' }, el('h2', {}, 'Servidor do dono do bot'), el('p', {}, 'Este servidor pertence ao dono do VANTIS SECURITY e funciona sem assinatura.'));
+    } else if (lic.active && lic.via === 'account') {
+      statusCard = el('div', { class: 'signal-card' },
+        el('h2', {}, mine ? 'Protegido pela sua assinatura' : `Protegido pela assinatura de @${lic.subscriberName || 'outro administrador'}`),
+        el('p', {}, mine
+          ? `Plano ${lic.label}, válido até ${fmtDay(lic.expiresAt)} (${daysLeft(lic.expiresAt)} dia(s) restantes). Este servidor usa uma das suas vagas (${slotsLine}).`
+          : `Válido até ${fmtDay(lic.expiresAt)}.`),
+        mine ? el('div', { class: 'signal-facts' },
+          el('button', { class: 'btn ghost small', type: 'button', onclick: () => releaseSlot(S.guildId) }, 'Liberar a vaga deste servidor'),
+          el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')) : null);
+    } else if (lic.active) {
+      statusCard = el('div', { class: 'signal-card' },
+        el('h2', {}, `Assinatura ativa · ${lic.label}`),
+        el('p', {}, `Plano deste servidor, válido até ${fmtDay(lic.expiresAt)} (${daysLeft(lic.expiresAt)} dia(s) restantes).`),
+        el('div', { class: 'signal-facts' }, el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')));
+    } else if (acc.active && !acc.owner) {
+      // Tem plano, mas este servidor ainda não usa vaga.
+      statusCard = el('div', { class: 'signal-card attention' },
+        el('h2', {}, free > 0 ? 'Este servidor ainda não está protegido' : 'Suas vagas estão todas em uso'),
+        el('p', {}, free > 0
+          ? `Você liberou a vaga deste servidor. Sua assinatura ainda tem ${free} vaga(s) livre(s): use uma aqui para ligar a proteção de novo.`
+          : `Sua assinatura protege até ${acc.slots} servidores e todos já estão em uso. Libere a vaga de outro servidor abaixo ou compre um servidor adicional.`),
+        el('div', { class: 'signal-facts' },
+          free > 0
+            ? el('button', { class: 'btn', type: 'button', onclick: assignSlot }, 'Proteger este servidor')
+            : el('a', { class: 'btn', href: '/loja#adicional' }, 'Comprar servidor adicional'),
+          el('span', {}, slotsLine)),
+        d.lockdown ? el('div', { class: 'signal-facts' }, el('span', {}, 'O servidor está trancado em modo de emergência.'), el('button', { class: 'btn ok small', type: 'button', onclick: doUnlock }, 'Desbloquear servidor')) : null);
+    } else {
+      statusCard = el('div', { class: 'signal-card alert' },
+        el('h2', {}, lic.expiresAt || acc.expiresAt ? 'Assinatura expirada' : 'Este servidor não tem assinatura'),
+        el('p', {}, 'Sem assinatura o VANTIS fica parado aqui: sem anti-raid, sem bloqueio automático, sem backups e sem painel. Ative uma key abaixo ou compre um plano.'),
+        d.lockdown ? el('div', { class: 'signal-facts' }, el('span', {}, 'O servidor está trancado em modo de emergência. Você pode destrancá-lo mesmo sem assinatura.'), el('button', { class: 'btn ok small', type: 'button', onclick: doUnlock }, 'Desbloquear servidor')) : null);
+    }
+
+    // Lista das vagas da conta (para liberar e trocar de servidor).
+    const slotsCard = acc.active && !acc.owner
+      ? el('section', { class: 'set-card' },
+          el('div', { class: 'set-desc' }, el('h2', {}, 'Suas vagas'), el('p', {}, `O plano protege ${acc.baseSlots} servidores${(acc.extras || []).length ? ` + ${(acc.extras || []).length} adicional(is)` : ''}. Seus servidores entram sozinhos; libere uma vaga para trocar de servidor.`)),
+          el('div', { class: 'set-body wide' },
+            (acc.serverList || []).length
+              ? el('ul', { class: 'trust-list' }, acc.serverList.map((g) => el('li', {},
+                  el('div', { class: 'grow' }, el('b', {}, g.name), el('small', {}, g.id === S.guildId ? 'este servidor' : g.id)),
+                  el('button', { class: 'btn ghost small', type: 'button', onclick: () => releaseSlot(g.id) }, 'Liberar vaga'))))
+              : el('p', { class: 'hint' }, 'Nenhum servidor usa vaga ainda.'),
+            el('p', { class: 'hint mt-16' }, `${slotsLine}. `, el('a', { href: '/loja#adicional' }, 'Comprar servidor adicional'))))
+      : null;
+
+    // A key paga da conta: uma só, que vale para todos os servidores dela (até o limite de vagas).
+    const keyCard = acc.active && !acc.owner && acc.keyCode
+      ? el('section', { class: 'set-card' },
+          el('div', { class: 'set-desc' }, el('h2', {}, 'Sua key'), el('p', {}, `Esta é a key paga da sua conta. Ela vale para até ${acc.slots} servidores em que você é dono ou administrador, que entram sozinhos nas vagas. Renovar soma tempo nesta mesma key.`)),
+          el('div', { class: 'set-body wide' },
+            el('div', { class: 'key-box' }, acc.keyCode),
+            el('div', { class: 'signal-facts mt-16' },
+              el('button', { class: 'btn ghost small', type: 'button', onclick: async (e) => {
+                try { await navigator.clipboard.writeText(acc.keyCode); toast('Key copiada.'); } catch { toast('Não deu para copiar. Selecione a key e copie.', 'error'); }
+              } }, 'Copiar key'),
+              el('span', {}, `${acc.label} · válida até ${fmtDay(acc.expiresAt)} · ${slotsLine}`)),
+            el('p', { class: 'hint' }, 'Não compartilhe sua key: ela é da sua conta e não funciona em outra.')))
+      : null;
 
     const redeem = el('form', { class: 'create-row', onsubmit: async (e) => {
       e.preventDefault();
@@ -505,7 +554,7 @@
       try {
         await api('POST', `/api/guilds/${S.guildId}/license`, { code: input.value });
         sessionStorage.removeItem('vs_pending_key');
-        toast('Key ativada na sua conta. Ela vale para todos os servidores em que você é dono ou administrador.');
+        toast('Key ativada na sua conta. Seus servidores já entram sozinhos nas vagas.');
         S.data = null;
         S.tab = 'overview';
         location.hash = `#/g/${S.guildId}/overview`;
@@ -530,7 +579,7 @@
 
     const prices = sales.prices || {};
     const plans = el('section', { class: 'set-card' },
-      el('div', { class: 'set-desc' }, el('h2', {}, 'Planos'), el('p', {}, 'Cada key ativa na sua conta e cobre todos os servidores em que você é dono ou administrador. O tempo soma ao que ainda resta.')),
+      el('div', { class: 'set-desc' }, el('h2', {}, 'Planos'), el('p', {}, 'Cada plano protege até 3 servidores da sua conta. Precisa de mais? Cada servidor adicional custa menos que um plano. O tempo soma ao que ainda resta.')),
       el('div', { class: 'set-body wide' },
         el('div', { class: 'stats plans' },
           el('div', { class: 'stat' }, el('b', {}, prices.monthly || '—'), el('span', {}, 'Mensal · 30 dias')),
@@ -555,16 +604,48 @@
       : null;
 
     return [
-      pageHead('Assinatura', 'O VANTIS SECURITY funciona por assinatura da conta: uma key cobre todos os servidores em que você é dono ou administrador.'),
+      pageHead('Assinatura', 'A assinatura é da sua conta e protege até 3 servidores em que você é dono ou administrador. Servidores a mais entram como adicionais.'),
       statusCard,
+      keyCard,
+      slotsCard,
       lic.owner ? null : el('section', { class: 'set-card' },
-        el('div', { class: 'set-desc' }, el('h2', {}, 'Ativar key'), el('p', {}, 'Cole a key que você recebeu (VNTS-XXXX-XXXX-XXXX). Ela ativa na sua conta, não só neste servidor.')),
+        el('div', { class: 'set-desc' }, el('h2', {}, acc.keyCode ? 'Renovar' : 'Ativar key'), el('p', {}, acc.keyCode
+          ? 'Comprou mais tempo ou um servidor adicional e recebeu uma key? Cole aqui: o tempo soma na sua key, você continua com uma só.'
+          : 'Cole a key que você recebeu (VNTS-XXXX-XXXX-XXXX). Ela vira a key da sua conta e seus servidores entram sozinhos nas vagas.')),
         el('div', { class: 'set-body wide' }, redeem,
           el('p', { class: 'hint' }, 'Ao ativar uma key você concorda com os ', el('a', { href: '/termos', target: '_blank', rel: 'noopener' }, 'Termos de uso'), '. As vendas são definitivas: não há reembolso.'))),
       lic.owner ? null : freeCard,
       lic.owner ? null : plans,
       history,
     ];
+  }
+
+  async function assignSlot(e) {
+    const b = e?.currentTarget;
+    if (b) b.disabled = true;
+    try {
+      await api('POST', `/api/guilds/${S.guildId}/license/assign`);
+      toast('Servidor protegido. Ele agora usa uma vaga da sua assinatura.');
+      S.data = null;
+      await openGuild(S.guildId, 'overview');
+      location.hash = `#/g/${S.guildId}/overview`;
+    } catch (err) { toast(err.message, 'error'); if (b) b.disabled = false; }
+  }
+
+  async function releaseSlot(guildId) {
+    const here = guildId === S.guildId;
+    const ok = await confirmBox({
+      title: 'Liberar esta vaga?',
+      text: here ? 'A proteção **deste servidor** para na hora, e a vaga fica livre para outro servidor.' : 'A proteção daquele servidor para na hora, e a vaga fica livre para outro.',
+      ok: 'Liberar vaga',
+    });
+    if (!ok) return;
+    try {
+      await api('POST', `/api/guilds/${S.guildId}/license/release`, { guildId });
+      toast('Vaga liberada.');
+      S.data = null;
+      await openGuild(S.guildId, 'license');
+    } catch (e) { toast(e.message, 'error'); }
   }
 
   async function cancelPlan() {
@@ -586,7 +667,7 @@
 
   const daysLeft = (ms) => Math.max(1, Math.ceil((ms - Date.now()) / 86_400_000));
 
-  const PLAN_LABEL = { free: 'Grátis (24h)', monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual', custom: 'Personalizado' };
+  const PLAN_LABEL = { free: 'Grátis (24h)', monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual', custom: 'Personalizado', extra: 'Servidor adicional' };
 
   // ---------------------------------------------------------------- aba Pagamento
   async function openOwner() {
@@ -604,9 +685,12 @@
 
   function viewOwner() {
     const o = S.owner;
-    const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Personalizado']].map(([v, t]) => el('option', { value: v }, t)));
+    const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Plano personalizado'], ['extra', 'Servidor adicional']].map(([v, t]) => el('option', { value: v }, t)));
     const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '7', 'aria-label': 'Dias (só no plano personalizado)', title: 'Dias (só no plano personalizado)', disabled: true });
-    plan.addEventListener('change', () => { days.disabled = plan.value !== 'custom'; });
+    plan.addEventListener('change', () => {
+      days.disabled = plan.value !== 'custom' && plan.value !== 'extra';
+      if (plan.value === 'extra' && !days.value) days.value = '30';
+    });
     const qty = el('input', { id: 'k-qty', type: 'number', min: '1', max: '100', value: '1', 'aria-label': 'Quantidade' });
     const note = el('input', { id: 'k-note', maxlength: '100', placeholder: 'Anotação (ex.: comprador, Pix)', 'aria-label': 'Anotação' });
     const out = el('div', {});
@@ -614,7 +698,7 @@
       e.preventDefault();
       try {
         const r = await api('POST', '/api/owner/keys', { plan: plan.value, days: Number(days.value), quantity: Number(qty.value), note: note.value });
-        out.replaceChildren(el('div', { class: 'key-box' }, r.keys.map((k) => k.code).join('\n')), el('p', { class: 'hint' }, 'Copie e envie ao comprador. Cada key ativa um servidor.'));
+        out.replaceChildren(el('div', { class: 'key-box' }, r.keys.map((k) => k.code).join('\n')), el('p', { class: 'hint' }, 'Copie e envie ao comprador. A key ativa na conta de quem usar (até 3 servidores).'));
         S.owner = await api('GET', '/api/owner');
         document.getElementById('owner-keys').replaceWith(keysTable());
       } catch (err) { toast(err.message, 'error'); }
@@ -626,12 +710,15 @@
     const pM = el('input', { id: 's-pm', value: s.prices.monthly });
     const pS = el('input', { id: 's-ps', value: s.prices.semiannual });
     const pA = el('input', { id: 's-pa', value: s.prices.annual });
+    const xM = el('input', { id: 's-xm', value: s.extraPrices?.monthly || '' });
+    const xS = el('input', { id: 's-xs', value: s.extraPrices?.semiannual || '' });
+    const xA = el('input', { id: 's-xa', value: s.extraPrices?.annual || '' });
     const buy = el('textarea', { id: 's-buy', maxlength: '500', rows: '3' }, s.buyInfo);
     const buyUrl = el('input', { id: 's-buyurl', value: s.buyDiscordUrl || '', placeholder: 'https://discord.gg/seu-convite' });
     const settingsForm = el('form', { onsubmit: async (e) => {
       e.preventDefault();
       try {
-        await api('PATCH', '/api/owner/settings', { freeKeyEnabled: fFree.checked, freeKeyMinSeconds: Number(fMin.value), prices: { monthly: pM.value, semiannual: pS.value, annual: pA.value }, buyInfo: buy.value, buyDiscordUrl: buyUrl.value });
+        await api('PATCH', '/api/owner/settings', { freeKeyEnabled: fFree.checked, freeKeyMinSeconds: Number(fMin.value), prices: { monthly: pM.value, semiannual: pS.value, annual: pA.value }, extraPrices: { monthly: xM.value, semiannual: xS.value, annual: xA.value }, buyInfo: buy.value, buyDiscordUrl: buyUrl.value });
         toast('Configurações de venda salvas.');
       } catch (err) { toast(err.message, 'error'); }
     } },
@@ -640,6 +727,10 @@
       el('label', { for: 's-pm' }, 'Preço mensal'), pM,
       el('label', { for: 's-ps' }, 'Preço semestral'), pS,
       el('label', { for: 's-pa' }, 'Preço anual'), pA,
+      el('label', { for: 's-xm' }, 'Servidor adicional: 30 dias'), xM,
+      el('label', { for: 's-xs' }, 'Servidor adicional: 180 dias'), xS,
+      el('label', { for: 's-xa' }, 'Servidor adicional: 365 dias'), xA,
+      el('div', { class: 'hint' }, 'Cada plano protege 3 servidores. O servidor adicional libera mais uma vaga pelo período comprado.'),
       el('label', { for: 's-buyurl' }, 'Convite do servidor de vendas (botão "Comprar pelo Discord")'), buyUrl,
       el('div', { class: 'hint' }, 'Use um convite que não expira (Configurações do convite → Expira em: Nunca).'),
       el('label', { for: 's-buy' }, 'Como comprar (aparece para os clientes)'), buy,
@@ -664,7 +755,7 @@
 
     return [topbar(), el('main', { class: 'page', id: 'main' },
       pageHead('Pagamento', 'Gere keys para vender, acompanhe as assinaturas dos servidores e configure preços, venda e key grátis.'),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e a quantidade. "Personalizado" usa o campo de dias.')), el('div', { class: 'set-body wide' }, gen, out)),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e a quantidade. "Plano personalizado" e "Servidor adicional" usam o campo de dias.')), el('div', { class: 'set-body wide' }, gen, out)),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Keys'), el('p', {}, 'Todas as keys geradas. Keys não usadas podem ser canceladas.')), el('div', { class: 'set-body wide' }, keysTable())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Assinantes'), el('p', {}, 'Contas com assinatura. Cada uma cobre os servidores em que a pessoa é dona ou administradora.')), el('div', { class: 'set-body wide' }, subscribersList())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Vendas da loja'), el('p', {}, o.storeEnabled ? 'Pedidos feitos na loja (Mercado Pago).' : 'A loja ainda não tem o Mercado Pago configurado (MP_ACCESS_TOKEN no Render).')), el('div', { class: 'set-body wide' }, ordersTable())),
@@ -682,7 +773,8 @@
         el('span', { class: 'guild-ico', 'aria-hidden': 'true' }, (sub.username || '?').slice(0, 2).toUpperCase()),
         el('div', {},
           el('div', { class: 'sess-top' }, el('strong', {}, sub.username ? `@${sub.username}` : sub.userId),
-            el('span', { class: `sig ${sub.active ? 'ok' : 'alert'}` }, sub.active ? `${sub.label} · até ${new Date(sub.expiresAt).toLocaleDateString('pt-BR')}` : 'Expirada')),
+            el('span', { class: `sig ${sub.active ? 'ok' : 'alert'}` }, sub.active ? `${sub.label} · até ${new Date(sub.expiresAt).toLocaleDateString('pt-BR')}` : 'Expirada'),
+            sub.active ? el('span', { class: 'pill-s idle' }, `${sub.used} de ${sub.slots} vagas`) : null),
           el('div', { class: 'sess-meta' }, el('span', { class: 'mono' }, sub.userId))),
         el('div', { class: 'row-actions' }, daysIn,
           el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {

@@ -151,6 +151,13 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return out;
   }
 
+  /** Assinatura da conta + nomes dos servidores que usam vaga. */
+  const accountView = (userId) => {
+    licensing.fillSlots(userId, client.guilds.cache.values()); // servidores dele entram sozinhos nas vagas livres
+    const acc = licensing.userStatus(userId);
+    return { ...acc, serverList: (acc.servers || []).map((id) => ({ id, name: client.guilds.cache.get(id)?.name || 'Servidor (bot fora dele)' })) };
+  };
+
   const withSubscriberName = (st) => (st.subscriberId ? { ...st, subscriberName: client.users.cache.get(st.subscriberId)?.username || null } : st);
 
   /** O que o painel mostra sobre como comprar/pegar key. */
@@ -158,6 +165,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const st = licensing.settings();
     return {
       prices: st.prices,
+      extraPrices: st.extraPrices,
       buyInfo: st.buyInfo,
       buyDiscordUrl: st.buyDiscordUrl,
       freeKeyEnabled: Boolean(st.freeKeyEnabled),
@@ -197,7 +205,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       lastAttackAt: backup.lastAttackAt(guild.id),
       restoring: actions.isRestoring(guild.id),
       license: withSubscriberName(licensing.status(guild)),
-      account: licensing.userStatus(session.user.id),
+      account: accountView(session.user.id),
       sales: salesInfo(session),
       lastRestore: lastRestore.get(guild.id) || null,
       incidents: state.incidents.slice(0, 60).map((i) => ({
@@ -282,7 +290,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         botAvatar: client.user.displayAvatarURL({ size: 128 }),
         inviteUrl: `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=8`,
         isOwner: licensing.canManagePayments(session.user.id, session.user.username), // mostra a aba Pagamento
-        account: licensing.userStatus(session.user.id),
+        account: accountView(session.user.id),
       });
     }
 
@@ -318,12 +326,28 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
           locked: true,
           guild: { id: guild.id, name: guild.name, iconUrl: guild.iconURL({ size: 128 }), memberCount: guild.memberCount },
           license: withSubscriberName(licensing.status(guild)),
-          account: licensing.userStatus(session.user.id),
+          account: accountView(session.user.id),
           sales: salesInfo(session),
           lockdown: lockdown.isActive(guild.id),
         });
       }
       return json(res, 200, await guildPayload(guild, session));
+    }
+
+    // POST /api/guilds/:id/license/assign — usa uma vaga da conta neste servidor
+    if (rest[0] === 'license' && rest[1] === 'assign' && method === 'POST') {
+      try {
+        licensing.assignServer(by, guild);
+        return json(res, 200, { ok: true, license: withSubscriberName(licensing.status(guild)), account: accountView(by) });
+      } catch (e) {
+        return json(res, 400, { error: e.message, code: e.code || null });
+      }
+    }
+    // POST /api/guilds/:id/license/release — libera a vaga deste servidor (ou de outro: {guildId})
+    if (rest[0] === 'license' && rest[1] === 'release' && method === 'POST') {
+      const target = String(body.guildId || guild.id);
+      if (!licensing.releaseServer(by, target)) return fail(res, 400, 'Esse servidor não usa uma vaga da sua conta.');
+      return json(res, 200, { ok: true, license: withSubscriberName(licensing.status(guild)), account: accountView(by) });
     }
 
     // POST /api/guilds/:id/license/cancel — o próprio cliente cancela o plano (encerra agora, sem reembolso)
@@ -344,9 +368,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // POST /api/guilds/:id/license  — ativa uma key
     if (rest[0] === 'license' && !rest[1] && method === 'POST') {
       try {
-        const lic = licensing.redeem(guild, body.code, by);
-        console.log(`[assinatura] ${session.user.username} ativou ${licensing.PLANS[lic.plan]?.label || lic.plan} em ${guild.name}`);
-        return json(res, 200, { ok: true, license: licensing.status(guild) });
+        licensing.redeem(guild, body.code, by);
+        console.log(`[assinatura] ${session.user.username} ativou uma key em ${guild.name}`);
+        return json(res, 200, { ok: true, license: licensing.status(guild), account: accountView(by) });
       } catch (e) {
         return fail(res, 400, e.message);
       }
@@ -577,12 +601,15 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const method = req.method;
     // GET /api/store/me — servidores da pessoa e histórico de compras
     if (rest[0] === 'me' && method === 'GET') {
-      return json(res, 200, { user: session.user, account: licensing.userStatus(session.user.id), guilds: await adminGuildsOf(session.user.id), orders: store.ordersOf(session.user.id) });
+      return json(res, 200, { user: session.user, account: accountView(session.user.id), guilds: await adminGuildsOf(session.user.id), orders: store.ordersOf(session.user.id) });
     }
     // POST /api/store/checkout {plan, guildId?}
     if (rest[0] === 'checkout' && method === 'POST') {
       const body = await readBody(req);
       if (licensing.isBotOwner(session.user.id)) return fail(res, 400, 'Você é dono do bot: seus servidores já funcionam sem plano.');
+      if (String(body.plan || '').startsWith('extra_') && !licensing.userStatus(session.user.id).active) {
+        return fail(res, 400, 'Servidor adicional só pode ser comprado com um plano ativo. Compre um plano primeiro.');
+      }
       try {
         const out = await store.createCheckout({ user: session.user, plan: body.plan, baseUrl });
         return json(res, 200, out);
@@ -643,11 +670,14 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         .base()
         .setTitle('Pagamento aprovado')
         .setDescription(
-          `-# VANTIS SECURITY  ·  PEDIDO ${order.id.slice(0, 8).toUpperCase()}\n### Plano ${store.PLAN_NAMES[order.plan]} (${order.days} dias)\n${
-            activated
-              ? 'O plano já foi **ativado na sua conta**: vale para todos os servidores em que você é dono ou administrador.'
-              : 'Ative a key abaixo no painel, na aba **Assinatura**.'
-          }`,
+          (() => {
+            const extra = order.plan.startsWith('extra_');
+            const head = `-# VANTIS SECURITY  ·  PEDIDO ${order.id.slice(0, 8).toUpperCase()}\n### ${extra ? store.PLAN_NAMES[order.plan] : `Plano ${store.PLAN_NAMES[order.plan]} (${order.days} dias)`}\n`;
+            if (!activated) return `${head}Ative a key abaixo no painel, na aba **Assinatura**.`;
+            return extra
+              ? `${head}Sua assinatura ganhou **mais uma vaga de servidor**. Ela já entra sozinha no próximo servidor seu que ainda não está protegido.`
+              : `${head}O plano já foi **ativado na sua conta** e protege até **3 servidores** em que você é dono ou administrador, sem precisar fazer nada. Sua key fica na aba **Assinatura** do painel.`;
+          })(),
         )
         .addFields(ui.field('Sua key', `\`\`\`\n${order.keyCode}\n\`\`\``), ui.field('Painel', `${baseUrl}`));
       // DM fechada ou falha no envio não pode desfazer a entrega: a key também fica na página da loja.

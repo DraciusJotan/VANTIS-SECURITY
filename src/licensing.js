@@ -22,7 +22,11 @@ const PLANS = {
   semiannual: { label: 'Semestral', days: 180 },
   annual: { label: 'Anual', days: 365 },
   custom: { label: 'Personalizado', days: null },
+  extra: { label: 'Servidor adicional', days: null }, // +1 vaga na assinatura da conta
 };
+
+/** Vagas de servidor incluídas em toda assinatura. Mais que isso, só com servidor adicional. */
+const BASE_SLOTS = 3;
 
 /** Link com anúncio da key grátis. Fixo no código: o painel não consegue ver nem alterar. */
 const FREE_KEY_URL = 'https://work.ink/3cAn/vantis-key';
@@ -30,6 +34,7 @@ const DEFAULT_SETTINGS = {
   freeKeyEnabled: true,
   freeKeyMinSeconds: 20, // tempo mínimo entre clicar e chegar no /key/claim
   prices: { monthly: 'R$ 14,90', semiannual: 'R$ 79,90', annual: 'R$ 149,90' },
+  extraPrices: { monthly: 'R$ 4,90', semiannual: 'R$ 24,90', annual: 'R$ 44,90' }, // por servidor adicional
   buyInfo: 'Entre no nosso servidor do Discord e abra um atendimento: a gente manda o Pix e, assim que o pagamento cair, entrega sua key.', // como comprar
   buyDiscordUrl: '', // convite do servidor de vendas/atendimento (discord.gg/…)
 };
@@ -74,7 +79,12 @@ function globalState() {
   const g = storage.getGuildState(GLOBAL);
   if (!g.keys) g.keys = [];
   if (!g.freeClaims) g.freeClaims = {};
-  g.settings = { ...DEFAULT_SETTINGS, ...(g.settings || {}), prices: { ...DEFAULT_SETTINGS.prices, ...(g.settings?.prices || {}) } };
+  g.settings = {
+    ...DEFAULT_SETTINGS,
+    ...(g.settings || {}),
+    prices: { ...DEFAULT_SETTINGS.prices, ...(g.settings?.prices || {}) },
+    extraPrices: { ...DEFAULT_SETTINGS.extraPrices, ...(g.settings?.extraPrices || {}) },
+  };
   delete g.settings.freeKeyUrl; // versões antigas guardavam o link aqui
   if (!g.settings.v || g.settings.v < 2) {
     g.settings.freeKeyEnabled = true; // versão anterior deixava desligada por padrão
@@ -105,6 +115,13 @@ function updateSettings(partial) {
       s.prices[k] = partial.prices[k].slice(0, 40);
     }
   }
+  if (partial.extraPrices && typeof partial.extraPrices === 'object') {
+    for (const k of ['monthly', 'semiannual', 'annual']) {
+      if (typeof partial.extraPrices[k] !== 'string') continue;
+      if (!/\d/.test(partial.extraPrices[k])) throw new Error('O preço do servidor adicional precisa ter um valor, por exemplo "R$ 4,90".');
+      s.extraPrices[k] = partial.extraPrices[k].slice(0, 40);
+    }
+  }
   if (typeof partial.buyInfo === 'string') s.buyInfo = partial.buyInfo.slice(0, 500);
   if (typeof partial.buyDiscordUrl === 'string') {
     const url = partial.buyDiscordUrl.trim();
@@ -132,7 +149,7 @@ const normalizeCode = (code) => String(code || '').trim().toUpperCase().replace(
 /** Gera keys novas. `days` só é usado no plano "custom". */
 function createKeys({ plan, days, quantity = 1, note = '', createdBy, ownerId = null, allowFree = false }) {
   if (!PLANS[plan] || (plan === 'free' && !allowFree)) throw new Error('Plano inválido');
-  const d = plan === 'custom' ? Number(days) : PLANS[plan].days;
+  const d = plan === 'custom' || plan === 'extra' ? Number(days) : PLANS[plan].days;
   if (!Number.isInteger(d) || d < 1 || d > 3650) throw new Error('Duração inválida (1 a 3650 dias)');
   const q = Math.max(1, Math.min(100, Math.floor(Number(quantity)) || 1));
   const g = globalState();
@@ -208,17 +225,91 @@ function userLicenses() {
 }
 const liveLic = (lic) => Boolean(lic && lic.expiresAt > Date.now());
 
-/** Quem cobre este servidor: um assinante ativo que é dono ou administrador dele. */
+/** Quantas vagas de servidor a conta tem agora (3 do plano + servidores adicionais em dia). */
+function capacity(lic) {
+  if (!liveLic(lic)) return 0;
+  return BASE_SLOTS + (lic.extras || []).filter((x) => x.expiresAt > Date.now()).length;
+}
+
+/** Servidores que ocupam vaga (na ordem em que foram escolhidos; os que passarem da capacidade ficam de fora). */
+function coveredServers(lic) {
+  return (lic?.servers || []).slice(0, capacity(lic));
+}
+
+const isAdminOf = (guild, uid) => {
+  if (guild.ownerId === uid) return true;
+  const m = guild.members?.cache?.get(uid);
+  return Boolean(m && m.permissions?.has?.('Administrator'));
+};
+
+/**
+ * Quem cobre este servidor: um assinante ativo que ainda é dono ou admin dele.
+ * Servidores do assinante entram SOZINHOS nas vagas livres (sem clicar em nada),
+ * menos os que ele liberou de propósito.
+ */
 function coveringSubscriber(guild) {
   if (!guild?.id) return null;
-  const members = guild.members?.cache;
-  for (const [uid, lic] of Object.entries(userLicenses())) {
-    if (!liveLic(lic)) continue;
-    if (guild.ownerId === uid) return uid;
-    const m = members?.get(uid);
-    if (m && m.permissions?.has?.('Administrator')) return uid;
+  const all = Object.entries(userLicenses());
+  for (const [uid, lic] of all) {
+    if (coveredServers(lic).includes(guild.id) && isAdminOf(guild, uid)) return uid;
+  }
+  if (isOwnerGuild(guild)) return null;
+  for (const [uid, lic] of all) {
+    if (!liveLic(lic) || !isAdminOf(guild, uid) || (lic.released || []).includes(guild.id)) continue;
+    if (claimSlot(lic, guild.id)) return uid;
   }
   return null;
+}
+
+/** Põe o servidor numa vaga livre da conta. Devolve false se não houver vaga. */
+function claimSlot(lic, guildId) {
+  // tira da lista quem já não cabe ou foi para trás (mantém a ordem de quem já estava)
+  lic.servers = coveredServers(lic).filter((id) => id !== guildId);
+  if (lic.servers.length >= capacity(lic)) return false;
+  lic.servers.push(guildId);
+  saveGlobal();
+  return true;
+}
+
+/** Preenche as vagas livres da conta com os servidores (do bot) em que a pessoa é dona ou admin. */
+function fillSlots(userId, guilds) {
+  const lic = userLicenses()[userId];
+  if (!liveLic(lic)) return;
+  const list = [...guilds].sort((a, b) => (a.joinedTimestamp || 0) - (b.joinedTimestamp || 0));
+  for (const guild of list) {
+    if (coveredServers(lic).length >= capacity(lic)) break;
+    if (coveredServers(lic).includes(guild.id) || (lic.released || []).includes(guild.id)) continue;
+    if (isOwnerGuild(guild) || !isAdminOf(guild, userId)) continue;
+    if (coveringSubscriber(guild)) continue; // já protegido por outra pessoa
+    claimSlot(lic, guild.id);
+  }
+}
+
+/** Usa uma vaga da conta para proteger este servidor. */
+function assignServer(userId, guild) {
+  const lic = userLicenses()[userId];
+  if (!liveLic(lic)) throw new Error('Sua conta não tem plano ativo.');
+  if (isOwnerGuild(guild)) throw new Error('Este servidor já é liberado pelo dono do bot; não gaste uma vaga.');
+  if (!isAdminOf(guild, userId)) throw new Error('Você precisa ser dono ou administrador do servidor.');
+  lic.released = (lic.released || []).filter((id) => id !== guild.id);
+  if (coveredServers(lic).includes(guild.id)) { saveGlobal(); return lic; }
+  if (!claimSlot(lic, guild.id)) {
+    saveGlobal();
+    const cap = capacity(lic);
+    throw Object.assign(new Error(`Suas ${cap} vagas já estão em uso. Libere a vaga de outro servidor ou compre um servidor adicional.`), { code: 'NO_SLOT' });
+  }
+  return lic;
+}
+
+/** Libera a vaga de um servidor (ele deixa de ser protegido por esta conta). */
+function releaseServer(userId, guildId) {
+  const lic = userLicenses()[userId];
+  if (!lic?.servers?.includes(guildId)) return false;
+  lic.servers = lic.servers.filter((id) => id !== guildId);
+  // liberado de propósito: não volta sozinho para a vaga
+  lic.released = [...new Set([...(lic.released || []), guildId])].slice(-100);
+  saveGlobal();
+  return true;
 }
 
 /** O bot pode funcionar neste servidor? Aceita o objeto do servidor ou só o ID. */
@@ -244,7 +335,11 @@ function describe(lic) {
 function status(guild) {
   if (isOwnerGuild(guild)) return { active: true, owner: true, via: 'owner', plan: 'owner', label: 'Servidor do dono do bot', expiresAt: null };
   const sub = coveringSubscriber(guild);
-  if (sub) return { active: true, owner: false, via: 'account', subscriberId: sub, ...describe(userLicenses()[sub]) };
+  if (sub) {
+    // Outros admins do servidor veem que está coberto, mas nunca a key de quem pagou.
+    const d = describe(userLicenses()[sub]);
+    return { active: true, owner: false, via: 'account', subscriberId: sub, ...d, history: d.history.map(({ code, ...h }) => h) };
+  }
   const lic = storage.getGuildState(guild.id).license;
   if (liveLic(lic)) return { active: true, owner: false, via: 'server', ...describe(lic) };
   return { active: false, owner: false, via: null, ...describe(lic) };
@@ -254,7 +349,17 @@ function status(guild) {
 function userStatus(userId) {
   if (isBotOwner(userId)) return { active: true, owner: true, plan: 'owner', label: 'Dono do bot', expiresAt: null, history: [] };
   const lic = userLicenses()[userId];
-  return { active: liveLic(lic), owner: false, ...describe(lic) };
+  const extrasLive = (lic?.extras || []).filter((x) => x.expiresAt > Date.now());
+  return {
+    active: liveLic(lic),
+    owner: false,
+    ...describe(lic),
+    slots: capacity(lic),
+    baseSlots: BASE_SLOTS,
+    extras: extrasLive.map((x) => ({ expiresAt: x.expiresAt })),
+    servers: coveredServers(lic),
+    keyCode: liveLic(lic) && lic.plan !== 'free' ? lic.keyCode || null : null,
+  };
 }
 
 /** Soma dias a uma licença (conta ou servidor). Plano grátis não soma: vale 24h a partir de agora. */
@@ -264,6 +369,11 @@ function nextLicense(cur, { plan, days, byId, code = null }) {
   const base = live ? cur.expiresAt : now;
   const keepPaid = live && cur.plan !== 'free';
   return {
+    servers: cur?.servers || [],
+    released: cur?.released || [],
+    extras: cur?.extras || [],
+    // UMA key paga por conta: renovar soma tempo nessa mesma key.
+    keyCode: keepPaid && cur.keyCode ? cur.keyCode : plan === 'free' ? null : code || genCode(),
     plan: keepPaid && plan === 'free' ? cur.plan : plan,
     expiresAt: plan === 'free' ? Math.max(now + days * DAY, live ? cur.expiresAt : 0) : base + days * DAY,
     since: live ? cur.since : now,
@@ -322,11 +432,37 @@ function redeemOnce(guild, rawCode, userId) {
     const mine = userLicenses()[userId];
     if (liveLic(mine) && mine.plan !== 'free') throw Object.assign(new Error('Sua conta já tem plano pago ativo; a key grátis não é necessária.'), { noPenalty: true });
   }
+  if (key.plan === 'extra' && !liveLic(userLicenses()[userId])) {
+    throw Object.assign(new Error('Servidor adicional só pode ser ativado em conta com plano ativo. Ative um plano primeiro.'), { noPenalty: true });
+  }
   key.redeemedAt = Date.now();
   key.redeemedGuild = guild?.id || null; // só para registro: a key vale para a conta
   key.redeemedBy = userId;
   saveGlobal();
-  return applyUserDays(userId, { plan: key.plan, days: key.days, byId: userId, code });
+  const lic = key.plan === 'extra'
+    ? addExtraSlot(userId, key.days, userId, code)
+    : applyUserDays(userId, { plan: key.plan, days: key.days, byId: userId, code });
+  if (key.plan !== 'extra' && lic.keyCode !== code) key.mergedInto = lic.keyCode; // renovação: somou na key da conta
+  // Ativou dentro de um servidor: ele já ocupa a primeira vaga livre.
+  if (guild) {
+    try {
+      assignServer(userId, guild);
+    } catch {
+      /* sem vaga ou servidor do dono: a pessoa escolhe depois */
+    }
+  }
+  return lic;
+}
+
+/** +1 servidor adicional na conta por `days` dias. */
+function addExtraSlot(userId, days, byId, code = null) {
+  const lic = userLicenses()[userId];
+  if (!liveLic(lic)) throw new Error('A conta precisa ter plano ativo.');
+  lic.extras = (lic.extras || []).filter((x) => x.expiresAt > Date.now());
+  lic.extras.push({ expiresAt: Date.now() + Number(days) * DAY, boughtAt: Date.now() });
+  lic.history = [{ at: Date.now(), plan: 'extra', days: Number(days), byId: byId || null, code }, ...(lic.history || [])].slice(0, 30);
+  saveGlobal();
+  return lic;
 }
 
 /** Dono do bot: dá dias direto a um servidor (sem key). */
@@ -370,7 +506,7 @@ function cancelUser(userId, byId) {
 /** Assinantes (contas) para a aba Pagamento. */
 function subscribers() {
   return Object.entries(userLicenses())
-    .map(([userId, lic]) => ({ userId, active: liveLic(lic), ...describe(lic) }))
+    .map(([userId, lic]) => ({ userId, active: liveLic(lic), ...describe(lic), slots: capacity(lic), used: coveredServers(lic).length }))
     .sort((a, b) => Number(b.active) - Number(a.active) || (b.expiresAt || 0) - (a.expiresAt || 0));
 }
 
@@ -478,5 +614,10 @@ module.exports = {
   subscribers,
   userDueNotices,
   coveringSubscriber,
+  assignServer,
+  releaseServer,
+  fillSlots,
+  addExtraSlot,
+  BASE_SLOTS,
   normalizeCode,
 };

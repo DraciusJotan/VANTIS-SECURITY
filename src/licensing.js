@@ -35,9 +35,14 @@ const DEFAULT_SETTINGS = {
 };
 
 const list = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
-const ownerIds = new Set(list(process.env.BOT_OWNER_IDS));
+// Donos do bot, fixos pelo ID do Discord (o ID nunca muda; o nome de usuário pode mudar e ser reaproveitado).
+//   681164190756503582 — j9sncgoat
+//   342857260948652032 — xgonh
+const DEFAULT_OWNER_IDS = ['681164190756503582', '342857260948652032'];
+const ownerIds = new Set([...DEFAULT_OWNER_IDS, ...list(process.env.BOT_OWNER_IDS)]);
 // Donos também por nome de usuário do Discord (o ID é descoberto sozinho quando o bot vê a pessoa).
-const ownerUsernames = new Set(list(process.env.BOT_OWNER_USERNAMES || 'j9sncgoat,xgonh').map((u) => u.toLowerCase()));
+// Reconhecer dono pelo nome de usuário fica DESLIGADO por padrão (nomes podem ser trocados e registrados por outra pessoa).
+const ownerUsernames = new Set(list(process.env.BOT_OWNER_USERNAMES).map((u) => u.toLowerCase()));
 
 function setOwners(ids) {
   for (const id of ids) if (id) ownerIds.add(id);

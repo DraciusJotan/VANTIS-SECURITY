@@ -47,6 +47,7 @@ function licenseRequiredEmbed(guild) {
       ui.field('Como ativar', `${dashboardUrl ? `Abra o [painel](${dashboardUrl}), escolha o servidor e ative sua key.` : 'Ative sua key no painel.'}${s.freeKeyEnabled ? '\nQuer testar? Pegue uma **key grátis de 24h** no painel.' : ''}`, true),
     );
   if (s.buyInfo) e.addFields(ui.field('Como comprar', s.buyInfo));
+  e.addFields(ui.field('Termos', `${dashboardUrl ? `Ao comprar ou ativar uma key, você concorda com os [Termos de uso](${dashboardUrl}/termos).` : 'Ao comprar ou ativar uma key, você concorda com os Termos de uso.'}\n-# Vendas definitivas: não há reembolso.`));
   return e;
 }
 

@@ -20,6 +20,7 @@ const { CONFIG_SPEC } = require('../config');
 const { INCIDENT_INFO } = require('../incidents');
 const { botHealth } = require('../commands');
 const { BOT_NAME, errMsg } = require('../util');
+const { termsHtml } = require('./terms');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const STATIC = {
@@ -515,7 +516,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       `<p class="sub">Copie a key abaixo e ative no painel, na aba <strong>Assinatura</strong> do servidor. Ela vale 24h a partir de agora e é pessoal.</p>
 <div class="key-box">${esc(key.code)}</div>
 <a class="btn block" href="/#/ativar/${encodeURIComponent(key.code)}">Ativar no painel</a>
-<p class="privacy-hint">Uma key grátis por conta a cada 24h. Para não depender disso, assine um plano.</p>`,
+<p class="privacy-hint">Uma key grátis por conta a cada 24h. Para não depender disso, assine um plano. Ao ativar, você concorda com os <a href="/termos">Termos de uso</a>.</p>`,
     );
   }
 
@@ -532,6 +533,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       if (req.method === 'GET' && url.pathname === '/callback') return await callback(req, res, url);
       if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, ready: client.isReady() });
       if (req.method === 'GET' && url.pathname === '/key/claim') return claimPage(req, res);
+      if (req.method === 'GET' && url.pathname === '/termos') return send(res, 200, termsHtml(), 'text/html; charset=utf-8');
 
       if (url.pathname === '/logout' && req.method === 'POST') {
         const id = parseCookies(req).vs_session;

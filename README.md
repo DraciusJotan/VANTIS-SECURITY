@@ -138,7 +138,7 @@ O bot inteiro funciona por **assinatura por servidor**, ativada com uma **key** 
 | Semestral | 180 dias | idem |
 | Anual | 365 dias | idem |
 
-Keys pagas **somam** ao tempo que ainda resta. O bot avisa o dono do servidor 3 dias e 1 dia antes de vencer, e quando vence.
+Keys pagas **somam** ao tempo que ainda resta. **Não há reembolso**: os [Termos de uso](https://vantis-security.onrender.com/termos) ficam em `/termos` (arquivo `src/dashboard/terms.js`), com link na aba Assinatura e na mensagem de compra do bot. O bot avisa o dono do servidor 3 dias e 1 dia antes de vencer, e quando vence.
 
 **Aba Pagamento** (só para os donos do bot e para quem cuida das vendas):
 - gerar keys (plano, quantidade e uma anotação, como "Pix do João");
@@ -146,7 +146,7 @@ Keys pagas **somam** ao tempo que ainda resta. O bot avisa o dono do servidor 3 
 - ver todos os servidores, dar dias ou encerrar a assinatura de qualquer um;
 - configurar preços, o texto "como comprar" e a key grátis.
 
-Os donos do bot são os usuários `j9sncgoat` e `xgonh` (e quem é dono do app no Developer Portal). Para trocar ou incluir pessoas, defina `BOT_OWNER_USERNAMES` (usuários) ou `BOT_OWNER_IDS` (IDs), separados por vírgula. Servidores em que o dono do bot é **dono ou administrador** funcionam sem key. Para dar acesso só à aba **Pagamento**, sem liberar servidores, use `PAYMENT_MANAGER_USERNAMES`.
+Os donos do bot são fixos pelo **ID do Discord** em `src/licensing.js` (`681164190756503582` e `342857260948652032`). O ID nunca muda, ao contrário do nome de usuário. Para incluir mais alguém, adicione IDs em `BOT_OWNER_IDS`, separados por vírgula. Servidores em que um dono do bot é **dono ou administrador** funcionam sem key. Para dar acesso só à aba **Pagamento**, sem liberar servidores, use `PAYMENT_MANAGER_IDS`.
 
 **Key grátis com link de anúncio (work.ink, Linkvertise…):**
 1. O link com anúncio é fixo no código (`https://work.ink/3cAn/vantis-key`, em `src/licensing.js`). No work.ink, o **destino** dele precisa ser `https://vantis-security.onrender.com/key/claim`.

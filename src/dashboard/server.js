@@ -270,7 +270,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         botName: BOT_NAME,
         botAvatar: client.user.displayAvatarURL({ size: 128 }),
         inviteUrl: `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=8`,
-        isOwner: licensing.isBotOwner(session.user.id, session.user.username),
+        isOwner: licensing.canManagePayments(session.user.id, session.user.username), // mostra a aba Pagamento
       });
     }
 
@@ -405,9 +405,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return fail(res, 404, 'Rota não encontrada');
   }
 
-  // ------------------------------------------------------------------ painel do dono do bot
+  // ------------------------------------------------------------------ aba Pagamento (donos e quem cuida das vendas)
   async function ownerApi(req, res, rest, session) {
-    if (!licensing.isBotOwner(session.user.id, session.user.username)) return fail(res, 403, 'Só o dono do bot pode acessar esta área.');
+    if (!licensing.canManagePayments(session.user.id, session.user.username)) return fail(res, 403, 'Você não tem acesso à área de pagamento.');
     const method = req.method;
     const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req);
 

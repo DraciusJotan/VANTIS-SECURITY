@@ -134,29 +134,29 @@ O bot inteiro funciona por **assinatura por servidor**, ativada com uma **key** 
 | Plano | Duração | Como o cliente consegue |
 |---|---|---|
 | Grátis | 24h | Botão **Pegar key grátis** → link com anúncio → volta com a key. Uma por conta a cada 24h, só em servidor sem plano pago |
-| Mensal | 30 dias | Compra com você; você gera a key no painel do dono |
+| Mensal | 30 dias | Compra com você; você gera a key na aba Pagamento |
 | Semestral | 180 dias | idem |
 | Anual | 365 dias | idem |
 
 Keys pagas **somam** ao tempo que ainda resta. O bot avisa o dono do servidor 3 dias e 1 dia antes de vencer, e quando vence.
 
-**Painel do dono** (aba **Dono**, só para você):
+**Aba Pagamento** (só para os donos do bot e para quem cuida das vendas):
 - gerar keys (plano, quantidade e uma anotação, como "Pix do João");
 - ver e cancelar keys não usadas;
 - ver todos os servidores, dar dias ou encerrar a assinatura de qualquer um;
 - configurar preços, o texto "como comprar" e a key grátis.
 
-O dono do bot é o usuário `j9sncgoat` (e quem é dono do app no Developer Portal). Para trocar ou incluir pessoas, defina `BOT_OWNER_USERNAMES` (usuários) ou `BOT_OWNER_IDS` (IDs), separados por vírgula. Servidores em que o dono do bot é **dono ou administrador** funcionam sem key.
+O dono do bot é o usuário `j9sncgoat` (e quem é dono do app no Developer Portal). Para trocar ou incluir pessoas, defina `BOT_OWNER_USERNAMES` (usuários) ou `BOT_OWNER_IDS` (IDs), separados por vírgula. Servidores em que o dono do bot é **dono ou administrador** funcionam sem key. Quem cuida das vendas (por padrão `xgonh`; para mudar, defina `PAYMENT_MANAGER_USERNAMES`) também acessa a aba **Pagamento**, mas os servidores dessas pessoas não ficam liberados sem key.
 
 **Key grátis com link de anúncio (work.ink, Linkvertise…):**
 1. Crie um link no encurtador cujo **destino** seja `https://SEU-ENDERECO.onrender.com/key/claim`.
-2. No painel do dono, cole esse link, ligue **Key grátis de 24h** e salve.
+2. Na aba **Pagamento**, cole esse link, ligue **Key grátis de 24h** e salve.
 3. O bot só entrega a key para quem começou pelo botão no painel, está logado com o Discord e ficou o tempo mínimo configurado no anúncio. Ainda assim, alguém determinado consegue pular o anúncio: o limite de uma key por conta a cada 24h é o que segura o abuso.
 
 **Venda pelo Discord:**
-1. No painel do dono, cole o **convite do servidor de vendas** (um convite que não expira).
+1. Na aba **Pagamento**, cole o **convite do servidor de vendas** (um convite que não expira).
 2. O cliente sem assinatura vê o botão **Comprar pelo Discord**, no painel e nas mensagens do bot, e cai no servidor de vocês.
-3. Lá, vocês atendem, mandam o Pix e, quando o pagamento cair, geram a key no painel do dono e entregam ao cliente.
+3. Lá, vocês atendem, mandam o Pix e, quando o pagamento cair, geram a key na aba Pagamento e entregam ao cliente.
 
 Não tem taxa nem integração com banco.
 

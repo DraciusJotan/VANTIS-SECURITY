@@ -54,6 +54,17 @@ function isBotOwner(userId, username) {
 const owners = () => [...ownerIds];
 const ownerNames = () => [...ownerUsernames];
 
+// Quem pode mexer na aba Pagamento (keys, dias, preços) sem ser dono do bot.
+// Diferente do dono, os servidores dessas pessoas NÃO ficam liberados sem key.
+const paymentUsernames = new Set(list(process.env.PAYMENT_MANAGER_USERNAMES || 'xgonh').map((u) => u.toLowerCase()));
+const paymentIds = new Set(list(process.env.PAYMENT_MANAGER_IDS));
+
+/** Pode acessar a aba Pagamento? Donos do bot sempre podem. */
+function canManagePayments(userId, username) {
+  if (isBotOwner(userId, username)) return true;
+  return paymentIds.has(userId) || Boolean(username && paymentUsernames.has(String(username).toLowerCase()));
+}
+
 function globalState() {
   const g = storage.getGuildState(GLOBAL);
   if (!g.keys) g.keys = [];
@@ -313,6 +324,7 @@ module.exports = {
   isBotOwner,
   owners,
   ownerNames,
+  canManagePayments,
   settings,
   updateSettings,
   createKeys,

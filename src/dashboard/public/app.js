@@ -163,7 +163,7 @@
     const inGuild = Boolean(S.data);
     const crit = inGuild && S.data.incidents ? S.data.incidents.filter((i) => i.severity === 'critical' && i.at > Date.now() - 86_400_000).length : 0;
     const tabs = inGuild && S.data.locked ? TABS.filter(([id]) => id === 'license') : TABS;
-    const ownerLink = S.me.isOwner ? el('a', { href: '#/dono', class: S.ownerView ? 'active' : '' }, 'Dono') : null;
+    const ownerLink = S.me.isOwner ? el('a', { href: '#/pagamento', class: S.ownerView ? 'active' : '' }, 'Pagamento') : null;
     const nav = inGuild
       ? el('nav', { class: 'topnav', 'aria-label': 'Seções' },
           tabs.map(([id, label]) => el('a', {
@@ -556,10 +556,10 @@
 
   const PLAN_LABEL = { free: 'Grátis (24h)', monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual', custom: 'Personalizado' };
 
-  // ---------------------------------------------------------------- painel do dono
+  // ---------------------------------------------------------------- aba Pagamento
   async function openOwner() {
     S.data = null; S.guildId = null;
-    mount(loading('Carregando painel do dono…'));
+    mount(loading('Carregando pagamento…'));
     try {
       S.owner = await api('GET', '/api/owner');
     } catch (e) {
@@ -633,7 +633,7 @@
     }));
 
     return [topbar(), el('main', { class: 'page', id: 'main' },
-      pageHead('Painel do dono', 'Gere keys para vender, acompanhe os servidores e configure a key grátis.'),
+      pageHead('Pagamento', 'Gere keys para vender, acompanhe as assinaturas dos servidores e configure preços, venda e key grátis.'),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e a quantidade. "Personalizado" usa o campo de dias.')), el('div', { class: 'set-body wide' }, gen, out)),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Keys'), el('p', {}, 'Todas as keys geradas. Keys não usadas podem ser canceladas.')), el('div', { class: 'set-body wide' }, keysTable())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Servidores'), el('p', {}, 'Todos os servidores em que o bot está, com a situação da assinatura.')), el('div', { class: 'set-body wide' }, guildRows)),
@@ -914,7 +914,7 @@
       sessionStorage.setItem('vs_pending_key', decodeURIComponent(act[1]));
       history.replaceState(null, '', '#/');
     }
-    if (location.hash.startsWith('#/dono') && S.me.isOwner) { S.ownerView = true; return openOwner(); }
+    if ((location.hash.startsWith('#/pagamento') || location.hash.startsWith('#/dono')) && S.me.isOwner) { S.ownerView = true; return openOwner(); }
     S.ownerView = false;
     if (m) return openGuild(m[1], m[2] || 'overview');
     clearTimeout(S.poll);

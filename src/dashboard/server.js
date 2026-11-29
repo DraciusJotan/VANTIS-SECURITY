@@ -152,6 +152,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return {
       prices: st.prices,
       buyInfo: st.buyInfo,
+      buyDiscordUrl: st.buyDiscordUrl,
       freeKeyEnabled: Boolean(st.freeKeyEnabled && st.freeKeyUrl),
       freeKeyAvailableAt: session ? licensing.freeKeyAvailableAt(session.user.id) : 0,
     };

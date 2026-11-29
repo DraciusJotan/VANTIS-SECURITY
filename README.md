@@ -153,7 +153,12 @@ O dono do bot é o usuário `j9sncgoat` (e quem é dono do app no Developer Port
 2. No painel do dono, cole esse link, ligue **Key grátis de 24h** e salve.
 3. O bot só entrega a key para quem começou pelo botão no painel, está logado com o Discord e ficou o tempo mínimo configurado no anúncio. Ainda assim, alguém determinado consegue pular o anúncio: o limite de uma key por conta a cada 24h é o que segura o abuso.
 
-**Venda:** o modo sem custo é receber por Pix e gerar a key no painel do dono. Pagamento automático (Mercado Pago, Stripe) pode ser ligado depois; esses serviços cobram só uma taxa por venda.
+**Venda pelo Discord:**
+1. No painel do dono, cole o **convite do servidor de vendas** (um convite que não expira).
+2. O cliente sem assinatura vê o botão **Comprar pelo Discord**, no painel e nas mensagens do bot, e cai no servidor de vocês.
+3. Lá, vocês atendem, mandam o Pix e, quando o pagamento cair, geram a key no painel do dono e entregam ao cliente.
+
+Não tem taxa nem integração com banco.
 
 ## Dados
 - **No seu PC** (sem `DATABASE_URL`): ficam na pasta `data/`, em JSON. Essa pasta está no `.gitignore`.

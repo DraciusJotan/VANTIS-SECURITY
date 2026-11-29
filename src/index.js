@@ -125,11 +125,13 @@ async function sendLicenseNotices(guild) {
     .setTitle(title)
     .setDescription(body)
     .addFields(ui.field('Como renovar', `Ative uma key nova no painel${dashboardUrl() ? `: ${dashboardUrl()}` : ''}\n-# Keys de 30, 180 e 365 dias somam ao tempo que ainda resta.`));
+  const { licenseButtons } = require('./commands');
+  const msg = { embeds: [embed], components: licenseButtons() };
   const owner = await guild.fetchOwner().catch(() => null);
-  await owner?.send({ embeds: [embed] }).catch(() => {});
+  await owner?.send(msg).catch(() => {});
   const logId = storage.getGuildState(guild.id).config.logChannelId;
   const ch = logId && (await guild.channels.fetch(logId).catch(() => null));
-  if (ch?.isTextBased()) await ch.send({ embeds: [embed] }).catch(() => {});
+  if (ch?.isTextBased()) await ch.send(msg).catch(() => {});
 }
 
 // ---------------------------------------------------------------------------

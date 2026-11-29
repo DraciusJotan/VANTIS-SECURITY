@@ -30,7 +30,8 @@ const DEFAULT_SETTINGS = {
   freeKeyUrl: DEFAULT_FREE_KEY_URL, // link do encurtador com anúncio; o destino dele deve ser <painel>/key/claim
   freeKeyMinSeconds: 20, // tempo mínimo entre clicar e chegar no /key/claim
   prices: { monthly: 'R$ 14,90', semiannual: 'R$ 79,90', annual: 'R$ 149,90' },
-  buyInfo: 'Fale com o dono do bot para comprar uma key.', // como comprar (Pix, Discord, site…)
+  buyInfo: 'Entre no nosso servidor do Discord e abra um atendimento: a gente manda o Pix e, assim que o pagamento cair, entrega sua key.', // como comprar
+  buyDiscordUrl: '', // convite do servidor de vendas/atendimento (discord.gg/…)
 };
 
 const list = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -92,6 +93,13 @@ function updateSettings(partial) {
     for (const k of ['monthly', 'semiannual', 'annual']) if (typeof partial.prices[k] === 'string') s.prices[k] = partial.prices[k].slice(0, 40);
   }
   if (typeof partial.buyInfo === 'string') s.buyInfo = partial.buyInfo.slice(0, 500);
+  if (typeof partial.buyDiscordUrl === 'string') {
+    const url = partial.buyDiscordUrl.trim();
+    if (url && !/^https:\/\/(discord\.gg|(www\.)?discord\.com\/invite|discordapp\.com\/invite)\/[\w-]+\/?$/i.test(url)) {
+      throw new Error('O link de compra precisa ser um convite do Discord (https://discord.gg/...)');
+    }
+    s.buyDiscordUrl = url;
+  }
   saveGlobal();
   return s;
 }

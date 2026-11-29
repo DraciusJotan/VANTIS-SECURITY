@@ -525,7 +525,12 @@
           el('div', { class: 'stat' }, el('b', {}, prices.monthly || '—'), el('span', {}, 'Mensal · 30 dias')),
           el('div', { class: 'stat' }, el('b', {}, prices.semiannual || '—'), el('span', {}, 'Semestral · 180 dias')),
           el('div', { class: 'stat' }, el('b', {}, prices.annual || '—'), el('span', {}, 'Anual · 365 dias'))),
-        sales.buyInfo ? el('div', { class: 'recs mt-16' }, el('h4', {}, 'Como comprar'), el('div', { class: 'muted' }, sales.buyInfo)) : null));
+        sales.buyInfo || sales.buyDiscordUrl
+          ? el('div', { class: 'recs mt-16' },
+              el('h4', {}, 'Como comprar'),
+              sales.buyInfo ? el('div', { class: 'muted' }, sales.buyInfo) : null,
+              sales.buyDiscordUrl ? el('a', { class: 'btn mt-16', href: sales.buyDiscordUrl, target: '_blank', rel: 'noopener' }, 'Comprar pelo Discord') : null)
+          : null));
 
     const history = (lic.history || []).length
       ? el('section', { class: 'set-card' },
@@ -590,10 +595,11 @@
     const pS = el('input', { id: 's-ps', value: s.prices.semiannual });
     const pA = el('input', { id: 's-pa', value: s.prices.annual });
     const buy = el('textarea', { id: 's-buy', maxlength: '500', rows: '3' }, s.buyInfo);
+    const buyUrl = el('input', { id: 's-buyurl', value: s.buyDiscordUrl || '', placeholder: 'https://discord.gg/seu-convite' });
     const settingsForm = el('form', { onsubmit: async (e) => {
       e.preventDefault();
       try {
-        await api('PATCH', '/api/owner/settings', { freeKeyEnabled: fFree.checked, freeKeyUrl: fUrl.value, freeKeyMinSeconds: Number(fMin.value), prices: { monthly: pM.value, semiannual: pS.value, annual: pA.value }, buyInfo: buy.value });
+        await api('PATCH', '/api/owner/settings', { freeKeyEnabled: fFree.checked, freeKeyUrl: fUrl.value, freeKeyMinSeconds: Number(fMin.value), prices: { monthly: pM.value, semiannual: pS.value, annual: pA.value }, buyInfo: buy.value, buyDiscordUrl: buyUrl.value });
         toast('Configurações de venda salvas.');
       } catch (err) { toast(err.message, 'error'); }
     } },
@@ -604,6 +610,8 @@
       el('label', { for: 's-pm' }, 'Preço mensal'), pM,
       el('label', { for: 's-ps' }, 'Preço semestral'), pS,
       el('label', { for: 's-pa' }, 'Preço anual'), pA,
+      el('label', { for: 's-buyurl' }, 'Convite do servidor de vendas (botão "Comprar pelo Discord")'), buyUrl,
+      el('div', { class: 'hint' }, 'Use um convite que não expira (Configurações do convite → Expira em: Nunca).'),
       el('label', { for: 's-buy' }, 'Como comprar (aparece para os clientes)'), buy,
       el('div', { class: 'form-actions' }, el('button', { class: 'btn', type: 'submit' }, 'Salvar')));
 

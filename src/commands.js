@@ -50,6 +50,15 @@ function licenseRequiredEmbed(guild) {
   return e;
 }
 
+/** Botões da mensagem de assinatura: comprar no Discord de vendas e abrir o painel. */
+function licenseButtons() {
+  const s = licensing.settings();
+  const buttons = [];
+  if (s.buyDiscordUrl) buttons.push(new ButtonBuilder().setLabel('Comprar pelo Discord').setStyle(ButtonStyle.Link).setURL(s.buyDiscordUrl));
+  if (dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Abrir painel').setStyle(ButtonStyle.Link).setURL(dashboardUrl));
+  return buttons.length ? [new ActionRowBuilder().addComponents(...buttons)] : [];
+}
+
 // ---------------------------------------------------------------------------
 // Definições
 // ---------------------------------------------------------------------------
@@ -549,7 +558,7 @@ async function handleCommand(interaction) {
 
   // Sem assinatura o bot fica parado. Só continuam: ver o status, abrir o painel e destrancar o servidor.
   const always = interaction.commandName === 'security' && ['status', 'painel', 'unlock'].includes(sub);
-  if (!always && !licensing.isActive(interaction.guild)) return reply(interaction, licenseRequiredEmbed(interaction.guild));
+  if (!always && !licensing.isActive(interaction.guild)) return reply(interaction, licenseRequiredEmbed(interaction.guild), { components: licenseButtons() });
 
   if (interaction.commandName === 'security') {
     if (sub === 'status') return securityStatus(interaction);
@@ -594,4 +603,4 @@ function welcomeEmbed(guild) {
     );
 }
 
-module.exports = { buildCommands, handleCommand, handleAutocomplete, botHealth, welcomeEmbed, setDashboardUrl, dashboardUrl: getDashboardUrl, fmtValue, licenseRequiredEmbed };
+module.exports = { buildCommands, handleCommand, handleAutocomplete, botHealth, welcomeEmbed, setDashboardUrl, dashboardUrl: getDashboardUrl, fmtValue, licenseRequiredEmbed, licenseButtons };

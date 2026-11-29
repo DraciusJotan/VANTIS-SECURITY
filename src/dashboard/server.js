@@ -45,6 +45,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   setInterval(() => {
     const now = Date.now();
     for (const [k, s] of sessions) if (s.expires < now) sessions.delete(k);
+    for (const [k, c] of checkpoints) if (now - c.at > 30 * 60_000) checkpoints.delete(k);
     for (const [k, t] of pendingStates) if (t < now) pendingStates.delete(k);
   }, 10 * 60_000).unref();
 
@@ -153,7 +154,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       prices: st.prices,
       buyInfo: st.buyInfo,
       buyDiscordUrl: st.buyDiscordUrl,
-      freeKeyEnabled: Boolean(st.freeKeyEnabled && st.freeKeyUrl),
+      freeKeyEnabled: Boolean(st.freeKeyEnabled),
       freeKeyAvailableAt: session ? licensing.freeKeyAvailableAt(session.user.id) : 0,
     };
   }
@@ -277,11 +278,11 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // POST /api/freekey/start — começa o passo do link com anúncio
     if (parts[1] === 'freekey' && parts[2] === 'start' && method === 'POST') {
       const st = licensing.settings();
-      if (!st.freeKeyEnabled || !st.freeKeyUrl) return fail(res, 400, 'A key grátis está desativada no momento.');
+      if (!st.freeKeyEnabled) return fail(res, 400, 'A key grátis está desativada no momento.');
       const next = licensing.freeKeyAvailableAt(session.user.id);
       if (Date.now() < next) return fail(res, 429, `Você já pegou uma key grátis. A próxima fica disponível em ${new Date(next).toLocaleString('pt-BR')}.`);
       checkpoints.set(session.id, { at: Date.now() });
-      return json(res, 200, { url: st.freeKeyUrl });
+      return json(res, 200, { url: licensing.freeKeyUrl() });
     }
 
     if (parts[1] === 'owner') return ownerApi(req, res, parts.slice(2), session);
@@ -426,7 +427,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         ...k,
         redeemedGuildName: k.redeemedGuild ? client.guilds.cache.get(k.redeemedGuild)?.name || null : null,
       }));
-      return json(res, 200, { guilds, keys, settings: licensing.settings(), plans: licensing.PLANS });
+      return json(res, 200, { guilds, keys, freeStats: licensing.freeKeyStats(), settings: licensing.settings(), plans: licensing.PLANS });
     }
 
     // POST /api/owner/keys — gera keys
@@ -452,6 +453,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
     // POST /api/owner/guilds/:id/grant {days}  |  POST /api/owner/guilds/:id/cancel
     if (rest[0] === 'guilds' && SNOWFLAKE.test(rest[1] || '') && method === 'POST') {
+      if (!client.guilds.cache.has(rest[1])) return fail(res, 404, 'O bot não está nesse servidor.');
       try {
         if (rest[2] === 'grant') licensing.grant(rest[1], body.days, session.user.id);
         else if (rest[2] === 'cancel') licensing.cancel(rest[1], session.user.id);

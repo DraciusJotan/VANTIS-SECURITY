@@ -589,7 +589,6 @@
 
     const s = o.settings;
     const fFree = el('input', { type: 'checkbox', checked: s.freeKeyEnabled });
-    const fUrl = el('input', { id: 's-url', value: s.freeKeyUrl, placeholder: 'https://work.ink/… ou https://link-target.net/…' });
     const fMin = el('input', { id: 's-min', type: 'number', min: '0', max: '600', value: s.freeKeyMinSeconds });
     const pM = el('input', { id: 's-pm', value: s.prices.monthly });
     const pS = el('input', { id: 's-ps', value: s.prices.semiannual });
@@ -599,13 +598,11 @@
     const settingsForm = el('form', { onsubmit: async (e) => {
       e.preventDefault();
       try {
-        await api('PATCH', '/api/owner/settings', { freeKeyEnabled: fFree.checked, freeKeyUrl: fUrl.value, freeKeyMinSeconds: Number(fMin.value), prices: { monthly: pM.value, semiannual: pS.value, annual: pA.value }, buyInfo: buy.value, buyDiscordUrl: buyUrl.value });
+        await api('PATCH', '/api/owner/settings', { freeKeyEnabled: fFree.checked, freeKeyMinSeconds: Number(fMin.value), prices: { monthly: pM.value, semiannual: pS.value, annual: pA.value }, buyInfo: buy.value, buyDiscordUrl: buyUrl.value });
         toast('Configurações de venda salvas.');
       } catch (err) { toast(err.message, 'error'); }
     } },
       el('label', { class: 'check-row' }, fFree, el('span', {}, el('strong', {}, 'Key grátis de 24h ativada'), el('small', {}, 'Mostra o botão "Pegar key grátis" no painel dos clientes.'))),
-      el('label', { for: 's-url' }, 'Link com anúncio (work.ink, Linkvertise…)'), fUrl,
-      el('div', { class: 'hint' }, `No encurtador, configure o DESTINO do link como: ${location.origin}/key/claim`),
       el('label', { for: 's-min' }, 'Tempo mínimo no anúncio (segundos)'), fMin,
       el('label', { for: 's-pm' }, 'Preço mensal'), pM,
       el('label', { for: 's-ps' }, 'Preço semestral'), pS,

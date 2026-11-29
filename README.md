@@ -149,8 +149,8 @@ Keys pagas **somam** ao tempo que ainda resta. O bot avisa o dono do servidor 3 
 Os donos do bot são os usuários `j9sncgoat` e `xgonh` (e quem é dono do app no Developer Portal). Para trocar ou incluir pessoas, defina `BOT_OWNER_USERNAMES` (usuários) ou `BOT_OWNER_IDS` (IDs), separados por vírgula. Servidores em que o dono do bot é **dono ou administrador** funcionam sem key. Para dar acesso só à aba **Pagamento**, sem liberar servidores, use `PAYMENT_MANAGER_USERNAMES`.
 
 **Key grátis com link de anúncio (work.ink, Linkvertise…):**
-1. Crie um link no encurtador cujo **destino** seja `https://SEU-ENDERECO.onrender.com/key/claim`.
-2. Na aba **Pagamento**, cole esse link, ligue **Key grátis de 24h** e salve.
+1. O link com anúncio é fixo no código (`https://work.ink/3cAn/vantis-key`, em `src/licensing.js`). No work.ink, o **destino** dele precisa ser `https://vantis-security.onrender.com/key/claim`.
+2. A aba **Pagamento** só liga/desliga a key grátis e o tempo mínimo; o link não aparece nem pode ser trocado pelo painel.
 3. O bot só entrega a key para quem começou pelo botão no painel, está logado com o Discord e ficou o tempo mínimo configurado no anúncio. Ainda assim, alguém determinado consegue pular o anúncio: o limite de uma key por conta a cada 24h é o que segura o abuso.
 
 **Venda pelo Discord:**

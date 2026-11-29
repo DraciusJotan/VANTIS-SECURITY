@@ -24,10 +24,10 @@ const PLANS = {
   custom: { label: 'Personalizado', days: null },
 };
 
-const DEFAULT_FREE_KEY_URL = 'https://work.ink/3cAn/vantis-key';
+/** Link com anúncio da key grátis. Fixo no código: o painel não consegue ver nem alterar. */
+const FREE_KEY_URL = 'https://work.ink/3cAn/vantis-key';
 const DEFAULT_SETTINGS = {
   freeKeyEnabled: true,
-  freeKeyUrl: DEFAULT_FREE_KEY_URL, // link do encurtador com anúncio; o destino dele deve ser <painel>/key/claim
   freeKeyMinSeconds: 20, // tempo mínimo entre clicar e chegar no /key/claim
   prices: { monthly: 'R$ 14,90', semiannual: 'R$ 79,90', annual: 'R$ 149,90' },
   buyInfo: 'Entre no nosso servidor do Discord e abra um atendimento: a gente manda o Pix e, assim que o pagamento cair, entrega sua key.', // como comprar
@@ -70,13 +70,10 @@ function globalState() {
   if (!g.keys) g.keys = [];
   if (!g.freeClaims) g.freeClaims = {};
   g.settings = { ...DEFAULT_SETTINGS, ...(g.settings || {}), prices: { ...DEFAULT_SETTINGS.prices, ...(g.settings?.prices || {}) } };
-  if (!g.settings.v) {
-    // Versão anterior salvava a key grátis desligada e sem link: aplica o link padrão uma vez.
-    if (!g.settings.freeKeyUrl) {
-      g.settings.freeKeyUrl = DEFAULT_FREE_KEY_URL;
-      g.settings.freeKeyEnabled = true;
-    }
-    g.settings.v = 1;
+  delete g.settings.freeKeyUrl; // versões antigas guardavam o link aqui
+  if (!g.settings.v || g.settings.v < 2) {
+    g.settings.freeKeyEnabled = true; // versão anterior deixava desligada por padrão
+    g.settings.v = 2;
   }
   return g;
 }
@@ -90,11 +87,6 @@ function updateSettings(partial) {
   const g = globalState();
   const s = g.settings;
   if (typeof partial.freeKeyEnabled === 'boolean') s.freeKeyEnabled = partial.freeKeyEnabled;
-  if (typeof partial.freeKeyUrl === 'string') {
-    const url = partial.freeKeyUrl.trim();
-    if (url && !/^https:\/\/[^\s]+$/i.test(url)) throw new Error('O link da key grátis precisa começar com https://');
-    s.freeKeyUrl = url;
-  }
   if (partial.freeKeyMinSeconds !== undefined) {
     const n = Number(partial.freeKeyMinSeconds);
     if (!Number.isInteger(n) || n < 0 || n > 600) throw new Error('Tempo mínimo precisa ser entre 0 e 600 segundos');
@@ -128,11 +120,11 @@ function genCode() {
 const normalizeCode = (code) => String(code || '').trim().toUpperCase().replace(/\s+/g, '');
 
 /** Gera keys novas. `days` só é usado no plano "custom". */
-function createKeys({ plan, days, quantity = 1, note = '', createdBy, ownerId = null }) {
-  if (!PLANS[plan]) throw new Error('Plano inválido');
+function createKeys({ plan, days, quantity = 1, note = '', createdBy, ownerId = null, allowFree = false }) {
+  if (!PLANS[plan] || (plan === 'free' && !allowFree)) throw new Error('Plano inválido');
   const d = plan === 'custom' ? Number(days) : PLANS[plan].days;
   if (!Number.isInteger(d) || d < 1 || d > 3650) throw new Error('Duração inválida (1 a 3650 dias)');
-  const q = Math.max(1, Math.min(100, Number(quantity) || 1));
+  const q = Math.max(1, Math.min(100, Math.floor(Number(quantity)) || 1));
   const g = globalState();
   const used = new Set(g.keys.map((k) => k.code));
   const out = [];
@@ -152,9 +144,19 @@ function createKeys({ plan, days, quantity = 1, note = '', createdBy, ownerId = 
   return out;
 }
 
-function listKeys() {
-  return globalState().keys;
+/** Keys para a aba Pagamento. As grátis (geradas pelo link com anúncio) ficam de fora, só contadas. */
+function listKeys({ includeFree = false } = {}) {
+  const keys = globalState().keys;
+  return includeFree ? keys : keys.filter((k) => k.plan !== 'free');
 }
+
+function freeKeyStats() {
+  const keys = globalState().keys.filter((k) => k.plan === 'free');
+  const day = Date.now() - DAY;
+  return { last24h: keys.filter((k) => k.createdAt > day).length, redeemed: keys.filter((k) => k.redeemedAt).length, total: keys.length };
+}
+
+const freeKeyUrl = () => FREE_KEY_URL;
 
 function revokeKey(code) {
   const key = globalState().keys.find((k) => k.code === normalizeCode(code));
@@ -228,7 +230,29 @@ function applyDays(guildId, { plan, days, byId, code = null }) {
 }
 
 /** Ativa uma key num servidor. Devolve a licença ou lança um erro com mensagem amigável. */
+const failedRedeems = new Map(); // userId -> [timestamps]
+const REDEEM_WINDOW = 10 * 60_000;
+const REDEEM_MAX_FAILS = 8;
+
 function redeem(guild, rawCode, userId) {
+  const now = Date.now();
+  const fails = (failedRedeems.get(userId) || []).filter((t) => now - t < REDEEM_WINDOW);
+  if (fails.length >= REDEEM_MAX_FAILS) {
+    throw new Error('Muitas tentativas com key errada. Espere alguns minutos e tente de novo.');
+  }
+  try {
+    return redeemOnce(guild, rawCode, userId);
+  } catch (e) {
+    if (!e.noPenalty) {
+      fails.push(now);
+      failedRedeems.set(userId, fails);
+    }
+    throw e;
+  }
+}
+
+function redeemOnce(guild, rawCode, userId) {
+  if (isOwnerGuild(guild)) throw Object.assign(new Error('Este servidor já é liberado (é de um dono do bot); não gaste uma key aqui.'), { noPenalty: true });
   const code = normalizeCode(rawCode);
   if (!/^VNTS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) throw new Error('Formato de key inválido. Ela tem o formato VNTS-XXXX-XXXX-XXXX.');
   const g = globalState();
@@ -286,7 +310,7 @@ function claimFreeKey(userId) {
   g.freeClaims[userId] = Date.now();
   // limpa registros com mais de 2 dias
   for (const [id, at] of Object.entries(g.freeClaims)) if (Date.now() - at > 2 * DAY) delete g.freeClaims[id];
-  const [key] = createKeys({ plan: 'free', quantity: 1, createdBy: userId, ownerId: userId, note: 'Key grátis (link com anúncio)' });
+  const [key] = createKeys({ plan: 'free', quantity: 1, createdBy: userId, ownerId: userId, note: 'Key grátis (link com anúncio)', allowFree: true });
   return key;
 }
 
@@ -329,6 +353,8 @@ module.exports = {
   updateSettings,
   createKeys,
   listKeys,
+  freeKeyStats,
+  freeKeyUrl,
   revokeKey,
   isActive,
   status,

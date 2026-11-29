@@ -289,6 +289,7 @@ function cancel(guildId, byId) {
   const st = storage.getGuildState(guildId);
   if (!st.license) return null;
   st.license.expiresAt = Date.now();
+  st.license.notified = { d3: true, d1: true, expired: true }; // foi cancelado, não "expirou": sem aviso de vencimento
   st.license.history = [{ at: Date.now(), plan: 'cancel', days: 0, byId }, ...(st.license.history || [])].slice(0, 30);
   storage.saveGuildState(guildId);
   return st.license;

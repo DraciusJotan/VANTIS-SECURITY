@@ -67,6 +67,12 @@ const INCIDENT_INFO = {
     meaning: 'Uma pessoa baniu ou expulsou muitos membros em pouco tempo. Isso é típico de conta de staff comprometida.',
     next: ['Confira a lista de banidos em **Configurações → Banimentos** e desfaça os indevidos', 'Revise quem tem permissão de banir e expulsar'],
   },
+  auto_restore: {
+    emoji: '',
+    label: 'Restauração automática',
+    meaning: 'Depois de neutralizar o ataque, o bot tenta restaurar sozinho o último backup feito antes dele, para o servidor voltar ao normal sem ninguém precisar agir.',
+    next: ['Confira se canais, cargos e permissões voltaram como esperado', 'Se algo não ficou certo, restaure outro backup pelo painel'],
+  },
   self_attack: {
     emoji: '',
     label: 'Ataque contra o próprio VANTIS',

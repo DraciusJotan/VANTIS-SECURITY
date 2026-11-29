@@ -311,8 +311,18 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       return json(res, 200, await guildPayload(guild, session));
     }
 
+    // POST /api/guilds/:id/license/cancel — o próprio cliente cancela o plano (encerra agora, sem reembolso)
+    if (rest[0] === 'license' && rest[1] === 'cancel' && method === 'POST') {
+      const st = licensing.status(guild);
+      if (st.owner) return fail(res, 400, 'Este servidor é liberado pelo dono do bot; não há plano para cancelar.');
+      if (!st.active) return fail(res, 400, 'Este servidor não tem plano ativo.');
+      licensing.cancel(guild.id, by);
+      console.log(`[assinatura] ${session.user.username} cancelou o plano de ${guild.name}`);
+      return json(res, 200, { ok: true, license: licensing.status(guild) });
+    }
+
     // POST /api/guilds/:id/license  — ativa uma key
-    if (rest[0] === 'license' && method === 'POST') {
+    if (rest[0] === 'license' && !rest[1] && method === 'POST') {
       try {
         const lic = licensing.redeem(guild, body.code, by);
         console.log(`[assinatura] ${session.user.username} ativou ${licensing.PLANS[lic.plan]?.label || lic.plan} em ${guild.name}`);

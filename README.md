@@ -34,6 +34,8 @@ Quando identifica um ataque:
 
 O dono do servidor, o próprio bot e os usuários **confiáveis** são ignorados pelo anti-raid. **Bots nunca são isentos**, mesmo com Administrador: bots de raid costumam entrar assim.
 
+**Restauração automática:** depois de neutralizar um ataque, o bot espera o ataque parar e restaura sozinho o backup recomendado (o último feito antes do ataque). Antes, salva uma foto do estado atual para poder desfazer. Se o atacante continuar no servidor com permissão para causar estrago (por exemplo, com cargo acima do VANTIS), o bot espera ele sair e avisa; depois de 30 minutos, desiste e pede restauração manual. Dá para desligar em **Configuração → Proteção da estrutura**.
+
 **Atacante identificado:** por 30 minutos, tudo o que ele fizer é desfeito na hora (canais/cargos/webhooks criados são apagados, renomeações e mudanças no servidor são revertidas, mensagens são apagadas), e o bot tenta puni-lo de novo.
 
 **Durante o bloqueio:** além de negar o envio ao @everyone, o bot fecha liberações de envio dadas a cargos comuns dentro dos canais, bloqueia os canais criados durante o bloqueio e apaga mensagens de quem não é staff (inclusive bots com Administrador e webhooks, que ignoram permissões).
@@ -138,7 +140,7 @@ O bot inteiro funciona por **assinatura por servidor**, ativada com uma **key** 
 | Semestral | 180 dias | idem |
 | Anual | 365 dias | idem |
 
-Keys pagas **somam** ao tempo que ainda resta. **Não há reembolso**: os [Termos de uso](https://vantis-security.onrender.com/termos) ficam em `/termos` (arquivo `src/dashboard/terms.js`), com link na aba Assinatura e na mensagem de compra do bot. O bot avisa o dono do servidor 3 dias e 1 dia antes de vencer, e quando vence.
+Keys pagas **somam** ao tempo que ainda resta. O cliente pode **cancelar o plano** na aba Assinatura: a proteção para na hora e o tempo restante é perdido, sem reembolso. **Não há reembolso**: os [Termos de uso](https://vantis-security.onrender.com/termos) ficam em `/termos` (arquivo `src/dashboard/terms.js`), com link na aba Assinatura e na mensagem de compra do bot. O bot avisa o dono do servidor 3 dias e 1 dia antes de vencer, e quando vence.
 
 **Aba Pagamento** (só para os donos do bot e para quem cuida das vendas):
 - gerar keys (plano, quantidade e uma anotação, como "Pix do João");

@@ -5,6 +5,7 @@ const { getGuildState, saveGuildState } = require('./storage');
 const { report, addIncident } = require('./incidents');
 const lockdown = require('./lockdown');
 const licensing = require('./licensing');
+const autorestore = require('./autorestore');
 const { BOT_NAME, COLORS, runPool, errMsg } = require('./util');
 const ui = require('./ui');
 
@@ -48,8 +49,21 @@ function sweep() {
   for (const [k, t] of cooldowns) if (t < cutoff) cooldowns.delete(k);
 }
 
+const lastHostile = new Map(); // guildId -> momento da última ação de um atacante
+
 function init(c) {
   client = c;
+  autorestore.init({
+    botId: c.user.id,
+    lastHostileAt: (guild) => lastHostile.get(guild.id) || 0,
+    // Atacante "presente" = ainda está no servidor E ainda tem permissão para causar estrago.
+    // Quem teve os cargos removidos continua no servidor, mas desarmado: não impede a restauração.
+    hostilesPresent: (guild) =>
+      activeHostileIds(guild).filter((id) => {
+        const m = guild.members.cache.get(id);
+        return Boolean(m && m.permissions?.any?.(P.Administrator | P.ManageChannels | P.ManageRoles | P.ManageGuild | P.ManageWebhooks | P.BanMembers | P.KickMembers));
+      }),
+  });
   setInterval(sweep, 5 * 60_000).unref();
 }
 
@@ -69,6 +83,7 @@ const HOSTILE_MS = 30 * 60_000;
 
 function markHostile(guild, userId, level = 'nuke') {
   if (!userId || isExempt(guild, userId)) return;
+  lastHostile.set(guild.id, Date.now());
   const key = `${guild.id}:${userId}`;
   const cur = hostiles.get(key);
   hostiles.set(key, { until: Date.now() + HOSTILE_MS, level: cur?.level === 'nuke' ? 'nuke' : level });
@@ -139,6 +154,12 @@ async function triggerEmergency(guild, { type, summary, details = [], executorId
 
   const [lockActions, containActions] = await Promise.all([lockTask, containTask]);
   actions.push(...lockActions, ...containActions);
+
+  // Ataque neutralizado: agenda a restauração automática do backup de antes do ataque.
+  if (getGuildState(guild.id).config.autoRestore) {
+    autorestore.schedule(guild, type);
+    actions.push('Restauração automática agendada: assim que o ataque parar, o servidor volta ao último backup de antes dele');
+  }
 
   // Evita uma enxurrada de alertas iguais durante o mesmo ataque.
   if (onCooldown(`emerg:${guild.id}:${type}`, 60_000)) {
@@ -674,6 +695,7 @@ async function handlePrune(guild, executorId, entry) {
 /** Ação de um atacante já identificado: desfaz na hora e tenta puni-lo de novo. */
 async function counterHostile(guild, executorId, entry) {
   const A = AuditLogEvent;
+  lastHostile.set(guild.id, Date.now());
   const level = isHostile(guild, executorId);
   const done = [];
   try {

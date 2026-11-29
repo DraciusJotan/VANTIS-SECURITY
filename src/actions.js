@@ -97,7 +97,7 @@ function setTrusted(guild, userId, trusted) {
 const restoring = new Set();
 
 /** Executa a restauração e registra o incidente. Uma por servidor por vez. */
-async function runRestore(guild, data, { removeExtras = false, byId, onProgress } = {}) {
+async function runRestore(guild, data, { removeExtras = false, byId, onProgress, auto = false } = {}) {
   if (restoring.has(guild.id)) return { busy: true };
   restoring.add(guild.id);
   try {
@@ -124,7 +124,9 @@ async function runRestore(guild, data, { removeExtras = false, byId, onProgress 
     await report(guild, {
       type: 'backup_restore',
       severity: result.errors.length ? 'medium' : 'low',
-      summary: `<@${byId}> restaurou o backup \`${data.id}\` (**${data.name}**).`,
+      summary: auto
+        ? `Restauração **automática** depois do ataque: o servidor voltou ao backup \`${data.id}\` (**${data.name}**), o último feito antes do ataque.`
+        : `<@${byId}> restaurou o backup \`${data.id}\` (**${data.name}**).`,
       executorId: byId,
       actions,
       details,

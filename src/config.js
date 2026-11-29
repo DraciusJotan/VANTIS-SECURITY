@@ -34,6 +34,8 @@ const DEFAULT_CONFIG = {
   executorAction: 'strip', // none | strip | kick | ban
   undoCreations: true,
   revertDangerousPerms: true,
+  autoRestore: true, // restaura sozinho o backup de antes do ataque, depois de neutralizá-lo
+  autoRestoreDelaySec: 45, // quanto tempo sem ações do atacante antes de restaurar (não aparece no painel)
   blockBotAdds: true,
   quarantineBots: true,
   webhookCreateLimit: 3,
@@ -114,6 +116,7 @@ const CONFIG_SPEC = {
       { opt: 'exclusao_cargos', key: 'roleDeleteLimit', type: 'int', min: 1, max: 100, label: 'Exclusões de cargo', help: 'Quantos cargos uma pessoa pode apagar dentro da janela.' },
       { opt: 'permissoes', key: 'permChangeLimit', type: 'int', min: 1, max: 100, label: 'Alterações de permissão', help: 'Quantas alterações de permissão uma pessoa pode fazer dentro da janela.' },
       { opt: 'banimentos', key: 'banKickLimit', type: 'int', min: 1, max: 100, label: 'Banimentos/expulsões', help: 'Quantos banimentos/expulsões uma pessoa pode fazer dentro da janela.' },
+      { opt: 'restaurar_auto', key: 'autoRestore', type: 'bool', label: 'Restaurar o servidor sozinho depois de um ataque', help: 'Depois de neutralizar um ataque, o bot espera ele parar e restaura o último backup feito antes do ataque (canais, cargos e permissões). Antes, salva uma foto do estado atual para poder desfazer.' },
       { opt: 'desfazer_criacoes', key: 'undoCreations', type: 'bool', label: 'Apagar canais/cargos criados pelo atacante', help: 'Apaga automaticamente os canais e cargos criados por quem passou do limite.' },
       { opt: 'reverter_permissoes', key: 'revertDangerousPerms', type: 'bool', label: 'Reverter permissões perigosas concedidas', help: 'Desfaz na hora quando alguém não confiável concede Administrador ou permissões críticas.' },
       { opt: 'quarentena_bots', key: 'quarantineBots', type: 'bool', label: 'Quarentena de bots novos', help: 'Bot que entra com Administrador ou outra permissão perigosa tem essas permissões retiradas do cargo dele. Bots de raid já chegam com Administrador. Para liberar um bot legítimo, adicione-o aos confiáveis antes de convidar.' },

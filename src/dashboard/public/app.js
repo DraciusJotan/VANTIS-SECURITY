@@ -485,7 +485,9 @@
         ? el('div', { class: 'signal-card' },
             el('h2', {}, `Assinatura ativa · ${lic.label}`),
             el('p', {}, `Válida até ${fmtDay(lic.expiresAt)} (${Math.max(1, Math.ceil((lic.expiresAt - Date.now()) / 86_400_000))} dia(s) restantes).`),
-            el('div', { class: 'signal-facts' }, el('span', {}, 'Ativar outra key soma o tempo dela ao que ainda resta.')))
+            el('div', { class: 'signal-facts' },
+              el('span', {}, 'Ativar outra key soma o tempo dela ao que ainda resta.'),
+              el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')))
         : el('div', { class: 'signal-card alert' },
             el('h2', {}, lic.expiresAt ? 'Assinatura expirada' : 'Este servidor não tem assinatura'),
             el('p', {}, 'Sem assinatura o VANTIS fica parado aqui: sem anti-raid, sem bloqueio automático, sem backups e sem painel. Ative uma key abaixo.'),
@@ -556,6 +558,22 @@
       lic.owner ? null : plans,
       history,
     ];
+  }
+
+  async function cancelPlan() {
+    const lic = S.data.license;
+    const ok = await confirmBox({
+      title: 'Cancelar o plano?',
+      text: `O plano **${lic.label}** termina **agora**, mesmo com tempo restante (até ${fmtDay(lic.expiresAt)}). A proteção do servidor para na hora e o tempo que sobrou é perdido. **Não há reembolso.** Para voltar, é preciso ativar uma nova key.`,
+      ok: 'Cancelar plano',
+    });
+    if (!ok) return;
+    try {
+      await api('POST', `/api/guilds/${S.guildId}/license/cancel`);
+      toast('Plano cancelado. A proteção deste servidor foi desligada.');
+      S.data = null;
+      await openGuild(S.guildId, 'license');
+    } catch (e) { toast(e.message, 'error'); }
   }
 
   const PLAN_LABEL = { free: 'Grátis (24h)', monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual', custom: 'Personalizado' };

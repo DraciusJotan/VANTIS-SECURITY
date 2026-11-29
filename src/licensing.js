@@ -37,7 +37,7 @@ const DEFAULT_SETTINGS = {
 const list = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
 const ownerIds = new Set(list(process.env.BOT_OWNER_IDS));
 // Donos também por nome de usuário do Discord (o ID é descoberto sozinho quando o bot vê a pessoa).
-const ownerUsernames = new Set(list(process.env.BOT_OWNER_USERNAMES || 'j9sncgoat').map((u) => u.toLowerCase()));
+const ownerUsernames = new Set(list(process.env.BOT_OWNER_USERNAMES || 'j9sncgoat,xgonh').map((u) => u.toLowerCase()));
 
 function setOwners(ids) {
   for (const id of ids) if (id) ownerIds.add(id);
@@ -56,7 +56,7 @@ const ownerNames = () => [...ownerUsernames];
 
 // Quem pode mexer na aba Pagamento (keys, dias, preços) sem ser dono do bot.
 // Diferente do dono, os servidores dessas pessoas NÃO ficam liberados sem key.
-const paymentUsernames = new Set(list(process.env.PAYMENT_MANAGER_USERNAMES || 'xgonh').map((u) => u.toLowerCase()));
+const paymentUsernames = new Set(list(process.env.PAYMENT_MANAGER_USERNAMES || '').map((u) => u.toLowerCase()));
 const paymentIds = new Set(list(process.env.PAYMENT_MANAGER_IDS));
 
 /** Pode acessar a aba Pagamento? Donos do bot sempre podem. */

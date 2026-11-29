@@ -146,7 +146,7 @@ Keys pagas **somam** ao tempo que ainda resta. O bot avisa o dono do servidor 3 
 - ver todos os servidores, dar dias ou encerrar a assinatura de qualquer um;
 - configurar preços, o texto "como comprar" e a key grátis.
 
-O dono do bot é o usuário `j9sncgoat` (e quem é dono do app no Developer Portal). Para trocar ou incluir pessoas, defina `BOT_OWNER_USERNAMES` (usuários) ou `BOT_OWNER_IDS` (IDs), separados por vírgula. Servidores em que o dono do bot é **dono ou administrador** funcionam sem key. Quem cuida das vendas (por padrão `xgonh`; para mudar, defina `PAYMENT_MANAGER_USERNAMES`) também acessa a aba **Pagamento**, mas os servidores dessas pessoas não ficam liberados sem key.
+Os donos do bot são os usuários `j9sncgoat` e `xgonh` (e quem é dono do app no Developer Portal). Para trocar ou incluir pessoas, defina `BOT_OWNER_USERNAMES` (usuários) ou `BOT_OWNER_IDS` (IDs), separados por vírgula. Servidores em que o dono do bot é **dono ou administrador** funcionam sem key. Para dar acesso só à aba **Pagamento**, sem liberar servidores, use `PAYMENT_MANAGER_USERNAMES`.
 
 **Key grátis com link de anúncio (work.ink, Linkvertise…):**
 1. Crie um link no encurtador cujo **destino** seja `https://SEU-ENDERECO.onrender.com/key/claim`.

@@ -15,6 +15,7 @@ const backup = require('../backup');
 const actions = require('../actions');
 const lockdown = require('../lockdown');
 const licensing = require('../licensing');
+const store = require('../store');
 const antiraid = require('../antiraid');
 const { CONFIG_SPEC } = require('../config');
 const { INCIDENT_INFO } = require('../incidents');
@@ -29,6 +30,8 @@ const STATIC = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/vantis-base.css': ['vantis-base.css', 'text/css; charset=utf-8'],
   '/vantis.webp': ['vantis.webp', 'image/webp'],
+  '/loja': ['store.html', 'text/html; charset=utf-8'],
+  '/store.js': ['store.js', 'text/javascript; charset=utf-8'],
 };
 const SESSION_TTL = 7 * 24 * 3_600_000;
 const SNOWFLAKE = /^\d{17,20}$/;
@@ -148,6 +151,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return out;
   }
 
+  const withSubscriberName = (st) => (st.subscriberId ? { ...st, subscriberName: client.users.cache.get(st.subscriberId)?.username || null } : st);
+
   /** O que o painel mostra sobre como comprar/pegar key. */
   function salesInfo(session) {
     const st = licensing.settings();
@@ -191,7 +196,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       recommendedBackupId: backup.bestBackup(guild.id)?.id || null,
       lastAttackAt: backup.lastAttackAt(guild.id),
       restoring: actions.isRestoring(guild.id),
-      license: licensing.status(guild),
+      license: withSubscriberName(licensing.status(guild)),
+      account: licensing.userStatus(session.user.id),
       sales: salesInfo(session),
       lastRestore: lastRestore.get(guild.id) || null,
       incidents: state.incidents.slice(0, 60).map((i) => ({
@@ -210,7 +216,10 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   }
 
   // ------------------------------------------------------------------ OAuth
-  function login(res) {
+  const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[\w\-/#?=&.]*$/.test(n) && n.length < 200 ? n : '/');
+
+  function login(res, reqUrl) {
+    const next = safeNext(reqUrl?.searchParams.get('next'));
     const state = crypto.randomBytes(16).toString('hex');
     pendingStates.set(state, Date.now() + 10 * 60_000);
     const url = new URL('https://discord.com/oauth2/authorize');
@@ -220,7 +229,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     url.searchParams.set('scope', 'identify');
     url.searchParams.set('state', state);
     url.searchParams.set('prompt', 'none');
-    redirect(res, url.toString(), [cookie('vs_state', state, 600)]);
+    redirect(res, url.toString(), [cookie('vs_state', state, 600), cookie('vs_next', encodeURIComponent(next), 600)]);
   }
 
   async function callback(req, res, url) {
@@ -250,7 +259,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       user: { id: me.id, username: me.username, globalName: me.global_name, avatarUrl: avatarUrl(me) },
       expires: Date.now() + SESSION_TTL,
     });
-    redirect(res, '/', [cookie('vs_session', sid, SESSION_TTL / 1000), cookie('vs_state', '', 0)]);
+    const next = safeNext(decodeURIComponent(parseCookies(req).vs_next || '/'));
+    redirect(res, next, [cookie('vs_session', sid, SESSION_TTL / 1000), cookie('vs_state', '', 0), cookie('vs_next', '', 0)]);
   }
 
   // ------------------------------------------------------------------ API
@@ -272,6 +282,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         botAvatar: client.user.displayAvatarURL({ size: 128 }),
         inviteUrl: `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=8`,
         isOwner: licensing.canManagePayments(session.user.id, session.user.username), // mostra a aba Pagamento
+        account: licensing.userStatus(session.user.id),
       });
     }
 
@@ -279,6 +290,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     if (parts[1] === 'freekey' && parts[2] === 'start' && method === 'POST') {
       const st = licensing.settings();
       if (!st.freeKeyEnabled) return fail(res, 400, 'A key grátis está desativada no momento.');
+      const acc = licensing.userStatus(session.user.id);
+      if (acc.owner || (acc.active && acc.plan !== 'free')) return fail(res, 400, 'Sua conta já tem plano ativo; a key grátis não é necessária.');
       const next = licensing.freeKeyAvailableAt(session.user.id);
       if (Date.now() < next) return fail(res, 429, `Você já pegou uma key grátis. A próxima fica disponível em ${new Date(next).toLocaleString('pt-BR')}.`);
       checkpoints.set(session.id, { at: Date.now() });
@@ -286,6 +299,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     }
 
     if (parts[1] === 'owner') return ownerApi(req, res, parts.slice(2), session);
+    if (parts[1] === 'store') return storeApi(req, res, url, parts.slice(2), session);
 
     if (parts[1] !== 'guilds' || !SNOWFLAKE.test(parts[2] || '')) return fail(res, 404, 'Rota não encontrada');
     const guild = client.guilds.cache.get(parts[2]);
@@ -303,7 +317,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         return json(res, 200, {
           locked: true,
           guild: { id: guild.id, name: guild.name, iconUrl: guild.iconURL({ size: 128 }), memberCount: guild.memberCount },
-          license: licensing.status(guild),
+          license: withSubscriberName(licensing.status(guild)),
+          account: licensing.userStatus(session.user.id),
           sales: salesInfo(session),
           lockdown: lockdown.isActive(guild.id),
         });
@@ -316,8 +331,13 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       const st = licensing.status(guild);
       if (st.owner) return fail(res, 400, 'Este servidor é liberado pelo dono do bot; não há plano para cancelar.');
       if (!st.active) return fail(res, 400, 'Este servidor não tem plano ativo.');
-      licensing.cancel(guild.id, by);
-      console.log(`[assinatura] ${session.user.username} cancelou o plano de ${guild.name}`);
+      if (st.via === 'account' && st.subscriberId !== by) {
+        const who = client.users.cache.get(st.subscriberId)?.username || st.subscriberId;
+        return fail(res, 403, `Este servidor está coberto pela assinatura de @${who}. Só essa pessoa pode cancelar.`);
+      }
+      if (st.via === 'account') licensing.cancelUser(by, by);
+      else licensing.cancel(guild.id, by);
+      console.log(`[assinatura] ${session.user.username} cancelou o plano (${st.via === 'account' ? 'conta' : guild.name})`);
       return json(res, 200, { ok: true, license: licensing.status(guild) });
     }
 
@@ -437,7 +457,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         ...k,
         redeemedGuildName: k.redeemedGuild ? client.guilds.cache.get(k.redeemedGuild)?.name || null : null,
       }));
-      return json(res, 200, { guilds, keys, freeStats: licensing.freeKeyStats(), settings: licensing.settings(), plans: licensing.PLANS });
+      return json(res, 200, { guilds, keys, freeStats: licensing.freeKeyStats(), settings: licensing.settings(), plans: licensing.PLANS, orders: store.allOrders(100), storeEnabled: store.enabled(),
+        subscribers: await Promise.all(licensing.subscribers().slice(0, 300).map(async (sub) => ({ ...sub, username: (await client.users.fetch(sub.userId).catch(() => null))?.username || null }))) });
     }
 
     // POST /api/owner/keys — gera keys
@@ -446,6 +467,18 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         const keys = licensing.createKeys({ plan: body.plan, days: body.days, quantity: body.quantity, note: body.note, createdBy: session.user.id });
         console.log(`[assinatura] ${session.user.username} gerou ${keys.length} key(s) ${body.plan}`);
         return json(res, 200, { keys });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+
+    // POST /api/owner/users/:id/grant {days}  |  POST /api/owner/users/:id/cancel — assinatura de uma CONTA
+    if (rest[0] === 'users' && SNOWFLAKE.test(rest[1] || '') && method === 'POST') {
+      try {
+        if (rest[2] === 'grant') licensing.grantUser(rest[1], body.days, session.user.id);
+        else if (rest[2] === 'cancel') licensing.cancelUser(rest[1], session.user.id);
+        else return fail(res, 404, 'Rota não encontrada');
+        return json(res, 200, { ok: true });
       } catch (e) {
         return fail(res, 400, e.message);
       }
@@ -530,6 +563,104 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     );
   }
 
+  // ------------------------------------------------------------------ loja (Mercado Pago)
+  /** Servidores em que a pessoa é admin e o bot está (para ativar o plano direto neles). */
+  async function adminGuildsOf(userId) {
+    const out = [];
+    for (const g of client.guilds.cache.values()) {
+      if (await isAdmin(g, userId)) out.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 64 }), license: licensing.status(g) });
+    }
+    return out;
+  }
+
+  async function storeApi(req, res, url, rest, session) {
+    const method = req.method;
+    // GET /api/store/me — servidores da pessoa e histórico de compras
+    if (rest[0] === 'me' && method === 'GET') {
+      return json(res, 200, { user: session.user, account: licensing.userStatus(session.user.id), guilds: await adminGuildsOf(session.user.id), orders: store.ordersOf(session.user.id) });
+    }
+    // POST /api/store/checkout {plan, guildId?}
+    if (rest[0] === 'checkout' && method === 'POST') {
+      const body = await readBody(req);
+      if (licensing.isBotOwner(session.user.id)) return fail(res, 400, 'Você é dono do bot: seus servidores já funcionam sem plano.');
+      try {
+        const out = await store.createCheckout({ user: session.user, plan: body.plan, baseUrl });
+        return json(res, 200, out);
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+    // GET /api/store/orders/:id[?payment_id=] — situação do pedido (confere no Mercado Pago na volta do pagamento)
+    if (rest[0] === 'orders' && rest[1] && method === 'GET') {
+      let order = store.getOrder(rest[1], session.user.id);
+      if (!order) return fail(res, 404, 'Pedido não encontrado.');
+      const pid = url.searchParams.get('payment_id') || url.searchParams.get('collection_id');
+      if (order.status !== 'approved' && pid) {
+        await store.confirmPayment(pid).catch((e) => console.error('[loja] confirmação:', e.message));
+        order = store.getOrder(rest[1], session.user.id);
+      }
+      return json(res, 200, { order });
+    }
+    return fail(res, 404, 'Rota não encontrada');
+  }
+
+  /**
+   * Aviso do Mercado Pago. Responde 200 rápido e confere o pagamento na API em seguida.
+   * Formato: ?type=payment&data.id=123  (ou corpo {type:'payment', data:{id:'123'}}).
+   */
+  async function mercadoPagoWebhook(req, res, url) {
+    if (req.method !== 'POST') return send(res, 405, 'Método não permitido', 'text/plain; charset=utf-8');
+    let body = {};
+    try {
+      body = await readBody(req);
+    } catch {
+      /* corpo inválido: usa só a query */
+    }
+    const type = url.searchParams.get('type') || url.searchParams.get('topic') || body.type || body.topic;
+    const id = url.searchParams.get('data.id') || body?.data?.id || (type === 'payment' ? url.searchParams.get('id') : null);
+    if (type !== 'payment' || !id) return json(res, 200, { ignored: true });
+    if (!store.verifySignature(req.headers, id)) {
+      console.warn('[loja] Webhook com assinatura inválida recusado');
+      return fail(res, 401, 'assinatura inválida');
+    }
+    json(res, 200, { received: true });
+    store.confirmPayment(id).catch((e) => console.error('[loja] webhook:', e.message));
+  }
+
+  // Entrega de pedido pago: ativa no servidor escolhido (se ainda for admin) e manda a key por DM.
+  store.onApproved(async (order) => {
+    let activated = false;
+    try {
+      licensing.redeem(null, order.keyCode, order.userId); // a key vale para a conta inteira
+      activated = true;
+    } catch (e) {
+      console.warn(`[loja] Não ativei o pedido ${order.id} na conta: ${e.message}`);
+    }
+    const user = await client.users.fetch(order.userId).catch(() => null);
+    if (user) {
+      const ui = require('../ui');
+      const embed = ui
+        .base()
+        .setTitle('Pagamento aprovado')
+        .setDescription(
+          `-# VANTIS SECURITY  ·  PEDIDO ${order.id.slice(0, 8).toUpperCase()}\n### Plano ${store.PLAN_NAMES[order.plan]} (${order.days} dias)\n${
+            activated
+              ? 'O plano já foi **ativado na sua conta**: vale para todos os servidores em que você é dono ou administrador.'
+              : 'Ative a key abaixo no painel, na aba **Assinatura**.'
+          }`,
+        )
+        .addFields(ui.field('Sua key', `\`\`\`\n${order.keyCode}\n\`\`\``), ui.field('Painel', `${baseUrl}`));
+      // DM fechada ou falha no envio não pode desfazer a entrega: a key também fica na página da loja.
+      try {
+        await user.send({ embeds: [embed] });
+      } catch {
+        /* sem DM */
+      }
+    }
+    return activated;
+  });
+
+
   // ------------------------------------------------------------------ router
   const server = http.createServer(async (req, res) => {
     try {
@@ -539,7 +670,11 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         const [file, type] = STATIC[url.pathname];
         return send(res, 200, fs.readFileSync(path.join(PUBLIC_DIR, file)), type);
       }
-      if (req.method === 'GET' && url.pathname === '/login') return login(res);
+      if (req.method === 'GET' && url.pathname === '/login') return login(res, url);
+      if (url.pathname === '/webhooks/mercadopago') return mercadoPagoWebhook(req, res, url);
+      if (req.method === 'GET' && url.pathname === '/api/store/plans') {
+        return json(res, 200, { enabled: store.enabled(), plans: store.plans(), buyDiscordUrl: licensing.settings().buyDiscordUrl || '', loggedIn: Boolean(getSession(req)) });
+      }
       if (req.method === 'GET' && url.pathname === '/callback') return await callback(req, res, url);
       if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, ready: client.isReady() });
       if (req.method === 'GET' && url.pathname === '/key/claim') return claimPage(req, res);

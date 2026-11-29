@@ -484,10 +484,16 @@
       : lic.active
         ? el('div', { class: 'signal-card' },
             el('h2', {}, `Assinatura ativa · ${lic.label}`),
-            el('p', {}, `Válida até ${fmtDay(lic.expiresAt)} (${Math.max(1, Math.ceil((lic.expiresAt - Date.now()) / 86_400_000))} dia(s) restantes).`),
+            el('p', {}, lic.via === 'account'
+              ? (lic.subscriberId === S.me.user.id
+                ? `Coberto pela sua conta até ${fmtDay(lic.expiresAt)} (${daysLeft(lic.expiresAt)} dia(s) restantes). Ela vale para todos os servidores em que você é dono ou administrador.`
+                : `Coberto pela assinatura de @${lic.subscriberName || 'outro administrador'} até ${fmtDay(lic.expiresAt)}.`)
+              : `Plano deste servidor, válido até ${fmtDay(lic.expiresAt)} (${daysLeft(lic.expiresAt)} dia(s) restantes).`),
             el('div', { class: 'signal-facts' },
               el('span', {}, 'Ativar outra key soma o tempo dela ao que ainda resta.'),
-              el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')))
+              lic.via === 'server' || lic.subscriberId === S.me.user.id
+                ? el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')
+                : null))
         : el('div', { class: 'signal-card alert' },
             el('h2', {}, lic.expiresAt ? 'Assinatura expirada' : 'Este servidor não tem assinatura'),
             el('p', {}, 'Sem assinatura o VANTIS fica parado aqui: sem anti-raid, sem bloqueio automático, sem backups e sem painel. Ative uma key abaixo.'),
@@ -499,7 +505,7 @@
       try {
         await api('POST', `/api/guilds/${S.guildId}/license`, { code: input.value });
         sessionStorage.removeItem('vs_pending_key');
-        toast('Key ativada. O VANTIS SECURITY já está protegendo este servidor.');
+        toast('Key ativada na sua conta. Ela vale para todos os servidores em que você é dono ou administrador.');
         S.data = null;
         S.tab = 'overview';
         location.hash = `#/g/${S.guildId}/overview`;
@@ -524,17 +530,18 @@
 
     const prices = sales.prices || {};
     const plans = el('section', { class: 'set-card' },
-      el('div', { class: 'set-desc' }, el('h2', {}, 'Planos'), el('p', {}, 'Cada key vale para um servidor. O tempo soma ao que ainda resta.')),
+      el('div', { class: 'set-desc' }, el('h2', {}, 'Planos'), el('p', {}, 'Cada key ativa na sua conta e cobre todos os servidores em que você é dono ou administrador. O tempo soma ao que ainda resta.')),
       el('div', { class: 'set-body wide' },
         el('div', { class: 'stats plans' },
           el('div', { class: 'stat' }, el('b', {}, prices.monthly || '—'), el('span', {}, 'Mensal · 30 dias')),
           el('div', { class: 'stat' }, el('b', {}, prices.semiannual || '—'), el('span', {}, 'Semestral · 180 dias')),
           el('div', { class: 'stat' }, el('b', {}, prices.annual || '—'), el('span', {}, 'Anual · 365 dias'))),
+        el('a', { class: 'btn mt-16', href: '/loja' }, 'Ver planos e comprar'),
         sales.buyInfo || sales.buyDiscordUrl
           ? el('div', { class: 'recs mt-16' },
               el('h4', {}, 'Como comprar'),
               sales.buyInfo ? el('div', { class: 'muted' }, sales.buyInfo) : null,
-              sales.buyDiscordUrl ? el('a', { class: 'btn mt-16', href: sales.buyDiscordUrl, target: '_blank', rel: 'noopener' }, 'Comprar pelo Discord') : null)
+              sales.buyDiscordUrl ? el('a', { class: 'btn ghost mt-16', href: sales.buyDiscordUrl, target: '_blank', rel: 'noopener' }, 'Falar no Discord') : null)
           : null));
 
     const history = (lic.history || []).length
@@ -548,10 +555,10 @@
       : null;
 
     return [
-      pageHead('Assinatura', 'O VANTIS SECURITY funciona por assinatura, ativada com uma key por servidor.'),
+      pageHead('Assinatura', 'O VANTIS SECURITY funciona por assinatura da conta: uma key cobre todos os servidores em que você é dono ou administrador.'),
       statusCard,
       lic.owner ? null : el('section', { class: 'set-card' },
-        el('div', { class: 'set-desc' }, el('h2', {}, 'Ativar key'), el('p', {}, 'Cole a key que você recebeu (formato VNTS-XXXX-XXXX-XXXX).')),
+        el('div', { class: 'set-desc' }, el('h2', {}, 'Ativar key'), el('p', {}, 'Cole a key que você recebeu (VNTS-XXXX-XXXX-XXXX). Ela ativa na sua conta, não só neste servidor.')),
         el('div', { class: 'set-body wide' }, redeem,
           el('p', { class: 'hint' }, 'Ao ativar uma key você concorda com os ', el('a', { href: '/termos', target: '_blank', rel: 'noopener' }, 'Termos de uso'), '. As vendas são definitivas: não há reembolso.'))),
       lic.owner ? null : freeCard,
@@ -562,9 +569,10 @@
 
   async function cancelPlan() {
     const lic = S.data.license;
+    const account = lic.via === 'account';
     const ok = await confirmBox({
-      title: 'Cancelar o plano?',
-      text: `O plano **${lic.label}** termina **agora**, mesmo com tempo restante (até ${fmtDay(lic.expiresAt)}). A proteção do servidor para na hora e o tempo que sobrou é perdido. **Não há reembolso.** Para voltar, é preciso ativar uma nova key.`,
+      title: account ? 'Cancelar a assinatura da sua conta?' : 'Cancelar o plano?',
+      text: `O plano **${lic.label}** termina **agora**, mesmo com tempo restante (até ${fmtDay(lic.expiresAt)}). ${account ? 'A proteção para na hora em **todos os servidores** em que você é dono ou administrador' : 'A proteção deste servidor para na hora'} e o tempo que sobrou é perdido. **Não há reembolso.** Para voltar, é preciso ativar uma nova key.`,
       ok: 'Cancelar plano',
     });
     if (!ok) return;
@@ -575,6 +583,8 @@
       await openGuild(S.guildId, 'license');
     } catch (e) { toast(e.message, 'error'); }
   }
+
+  const daysLeft = (ms) => Math.max(1, Math.ceil((ms - Date.now()) / 86_400_000));
 
   const PLAN_LABEL = { free: 'Grátis (24h)', monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual', custom: 'Personalizado' };
 
@@ -656,9 +666,48 @@
       pageHead('Pagamento', 'Gere keys para vender, acompanhe as assinaturas dos servidores e configure preços, venda e key grátis.'),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e a quantidade. "Personalizado" usa o campo de dias.')), el('div', { class: 'set-body wide' }, gen, out)),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Keys'), el('p', {}, 'Todas as keys geradas. Keys não usadas podem ser canceladas.')), el('div', { class: 'set-body wide' }, keysTable())),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Assinantes'), el('p', {}, 'Contas com assinatura. Cada uma cobre os servidores em que a pessoa é dona ou administradora.')), el('div', { class: 'set-body wide' }, subscribersList())),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Vendas da loja'), el('p', {}, o.storeEnabled ? 'Pedidos feitos na loja (Mercado Pago).' : 'A loja ainda não tem o Mercado Pago configurado (MP_ACCESS_TOKEN no Render).')), el('div', { class: 'set-body wide' }, ordersTable())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Servidores'), el('p', {}, 'Todos os servidores em que o bot está, com a situação da assinatura.')), el('div', { class: 'set-body wide' }, guildRows)),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Venda e key grátis'), el('p', {}, 'Preços, convite do servidor de vendas e a key grátis de 24h, como os clientes veem.')), el('div', { class: 'set-body wide' }, settingsForm))),
       footer()];
+  }
+
+  function subscribersList() {
+    const subs = S.owner.subscribers || [];
+    if (!subs.length) return el('div', { class: 'empty' }, 'Nenhuma conta assinante ainda.');
+    return el('ul', { class: 'sess-list' }, subs.map((sub) => {
+      const daysIn = el('input', { type: 'number', min: '1', max: '3650', value: '30', 'aria-label': 'Dias', class: 'days-in' });
+      return el('li', { class: 'sess' },
+        el('span', { class: 'guild-ico', 'aria-hidden': 'true' }, (sub.username || '?').slice(0, 2).toUpperCase()),
+        el('div', {},
+          el('div', { class: 'sess-top' }, el('strong', {}, sub.username ? `@${sub.username}` : sub.userId),
+            el('span', { class: `sig ${sub.active ? 'ok' : 'alert'}` }, sub.active ? `${sub.label} · até ${new Date(sub.expiresAt).toLocaleDateString('pt-BR')}` : 'Expirada')),
+          el('div', { class: 'sess-meta' }, el('span', { class: 'mono' }, sub.userId))),
+        el('div', { class: 'row-actions' }, daysIn,
+          el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+            try { await api('POST', `/api/owner/users/${sub.userId}/grant`, { days: Number(daysIn.value) }); toast(`+${daysIn.value} dia(s) para a conta.`); await openOwner(); } catch (e) { toast(e.message, 'error'); }
+          } }, 'Dar dias'),
+          sub.active ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+            if (!(await confirmBox({ title: 'Encerrar assinatura da conta?', text: 'A proteção para em **todos os servidores** dessa conta.', ok: 'Encerrar' }))) return;
+            try { await api('POST', `/api/owner/users/${sub.userId}/cancel`); toast('Assinatura encerrada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }
+          } }, 'Encerrar') : null));
+    }));
+  }
+
+  function ordersTable() {
+    const list = S.owner.orders || [];
+    if (!list.length) return el('div', { class: 'empty' }, 'Nenhuma venda ainda.');
+    const st = { approved: 'pago', pending: 'aguardando', failed: 'recusado', review: 'revisar valor' };
+    return el('div', { class: 'table-wrap' }, el('table', {},
+      el('thead', {}, el('tr', {}, ['Data', 'Cliente', 'Plano', 'Valor', 'Situação', 'Key'].map((t) => el('th', {}, t)))),
+      el('tbody', {}, list.map((o) => el('tr', {},
+        el('td', {}, new Date(o.createdAt).toLocaleString('pt-BR')),
+        el('td', {}, o.username ? `@${o.username}` : ''),
+        el('td', {}, o.planName),
+        el('td', {}, `R$ ${Number(o.amount).toFixed(2).replace('.', ',')}`),
+        el('td', {}, el('span', { class: `sig ${o.status === 'approved' ? 'ok' : o.status === 'pending' ? 'attention' : 'alert'}` }, st[o.status] || o.status)),
+        el('td', { class: 'mono' }, o.keyCode || '—'))))));
   }
 
   function keysTable() {

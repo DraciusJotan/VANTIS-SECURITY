@@ -131,18 +131,31 @@ Quando o bot estiver hospedado, defina `DASHBOARD_URL` com o endereço público 
 ---
 
 ## Assinatura e keys
-O bot inteiro funciona por **assinatura por servidor**, ativada com uma **key** (`VNTS-XXXX-XXXX-XXXX`) na aba **Assinatura** do painel. Sem assinatura ativa, o bot fica parado no servidor: sem anti-raid, sem backups automáticos e sem painel. Continuam funcionando apenas `/security status`, `/security painel` e o desbloqueio de um servidor trancado.
+A assinatura é da **conta do Discord** de quem compra. Ela cobre **todos os servidores em que essa pessoa é dona ou administradora**; servidores em que ela é só membro não entram. Sem nenhuma cobertura, o bot fica parado no servidor: sem anti-raid, sem backups automáticos e sem painel. Continuam funcionando apenas `/security status`, `/security painel` e o desbloqueio de um servidor trancado.
 
 | Plano | Duração | Como o cliente consegue |
 |---|---|---|
-| Grátis | 24h | Botão **Pegar key grátis** → link com anúncio → volta com a key. Uma por conta a cada 24h, só em servidor sem plano pago |
-| Mensal | 30 dias | Compra com você; você gera a key na aba Pagamento |
+| Grátis | 24h | Botão **Pegar key grátis** → link com anúncio → volta com a key. Uma por conta a cada 24h, só para conta sem plano pago |
+| Mensal | 30 dias | Loja (`/loja`, Mercado Pago) ou key gerada na aba Pagamento |
 | Semestral | 180 dias | idem |
 | Anual | 365 dias | idem |
 
-Keys pagas **somam** ao tempo que ainda resta. O cliente pode **cancelar o plano** na aba Assinatura: a proteção para na hora e o tempo restante é perdido, sem reembolso. **Não há reembolso**: os [Termos de uso](https://vantis-security.onrender.com/termos) ficam em `/termos` (arquivo `src/dashboard/terms.js`), com link na aba Assinatura e na mensagem de compra do bot. O bot avisa o dono do servidor 3 dias e 1 dia antes de vencer, e quando vence.
+Um plano novo **soma** ao tempo que ainda resta. O assinante recebe DM 3 dias e 1 dia antes de vencer, e quando vence. Ele pode **cancelar** na aba Assinatura: a proteção para na hora em todos os seus servidores, e o tempo restante é perdido. **Não há reembolso**: os [Termos de uso](https://vantis-security.onrender.com/termos) ficam em `/termos` (arquivo `src/dashboard/terms.js`).
+
+### Loja (Mercado Pago)
+- **Endereço:** `/loja` (`https://vantis-security.onrender.com/loja`). Fica no mesmo serviço do bot, com visual próprio.
+- **Fluxo:** o cliente entra com o Discord, escolhe o plano e paga pelo Mercado Pago (Pix, cartão ou boleto; **não precisa ter conta no Mercado Pago**). Quando o pagamento é aprovado, o plano é ativado na conta dele na hora, e a key é enviada por DM e fica em "Suas compras".
+- **Segurança:** o bot nunca confia só no aviso do Mercado Pago. Ele sempre consulta o pagamento direto na API e confere pedido, moeda e valor. Avisos repetidos não geram key em dobro, e pagamento com valor diferente fica em análise.
+- **Para ligar:**
+  1. Abra uma **conta vendedora** no Mercado Pago (PJ/CNPJ é a mais indicada para sócios).
+  2. Em **Suas integrações**, crie uma aplicação ("Checkout Pro") e copie o **Access Token de produção**.
+  3. No Render, em **Environment**, adicione `MP_ACCESS_TOKEN` com o Access Token.
+  4. Na aplicação do Mercado Pago, em **Webhooks**, cadastre `https://vantis-security.onrender.com/webhooks/mercadopago` com o evento **Pagamentos**, copie a **assinatura secreta** e adicione no Render como `MP_WEBHOOK_SECRET`.
+  5. Confira os preços na aba **Pagamento**: a loja cobra exatamente o valor escrito ali (ex.: `R$ 14,90`).
+- **Sem `MP_ACCESS_TOKEN`:** a loja mostra os planos e o botão de compra leva ao Discord de vendas.
 
 **Aba Pagamento** (só para os donos do bot e para quem cuida das vendas):
+- ver as vendas da loja e os assinantes (contas), dar dias ou encerrar a assinatura de uma conta;
 - gerar keys (plano, quantidade e uma anotação, como "Pix do João");
 - ver e cancelar keys não usadas;
 - ver todos os servidores, dar dias ou encerrar a assinatura de qualquer um;

@@ -34,6 +34,7 @@ function normalizeState(raw = {}) {
     ...(raw.keys ? { keys: raw.keys } : {}),
     ...(raw.settings ? { settings: raw.settings } : {}),
     ...(raw.freeClaims ? { freeClaims: raw.freeClaims } : {}),
+    ...(raw.orders ? { orders: raw.orders } : {}),
   };
 }
 

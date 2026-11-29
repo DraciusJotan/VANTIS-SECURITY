@@ -55,7 +55,9 @@ function licenseRequiredEmbed(guild) {
 function licenseButtons() {
   const s = licensing.settings();
   const buttons = [];
-  if (s.buyDiscordUrl) buttons.push(new ButtonBuilder().setLabel('Comprar pelo Discord').setStyle(ButtonStyle.Link).setURL(s.buyDiscordUrl));
+  // Loja com Mercado Pago ligada: compra pelo site. Senão, pelo Discord de vendas.
+  if (require('./store').enabled() && dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Comprar plano').setStyle(ButtonStyle.Link).setURL(`${dashboardUrl}/loja`));
+  else if (s.buyDiscordUrl) buttons.push(new ButtonBuilder().setLabel('Comprar pelo Discord').setStyle(ButtonStyle.Link).setURL(s.buyDiscordUrl));
   if (dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Abrir painel').setStyle(ButtonStyle.Link).setURL(dashboardUrl));
   return buttons.length ? [new ActionRowBuilder().addComponents(...buttons)] : [];
 }
@@ -251,7 +253,8 @@ async function securityStatus(interaction) {
   embed.addFields(
     ui.field(
       'Assinatura',
-      lic.owner ? '`ATIVA`  servidor do dono do bot' : lic.active ? `\`ATIVA\`  ${lic.label} até ${ts(lic.expiresAt, 'f')} (${ts(lic.expiresAt, 'R')})` : '`INATIVA`  ative uma key no painel',
+      lic.owner ? '`ATIVA`  servidor do dono do bot' : lic.active ? `\`ATIVA\`  ${lic.label} até ${ts(lic.expiresAt, 'f')} (${ts(lic.expiresAt, 'R')})${lic.via === 'account' ? `
+-# Coberto pela assinatura da conta de <@${lic.subscriberId}>` : ''}` : '`INATIVA`  ative uma key no painel',
     ),
   );
   if (health.length) embed.addFields(ui.field('Precisa de atenção', ui.bullets(health)));

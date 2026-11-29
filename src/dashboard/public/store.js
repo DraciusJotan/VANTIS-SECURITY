@@ -1,0 +1,181 @@
+'use strict';
+
+/* Loja do VANTIS SECURITY: planos, compra pelo Mercado Pago e retorno do pagamento. */
+(() => {
+  const main = document.getElementById('main');
+  const params = new URLSearchParams(location.search);
+
+  function el(tag, attrs = {}, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === false || v == null) continue;
+      if (k === 'class') n.className = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return n;
+  }
+  const fmtDate = (ms) => new Date(ms).toLocaleString('pt-BR', { dateStyle: 'long', timeStyle: 'short' });
+  const money = (n) => `R$ ${Number(n).toFixed(2).replace('.', ',')}`;
+
+  function toast(text, kind = 'success') {
+    const t = el('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, el('span', {}, text));
+    document.getElementById('toasts').append(t);
+    setTimeout(() => t.remove(), 6000);
+  }
+
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'vantis-dashboard', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `Erro ${res.status}`), { status: res.status });
+    return data;
+  }
+
+  const FEATURES = [
+    ['Anti-raid e anti-nuke', 'Detecta entradas em massa, exclusão de canais e cargos, spam e bots intrusos, e reage sozinho.'],
+    ['Modo de emergência', 'Tranca o servidor em segundos e destranca exatamente como estava.'],
+    ['Backup e restauração', 'Salva a estrutura sozinho e restaura depois de um ataque, sem ninguém precisar agir.'],
+    ['Filtro de golpes', 'Apaga links falsos de Nitro, Discord e Steam antes que alguém clique.'],
+  ];
+
+  async function render() {
+    let info;
+    let me = null;
+    try {
+      info = await api('GET', '/api/store/plans');
+      if (info.loggedIn) me = await api('GET', '/api/store/me').catch(() => null);
+    } catch (e) {
+      main.replaceChildren(el('div', { class: 'empty' }, 'Não foi possível carregar os planos. Tente de novo em instantes.'));
+      return;
+    }
+    renderUser(me);
+
+    const orderId = params.get('pedido');
+    const nodes = [];
+    if (orderId && me) nodes.push(await orderPanel(orderId, me));
+
+    nodes.push(
+      el('section', { class: 'hero store-hero state-ok' },
+        el('div', { class: 'hero-grad', 'aria-hidden': 'true' }),
+        el('div', { class: 'hero-inner' },
+          el('div', { class: 'hero-copy' },
+            el('p', { class: 'hero-hello' }, 'VANTIS SECURITY'),
+            el('h1', { class: 'hero-title' }, 'Proteção para todos os seus servidores'),
+            el('p', { class: 'hero-lead' }, el('span', { class: 'hero-next' }, 'Um plano por conta: ele cobre todos os servidores do Discord em que você é dono ou administrador.'))))),
+    );
+
+    if (me?.account?.active) {
+      nodes.push(el('div', { class: 'signal-card' },
+        el('h2', {}, me.account.owner ? 'Você é dono do bot' : `Seu plano está ativo · ${me.account.label}`),
+        el('p', {}, me.account.owner ? 'Seus servidores já funcionam sem plano.' : `Válido até ${fmtDate(me.account.expiresAt)}. Comprar outro plano soma o tempo ao que ainda resta.`)));
+    }
+
+    nodes.push(el('section', { class: 'plans-sheet', 'aria-label': 'Planos' },
+      info.plans.map((p) => planColumn(p, info, me))));
+
+    nodes.push(el('p', { class: 'store-terms' },
+      info.enabled ? 'Pagamento pelo Mercado Pago: Pix, cartão ou boleto, sem precisar ter conta lá. ' : '',
+      'Ao comprar, você concorda com os ',
+      el('a', { href: '/termos' }, 'Termos de uso'), '. As vendas são definitivas: não há reembolso.'));
+
+    nodes.push(el('section', { class: 'features' }, FEATURES.map(([t, d]) => el('div', { class: 'feature' }, el('h3', {}, t), el('p', {}, d)))));
+
+    if (me?.orders?.length) nodes.push(ordersSection(me.orders));
+    main.replaceChildren(...nodes);
+  }
+
+  function renderUser(me) {
+    const box = document.getElementById('store-user');
+    box.replaceChildren(me
+      ? el('span', { class: 'store-user-name' }, `@${me.user.username}`)
+      : el('a', { class: 'btn ghost small', href: '/login?next=/loja' }, 'Entrar com Discord'));
+  }
+
+  function planColumn(p, info, me) {
+    const perMonth = p.amount ? money(p.amount / (p.days / 30)) : null;
+    const best = p.id === 'annual';
+    const btn = el('button', { class: best ? 'btn' : 'btn ghost', type: 'button' }, 'Comprar');
+    btn.addEventListener('click', async () => {
+      if (!me) { location.href = '/login?next=/loja'; return; }
+      if (!info.enabled) {
+        if (info.buyDiscordUrl) location.href = info.buyDiscordUrl;
+        else toast('O pagamento online ainda não está disponível.', 'error');
+        return;
+      }
+      btn.disabled = true; btn.textContent = 'Abrindo pagamento…';
+      try {
+        const r = await api('POST', '/api/store/checkout', { plan: p.id });
+        location.href = r.checkoutUrl;
+      } catch (e) {
+        toast(e.message, 'error');
+        btn.disabled = false; btn.textContent = 'Comprar';
+      }
+    });
+    return el('div', { class: `plan${best ? ' plan-best' : ''}` },
+      el('h2', {}, p.name),
+      el('p', { class: 'plan-days' }, `${p.days} dias`),
+      el('p', { class: 'plan-price' }, p.label),
+      p.id !== 'monthly' && perMonth ? el('p', { class: 'plan-sub' }, `equivale a ${perMonth} por mês`) : el('p', { class: 'plan-sub' }, 'renove quando quiser'),
+      btn,
+      !info.enabled ? el('p', { class: 'plan-note' }, info.buyDiscordUrl ? 'Por enquanto a compra é feita pelo nosso Discord.' : 'Pagamento online em breve.') : null);
+  }
+
+  async function orderPanel(orderId, me) {
+    const box = el('div', { class: 'signal-card attention order-box' }, el('h2', {}, 'Confirmando seu pagamento…'), el('p', {}, 'Isso leva alguns segundos.'));
+    const pid = params.get('payment_id') || params.get('collection_id');
+    let tries = 0;
+    const check = async () => {
+      tries++;
+      let order;
+      try {
+        order = (await api('GET', `/api/store/orders/${encodeURIComponent(orderId)}${pid ? `?payment_id=${encodeURIComponent(pid)}` : ''}`)).order;
+      } catch (e) {
+        box.replaceChildren(el('h2', {}, 'Pedido não encontrado'), el('p', {}, 'Confira se entrou com a mesma conta do Discord usada na compra.'));
+        box.className = 'signal-card alert order-box';
+        return;
+      }
+      if (order.status === 'approved') {
+        box.className = 'signal-card order-box';
+        box.replaceChildren(
+          el('h2', {}, `Pagamento aprovado · Plano ${order.planName}`),
+          el('p', {}, order.activated ? 'O plano já está ativo na sua conta: vale para todos os servidores em que você é dono ou administrador. A key também foi enviada por DM.' : 'Ative a key abaixo no painel, na aba Assinatura.'),
+          el('div', { class: 'key-box' }, order.keyCode),
+          el('a', { class: 'btn', href: '/' }, 'Ir para o painel'));
+        return;
+      }
+      if (order.status === 'failed') {
+        box.className = 'signal-card alert order-box';
+        box.replaceChildren(el('h2', {}, 'Pagamento não aprovado'), el('p', {}, 'Nada foi cobrado de novo. Você pode tentar outra forma de pagamento escolhendo o plano abaixo.'));
+        return;
+      }
+      if (order.status === 'review') {
+        box.replaceChildren(el('h2', {}, 'Pagamento em análise'), el('p', {}, 'Recebemos um pagamento com valor diferente do pedido. Fale com o suporte no nosso Discord.'));
+        return;
+      }
+      if (tries < 40) setTimeout(check, 3000);
+      else box.replaceChildren(el('h2', {}, 'Aguardando o pagamento'), el('p', {}, 'Pix e boleto podem levar alguns minutos. Quando cair, a key chega por DM e aparece em "Suas compras" nesta página.'));
+    };
+    check();
+    return box;
+  }
+
+  function ordersSection(orders) {
+    const st = { approved: 'pago', pending: 'aguardando pagamento', failed: 'não aprovado', review: 'em análise' };
+    return el('section', { class: 'section' },
+      el('div', { class: 'section-head' }, el('div', {}, el('h2', {}, 'Suas compras'), el('p', {}, 'As keys das compras aprovadas ficam aqui.'))),
+      el('ul', { class: 'sess-list' }, orders.map((o) => el('li', { class: 'sess' },
+        el('span', { class: 'guild-ico', 'aria-hidden': 'true' }, o.planName.slice(0, 1)),
+        el('div', {},
+          el('div', { class: 'sess-top' }, el('strong', {}, `Plano ${o.planName}`), el('span', { class: `sig ${o.status === 'approved' ? 'ok' : o.status === 'pending' ? 'attention' : 'alert'}` }, st[o.status] || o.status)),
+          el('div', { class: 'sess-meta' }, el('span', {}, fmtDate(o.createdAt)), el('span', {}, money(o.amount)), o.keyCode ? el('span', { class: 'mono' }, o.keyCode) : null)),
+        el('span', {})))));
+  }
+
+  render();
+})();

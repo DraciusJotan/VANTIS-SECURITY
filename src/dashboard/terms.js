@@ -20,31 +20,31 @@ function termsHtml() {
 <p class="lead">Estas regras valem para quem compra, ativa ou usa uma key do VANTIS SECURITY. Ao comprar ou ativar uma key, você concorda com elas.</p>
 
 <h2>1. O que você compra</h2>
-<p>Acesso ao bot VANTIS SECURITY e ao painel em <strong>um servidor do Discord</strong>, pelo período do plano:</p>
+<p>Uma assinatura para a <strong>sua conta do Discord</strong>. Ela libera o bot VANTIS SECURITY e o painel em <strong>todos os servidores em que você é dono ou administrador</strong>, pelo período do plano:</p>
 <ul>
 <li><strong>Mensal</strong>: 30 dias (${esc(p.monthly)})</li>
 <li><strong>Semestral</strong>: 180 dias (${esc(p.semiannual)})</li>
 <li><strong>Anual</strong>: 365 dias (${esc(p.annual)})</li>
 </ul>
-<p>O período começa quando a key é ativada. Ativar outra key no mesmo servidor soma o tempo dela ao que ainda resta.</p>
+<p>O período começa quando o plano é ativado na sua conta. Um novo plano soma o tempo dele ao que ainda resta. Se você deixar de ser dono ou administrador de um servidor, ele deixa de ser coberto pela sua assinatura. Servidores em que você é só membro não são cobertos.</p>
 
 <h2>2. Keys</h2>
 <ul>
-<li>Cada key ativa um único servidor, uma única vez. Depois de ativada, não pode ser movida para outro servidor.</li>
+<li>Cada key ativa uma única vez, na conta de quem ativou. Depois de ativada, não pode ser transferida para outra conta.</li>
 <li>Guardar a key é responsabilidade de quem comprou. Key perdida, vazada ou usada por outra pessoa não é substituída.</li>
 <li>Não é permitido revender keys sem autorização.</li>
 </ul>
 
 <h2>3. Pagamento</h2>
-<p>A compra é feita no nosso servidor de vendas no Discord, por Pix. A key é entregue depois que o pagamento é confirmado.</p>
+<p>A compra é feita na nossa loja (<a href="/loja">/loja</a>), pelo Mercado Pago, com Pix, cartão ou boleto. O plano é ativado na sua conta assim que o pagamento é confirmado, e a key também é enviada por mensagem no Discord. Compras feitas pelo nosso servidor de vendas no Discord seguem as mesmas regras.</p>
 
 <h2>4. Sem reembolso</h2>
-<p><strong>Todas as vendas são definitivas. Não fazemos reembolso</strong>, nem troca por dinheiro ou crédito, em nenhuma situação. Isso inclui tempo de assinatura não usado, remoção do bot do servidor, exclusão ou banimento do servidor, desistência da compra e encerramento da assinatura por descumprimento destes termos.</p>
+<p><strong>Todas as vendas são definitivas. Não fazemos reembolso</strong>, nem troca por dinheiro ou crédito, em nenhuma situação. Isso inclui tempo de assinatura não usado, cancelamento do plano pelo próprio cliente, remoção do bot de um servidor, perda do cargo de administrador, exclusão ou banimento do servidor, desistência da compra e encerramento da assinatura por descumprimento destes termos.</p>
 
 <h2>5. Key grátis de 24h</h2>
 <ul>
 <li>É pessoal, vale 24h a partir de quando é gerada e é limitada a uma por conta a cada 24h.</li>
-<li>Não pode ser usada em servidor que já tem plano pago ativo.</li>
+<li>Não pode ser usada em conta que já tem plano pago ativo.</li>
 <li>Pode ser alterada ou desativada a qualquer momento. Burlar o link com anúncio leva ao bloqueio da conta.</li>
 </ul>
 
@@ -55,7 +55,8 @@ function termsHtml() {
 <li>Backups guardam a estrutura do servidor (canais, cargos e permissões), não as mensagens.</li>
 </ul>
 
-<h2>7. Encerramento</h2>
+<h2>7. Cancelamento e encerramento</h2>
+<p>Você pode cancelar o plano a qualquer momento pelo painel. O cancelamento vale na hora, para todos os seus servidores, e o tempo restante é perdido.</p>
 <p>Podemos encerrar a assinatura, sem reembolso, de quem usar o bot para atacar outros servidores, burlar o sistema de keys ou descumprir estes termos ou as regras do Discord.</p>
 
 <h2>8. Dados</h2>

@@ -17,3 +17,7 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false          # connection string do Neon — guarda configs e backups
+      - key: MP_ACCESS_TOKEN
+        sync: false          # loja: Access Token do Mercado Pago
+      - key: MP_WEBHOOK_SECRET
+        sync: false          # loja: assinatura secreta dos webhooks do Mercado Pago

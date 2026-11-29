@@ -98,7 +98,12 @@ function updateSettings(partial) {
     s.freeKeyMinSeconds = n;
   }
   if (partial.prices && typeof partial.prices === 'object') {
-    for (const k of ['monthly', 'semiannual', 'annual']) if (typeof partial.prices[k] === 'string') s.prices[k] = partial.prices[k].slice(0, 40);
+    for (const k of ['monthly', 'semiannual', 'annual']) {
+      if (typeof partial.prices[k] !== 'string') continue;
+      // A loja cobra o valor escrito aqui: precisa ter um número (ex.: "R$ 14,90").
+      if (!/\d/.test(partial.prices[k])) throw new Error('O preço precisa ter um valor, por exemplo "R$ 14,90".');
+      s.prices[k] = partial.prices[k].slice(0, 40);
+    }
   }
   if (typeof partial.buyInfo === 'string') s.buyInfo = partial.buyInfo.slice(0, 500);
   if (typeof partial.buyDiscordUrl === 'string') {
@@ -191,21 +196,42 @@ function isOwnerGuild(guild) {
   return false;
 }
 
-/** O bot pode funcionar neste servidor? Aceita o objeto do servidor ou só o ID. */
-function isActive(guildOrId) {
-  if (typeof guildOrId === 'object' && isOwnerGuild(guildOrId)) return true;
-  const id = typeof guildOrId === 'object' ? guildOrId.id : guildOrId;
-  const lic = storage.getGuildState(id).license;
-  return Boolean(lic && lic.expiresAt > Date.now());
+// ---------------------------------------------------------------------------
+// Assinatura da CONTA: a key ativa na conta de quem comprou e cobre todos os
+// servidores em que essa pessoa é dona ou administradora.
+// (Licenças antigas por servidor continuam valendo até vencer.)
+// ---------------------------------------------------------------------------
+function userLicenses() {
+  const g = globalState();
+  if (!g.userLicenses) g.userLicenses = {};
+  return g.userLicenses;
+}
+const liveLic = (lic) => Boolean(lic && lic.expiresAt > Date.now());
+
+/** Quem cobre este servidor: um assinante ativo que é dono ou administrador dele. */
+function coveringSubscriber(guild) {
+  if (!guild?.id) return null;
+  const members = guild.members?.cache;
+  for (const [uid, lic] of Object.entries(userLicenses())) {
+    if (!liveLic(lic)) continue;
+    if (guild.ownerId === uid) return uid;
+    const m = members?.get(uid);
+    if (m && m.permissions?.has?.('Administrator')) return uid;
+  }
+  return null;
 }
 
-function status(guild) {
-  if (isOwnerGuild(guild)) return { active: true, owner: true, plan: 'owner', label: 'Servidor do dono do bot', expiresAt: null };
-  const lic = storage.getGuildState(guild.id).license;
-  const active = Boolean(lic && lic.expiresAt > Date.now());
+/** O bot pode funcionar neste servidor? Aceita o objeto do servidor ou só o ID. */
+function isActive(guildOrId) {
+  const guild = typeof guildOrId === 'object' ? guildOrId : null;
+  const id = guild ? guild.id : guildOrId;
+  if (guild && isOwnerGuild(guild)) return true;
+  if (liveLic(storage.getGuildState(id).license)) return true; // licença antiga do servidor
+  return Boolean(guild && coveringSubscriber(guild));
+}
+
+function describe(lic) {
   return {
-    active,
-    owner: false,
     plan: lic?.plan || null,
     label: lic ? PLANS[lic.plan]?.label || lic.plan : 'Sem assinatura',
     expiresAt: lic?.expiresAt || null,
@@ -214,27 +240,53 @@ function status(guild) {
   };
 }
 
-function applyDays(guildId, { plan, days, byId, code = null }) {
-  const st = storage.getGuildState(guildId);
+/** Situação da assinatura de um servidor (para o painel e o bot). */
+function status(guild) {
+  if (isOwnerGuild(guild)) return { active: true, owner: true, via: 'owner', plan: 'owner', label: 'Servidor do dono do bot', expiresAt: null };
+  const sub = coveringSubscriber(guild);
+  if (sub) return { active: true, owner: false, via: 'account', subscriberId: sub, ...describe(userLicenses()[sub]) };
+  const lic = storage.getGuildState(guild.id).license;
+  if (liveLic(lic)) return { active: true, owner: false, via: 'server', ...describe(lic) };
+  return { active: false, owner: false, via: null, ...describe(lic) };
+}
+
+/** Situação da assinatura da conta de uma pessoa. */
+function userStatus(userId) {
+  if (isBotOwner(userId)) return { active: true, owner: true, plan: 'owner', label: 'Dono do bot', expiresAt: null, history: [] };
+  const lic = userLicenses()[userId];
+  return { active: liveLic(lic), owner: false, ...describe(lic) };
+}
+
+/** Soma dias a uma licença (conta ou servidor). Plano grátis não soma: vale 24h a partir de agora. */
+function nextLicense(cur, { plan, days, byId, code = null }) {
   const now = Date.now();
-  const cur = st.license;
-  const base = cur && cur.expiresAt > now ? cur.expiresAt : now;
-  // Plano grátis não soma: vale 24h a partir de agora.
-  const expiresAt = plan === 'free' ? now + days * DAY : base + days * DAY;
-  // O plano exibido é o mais "forte" já ativo (uma key grátis não rebaixa um plano pago).
-  const keepPaid = cur && cur.expiresAt > now && cur.plan !== 'free';
-  st.license = {
+  const live = liveLic(cur);
+  const base = live ? cur.expiresAt : now;
+  const keepPaid = live && cur.plan !== 'free';
+  return {
     plan: keepPaid && plan === 'free' ? cur.plan : plan,
-    expiresAt,
-    since: cur && cur.expiresAt > now ? cur.since : now,
+    expiresAt: plan === 'free' ? Math.max(now + days * DAY, live ? cur.expiresAt : 0) : base + days * DAY,
+    since: live ? cur.since : now,
     notified: {},
     history: [{ at: now, plan, days, byId: byId || null, code }, ...(cur?.history || [])].slice(0, 30),
   };
+}
+
+function applyDays(guildId, opts) {
+  const st = storage.getGuildState(guildId);
+  st.license = nextLicense(st.license, opts);
   storage.saveGuildState(guildId);
   return st.license;
 }
 
-/** Ativa uma key num servidor. Devolve a licença ou lança um erro com mensagem amigável. */
+function applyUserDays(userId, opts) {
+  const all = userLicenses();
+  all[userId] = nextLicense(all[userId], opts);
+  saveGlobal();
+  return all[userId];
+}
+
+/** Ativa uma key NA CONTA de quem ativou. Devolve a licença da conta ou lança um erro amigável. */
 const failedRedeems = new Map(); // userId -> [timestamps]
 const REDEEM_WINDOW = 10 * 60_000;
 const REDEEM_MAX_FAILS = 8;
@@ -257,7 +309,7 @@ function redeem(guild, rawCode, userId) {
 }
 
 function redeemOnce(guild, rawCode, userId) {
-  if (isOwnerGuild(guild)) throw Object.assign(new Error('Este servidor já é liberado (é de um dono do bot); não gaste uma key aqui.'), { noPenalty: true });
+  if (isBotOwner(userId)) throw Object.assign(new Error('Você é dono do bot: seus servidores já funcionam sem key. Não gaste uma key.'), { noPenalty: true });
   const code = normalizeCode(rawCode);
   if (!/^VNTS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) throw new Error('Formato de key inválido. Ela tem o formato VNTS-XXXX-XXXX-XXXX.');
   const g = globalState();
@@ -267,14 +319,14 @@ function redeemOnce(guild, rawCode, userId) {
   if (key.plan === 'free') {
     if (key.ownerId && key.ownerId !== userId) throw new Error('Essa key grátis é pessoal e pertence a outra conta.');
     if (Date.now() - key.createdAt > DAY) throw new Error('Essa key grátis venceu. Pegue outra.');
-    const lic = storage.getGuildState(guild.id).license;
-    if (lic && lic.expiresAt > Date.now() && lic.plan !== 'free') throw new Error('Este servidor já tem assinatura paga ativa; a key grátis não é necessária.');
+    const mine = userLicenses()[userId];
+    if (liveLic(mine) && mine.plan !== 'free') throw Object.assign(new Error('Sua conta já tem plano pago ativo; a key grátis não é necessária.'), { noPenalty: true });
   }
   key.redeemedAt = Date.now();
-  key.redeemedGuild = guild.id;
+  key.redeemedGuild = guild?.id || null; // só para registro: a key vale para a conta
   key.redeemedBy = userId;
   saveGlobal();
-  return applyDays(guild.id, { plan: key.plan, days: key.days, byId: userId, code });
+  return applyUserDays(userId, { plan: key.plan, days: key.days, byId: userId, code });
 }
 
 /** Dono do bot: dá dias direto a um servidor (sem key). */
@@ -284,15 +336,65 @@ function grant(guildId, days, byId, plan = 'custom') {
   return applyDays(guildId, { plan, days: d, byId });
 }
 
-/** Dono do bot: encerra a assinatura de um servidor agora. */
+/** Dono do bot: dá dias direto a uma conta (sem key). */
+function grantUser(userId, days, byId, plan = 'custom') {
+  const d = Number(days);
+  if (!Number.isInteger(d) || d < 1 || d > 3650) throw new Error('Duração inválida (1 a 3650 dias)');
+  return applyUserDays(userId, { plan, days: d, byId });
+}
+
+function endLicense(lic, byId) {
+  lic.expiresAt = Date.now();
+  lic.notified = { d3: true, d1: true, expired: true }; // foi cancelado, não "expirou": sem aviso de vencimento
+  lic.history = [{ at: Date.now(), plan: 'cancel', days: 0, byId }, ...(lic.history || [])].slice(0, 30);
+}
+
+/** Encerra agora a licença antiga de um servidor. */
 function cancel(guildId, byId) {
   const st = storage.getGuildState(guildId);
   if (!st.license) return null;
-  st.license.expiresAt = Date.now();
-  st.license.notified = { d3: true, d1: true, expired: true }; // foi cancelado, não "expirou": sem aviso de vencimento
-  st.license.history = [{ at: Date.now(), plan: 'cancel', days: 0, byId }, ...(st.license.history || [])].slice(0, 30);
+  endLicense(st.license, byId);
   storage.saveGuildState(guildId);
   return st.license;
+}
+
+/** Encerra agora a assinatura de uma conta (todos os servidores dela param). */
+function cancelUser(userId, byId) {
+  const lic = userLicenses()[userId];
+  if (!lic) return null;
+  endLicense(lic, byId);
+  saveGlobal();
+  return lic;
+}
+
+/** Assinantes (contas) para a aba Pagamento. */
+function subscribers() {
+  return Object.entries(userLicenses())
+    .map(([userId, lic]) => ({ userId, active: liveLic(lic), ...describe(lic) }))
+    .sort((a, b) => Number(b.active) - Number(a.active) || (b.expiresAt || 0) - (a.expiresAt || 0));
+}
+
+/** Avisos de vencimento das contas: [{ userId, kind }] ('d3', 'd1', 'expired'). */
+function userDueNotices() {
+  const out = [];
+  for (const [userId, lic] of Object.entries(userLicenses())) {
+    lic.notified = lic.notified || {};
+    const left = lic.expiresAt - Date.now();
+    if (left <= 0) {
+      if (!lic.notified.expired) out.push({ userId, kind: 'expired' });
+      lic.notified.expired = true;
+    } else if (lic.plan !== 'free') {
+      if (left <= DAY && !lic.notified.d1) {
+        out.push({ userId, kind: 'd1' });
+        lic.notified.d1 = lic.notified.d3 = true;
+      } else if (left <= 3 * DAY && !lic.notified.d3) {
+        out.push({ userId, kind: 'd3' });
+        lic.notified.d3 = true;
+      }
+    }
+  }
+  if (out.length) saveGlobal();
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -370,5 +472,11 @@ module.exports = {
   claimFreeKey,
   freeKeyAvailableAt,
   dueNotices,
+  userStatus,
+  grantUser,
+  cancelUser,
+  subscribers,
+  userDueNotices,
+  coveringSubscriber,
   normalizeCode,
 };

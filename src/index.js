@@ -52,6 +52,7 @@ async function registerCommands(guild) {
 const runningBackups = new Set();
 
 async function tick() {
+  await sendAccountNotices().catch((e) => console.error('[assinatura]', e.message));
   for (const guild of client.guilds.cache.values()) {
     const state = storage.getGuildState(guild.id);
 
@@ -106,6 +107,24 @@ const BACKUP_GUARDS = {
     ).catch(() => {});
   },
 };
+/** Avisa por DM quem assina quando o plano da CONTA vai vencer ou venceu. */
+async function sendAccountNotices() {
+  for (const { userId, kind } of licensing.userDueNotices()) {
+    const user = await client.users.fetch(userId).catch(() => null);
+    if (!user) continue;
+    const st = licensing.userStatus(userId);
+    const { dashboardUrl } = require('./commands');
+    const title = kind === 'expired' ? 'Sua assinatura expirou' : kind === 'd1' ? 'Sua assinatura vence amanhã' : 'Sua assinatura vence em 3 dias';
+    const body =
+      kind === 'expired'
+        ? 'A assinatura do VANTIS SECURITY na sua conta expirou.\n\n> **A proteção parou** em todos os servidores em que você é dono ou administrador.'
+        : `A assinatura da sua conta vence em **${new Date(st.expiresAt).toLocaleString('pt-BR')}**.\n\n> Quando vencer, a proteção para em todos os seus servidores.`;
+    const { licenseButtons } = require('./commands');
+    const embed = ui.base().setTitle(title).setDescription(body).addFields(ui.field('Como renovar', `Compre um plano novo${dashboardUrl() ? ` em ${dashboardUrl()}/loja` : ''}.\n-# O tempo novo soma ao que ainda resta.`));
+    await user.send({ embeds: [embed], components: licenseButtons() }).catch(() => {});
+  }
+}
+
 const touchStructure = (guild) => guild && licensing.isActive(guild) && backup.scheduleChangeBackup(guild, BACKUP_GUARDS);
 
 /** Avisa o dono do servidor (e o canal de logs) quando a assinatura está para vencer ou venceu. */

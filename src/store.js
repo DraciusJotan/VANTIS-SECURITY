@@ -1,0 +1,222 @@
+'use strict';
+
+/**
+ * Loja: venda de planos pelo Mercado Pago (Checkout Pro).
+ *
+ * Fluxo:
+ *  1. Cliente logado escolhe o plano (e, se quiser, o servidor) → createCheckout cria o pedido
+ *     e uma "preferência" no Mercado Pago, e devolve o link de pagamento.
+ *  2. O cliente paga (Pix, cartão, boleto; não precisa ter conta no Mercado Pago).
+ *  3. O Mercado Pago avisa no webhook, ou o cliente volta para a página de retorno.
+ *  4. confirmPayment consulta o pagamento DIRETO na API do Mercado Pago (nunca confia só no aviso),
+ *     confere pedido e valor e entrega: gera a key, ativa no servidor escolhido e manda por DM.
+ *
+ * Variáveis de ambiente (no Render):
+ *   MP_ACCESS_TOKEN      credencial "Access Token" da aplicação no Mercado Pago (obrigatória)
+ *   MP_WEBHOOK_SECRET    "assinatura secreta" dos webhooks (recomendada: valida que o aviso veio do Mercado Pago)
+ */
+const crypto = require('node:crypto');
+const storage = require('./storage');
+const licensing = require('./licensing');
+
+const GLOBAL = '__global__';
+const MP_API = 'https://api.mercadopago.com';
+const PLAN_DAYS = { monthly: 30, semiannual: 180, annual: 365 };
+const PLAN_NAMES = { monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual' };
+
+const token = () => process.env.MP_ACCESS_TOKEN?.trim() || '';
+const enabled = () => Boolean(token());
+
+function orders() {
+  const g = storage.getGuildState(GLOBAL);
+  if (!g.orders) g.orders = [];
+  return g.orders;
+}
+const save = () => storage.saveGuildState(GLOBAL);
+
+/** "R$ 14,90" → 14.9 ; devolve null se não der para entender. */
+function parsePrice(text) {
+  const t = String(text || '').replace(/[^\d.,]/g, '');
+  if (!/\d/.test(t)) return null;
+  let v;
+  if (t.includes(',')) v = t.replace(/\./g, '').replace(',', '.'); // 1.149,90 (formato brasileiro)
+  else if (/^\d+\.\d{1,2}$/.test(t)) v = t; // 19.90
+  else v = t.replace(/\./g, ''); // 1.149
+  const n = Math.round(Number(v) * 100) / 100;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function plans() {
+  const p = licensing.settings().prices;
+  return Object.keys(PLAN_DAYS).map((id) => ({ id, name: PLAN_NAMES[id], days: PLAN_DAYS[id], label: p[id], amount: parsePrice(p[id]) }));
+}
+
+async function mp(method, path, body, idempotencyKey) {
+  const res = await fetch(MP_API + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token()}`,
+      'Content-Type': 'application/json',
+      ...(idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Mercado Pago respondeu ${res.status}: ${data.message || data.error || 'erro'}`);
+  return data;
+}
+
+/** Cria o pedido e o link de pagamento. */
+async function createCheckout({ user, plan, baseUrl }) {
+  if (!enabled()) throw new Error('O pagamento online ainda não está configurado.');
+  const p = plans().find((x) => x.id === plan);
+  if (!p) throw new Error('Plano inválido.');
+  if (!p.amount) throw new Error('O preço deste plano não está configurado corretamente. Avise o suporte.');
+
+  const order = {
+    id: crypto.randomBytes(10).toString('hex'),
+    userId: user.id,
+    username: user.username,
+    plan,
+    days: p.days,
+    amount: p.amount,
+    status: 'pending',
+    paymentId: null,
+    keyCode: null,
+    activated: false,
+    createdAt: Date.now(),
+    paidAt: null,
+  };
+  const pref = await mp(
+    'POST',
+    '/checkout/preferences',
+    {
+      items: [{ id: `vantis-${plan}`, title: `VANTIS SECURITY · Plano ${p.name} (${p.days} dias)`, quantity: 1, currency_id: 'BRL', unit_price: p.amount }],
+      external_reference: order.id,
+      metadata: { order_id: order.id },
+      notification_url: `${baseUrl}/webhooks/mercadopago`,
+      // O Mercado Pago acrescenta &payment_id=... ao voltar; a página confere o pagamento com ele.
+      back_urls: {
+        success: `${baseUrl}/loja?pedido=${order.id}`,
+        pending: `${baseUrl}/loja?pedido=${order.id}`,
+        failure: `${baseUrl}/loja?pedido=${order.id}`,
+      },
+      auto_return: 'approved',
+      statement_descriptor: 'VANTIS SECURITY',
+    },
+    order.id,
+  );
+  order.preferenceId = pref.id;
+  orders().unshift(order);
+  // mantém o histórico enxuto: pedidos não pagos com mais de 30 dias saem
+  const g = storage.getGuildState(GLOBAL);
+  g.orders = g.orders.filter((o) => o.status === 'approved' || Date.now() - o.createdAt < 30 * 86_400_000).slice(0, 2000);
+  save();
+  return { order: publicOrder(order), checkoutUrl: pref.init_point };
+}
+
+/**
+ * Valida a assinatura do webhook (x-signature) quando MP_WEBHOOK_SECRET está configurado.
+ * Mesmo sem isso o pagamento é conferido na API, então um aviso falso nunca libera key.
+ */
+function verifySignature(headers, dataId) {
+  const secret = process.env.MP_WEBHOOK_SECRET?.trim();
+  if (!secret) return true;
+  const sig = String(headers['x-signature'] || '');
+  const parts = Object.fromEntries(sig.split(',').map((kv) => kv.trim().split('=')));
+  if (!parts.ts || !parts.v1) return false;
+  const manifest = `id:${String(dataId).toLowerCase()};request-id:${headers['x-request-id'] || ''};ts:${parts.ts};`;
+  const expected = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(parts.v1));
+  } catch {
+    return false;
+  }
+}
+
+let deliver = async () => {}; // definido pelo servidor do painel (ativar no servidor + DM)
+function onApproved(fn) {
+  deliver = fn;
+}
+
+const inFlight = new Set();
+
+/**
+ * Consulta um pagamento no Mercado Pago e, se aprovado e válido, entrega o pedido.
+ * Idempotente: chamar várias vezes para o mesmo pagamento não gera key duplicada.
+ */
+async function confirmPayment(paymentId) {
+  if (!enabled() || !/^\d{1,20}$/.test(String(paymentId))) return null;
+  if (inFlight.has(String(paymentId))) return null;
+  inFlight.add(String(paymentId));
+  try {
+    const pay = await mp('GET', `/v1/payments/${paymentId}`);
+    const order = orders().find((o) => o.id === pay.external_reference);
+    if (!order) return null;
+    if (order.status === 'approved') return publicOrder(order);
+
+    if (pay.status !== 'approved') {
+      order.status = ['rejected', 'cancelled', 'refunded', 'charged_back'].includes(pay.status) ? 'failed' : 'pending';
+      order.paymentId = String(pay.id);
+      save();
+      return publicOrder(order);
+    }
+    // Confere valor e moeda: o pagamento tem que ser exatamente o do pedido.
+    if (pay.currency_id !== 'BRL' || Math.round(Number(pay.transaction_amount) * 100) !== Math.round(order.amount * 100)) {
+      order.status = 'review';
+      order.paymentId = String(pay.id);
+      order.note = `Valor pago (${pay.transaction_amount} ${pay.currency_id}) diferente do pedido`;
+      save();
+      return publicOrder(order);
+    }
+
+    const [key] = licensing.createKeys({ plan: order.plan, quantity: 1, createdBy: 'loja', note: `Loja · pedido ${order.id} · @${order.username}` });
+    order.paymentId = String(pay.id);
+    order.paidAt = Date.now();
+    order.keyCode = key.code;
+    save(); // guarda a key antes de entregar: se cair no meio, ela não se perde
+    try {
+      order.activated = Boolean(await deliver(order));
+    } catch (e) {
+      console.error('[loja] entrega:', e.message);
+    }
+    // Só aparece como "pago" depois da entrega, para a página do cliente já mostrar o plano ativo.
+    order.status = 'approved';
+    save();
+    console.log(`[loja] Pedido ${order.id} pago (${PLAN_NAMES[order.plan]}, R$ ${order.amount}) por @${order.username}`);
+    return publicOrder(order);
+  } finally {
+    inFlight.delete(String(paymentId));
+  }
+}
+
+function publicOrder(o) {
+  return {
+    id: o.id,
+    plan: o.plan,
+    planName: PLAN_NAMES[o.plan],
+    days: o.days,
+    amount: o.amount,
+    status: o.status,
+    keyCode: o.status === 'approved' ? o.keyCode : null,
+    activated: o.activated,
+    createdAt: o.createdAt,
+    paidAt: o.paidAt,
+  };
+}
+
+function ordersOf(userId) {
+  return orders().filter((o) => o.userId === userId).slice(0, 50).map(publicOrder);
+}
+
+function getOrder(id, userId) {
+  const o = orders().find((x) => x.id === id && x.userId === userId);
+  return o ? publicOrder(o) : null;
+}
+
+/** Para a aba Pagamento. */
+function allOrders(limit = 100) {
+  return orders().slice(0, limit).map((o) => ({ ...publicOrder(o), username: o.username, paymentId: o.paymentId, note: o.note || null }));
+}
+
+module.exports = { enabled, plans, parsePrice, createCheckout, verifySignature, confirmPayment, onApproved, ordersOf, getOrder, allOrders, PLAN_NAMES };

@@ -271,11 +271,11 @@
         el('div', { class: 'card-top' }, guildIco(g),
           el('div', {}, el('h2', {}, g.name), el('p', {}, `${g.memberCount ?? '?'} membros`))),
         el('p', {}, g.lockdown ? el('span', { class: 'sig alert' }, 'Modo de emergência ativo') : null, ' ', licenseBadge(g.license)),
-        el('span', { class: 'go' }, 'Abrir painel →')));
+        el('span', { class: 'go' }, 'Abrir painel')));
     cards.push(el('a', { class: 'practice-card add', href: inviteUrl, target: '_blank', rel: 'noopener' },
       el('h2', {}, '+ Adicionar a outro servidor'),
       el('p', {}, 'Convide o bot para mais um servidor. Ele aparece aqui assim que entrar.'),
-      el('span', { class: 'go' }, 'Abrir convite →')));
+      el('span', { class: 'go' }, 'Abrir convite')));
     return [topbar(), el('main', { class: 'page', id: 'main' },
       el('div', { class: 'page-head' },
         el('h1', {}, `Olá, ${first}`),
@@ -359,34 +359,37 @@
     const done = checks.filter(([ok]) => ok).length;
     const l = d.lockdown;
 
-    let tag; let next; let meta; let actions;
+    // O estado do servidor é o protagonista do hero: uma palavra, a cor e a constelação mudam com ele.
+    let state; let word; let line; let meta; let actions;
     if (l) {
-      tag = 'modo de emergência';
-      next = 'Servidor trancado';
-      meta = `Desde ${fmtDate(l.since)} · ${l.auto ? 'ativado automaticamente' : `ativado por ${l.by || 'um administrador'}`} · ${l.blockedJoins} entrada(s) barrada(s)${l.unlockAt ? ` · abre sozinho ${fmtDate(l.unlockAt)}` : ''}`;
+      state = 'state-alert';
+      word = 'Em emergência';
+      line = `Trancado desde ${fmtDate(l.since)}, ${l.auto ? 'pelo próprio bot' : `por ${l.by || 'um administrador'}`}. Motivo: ${l.reason}`;
+      meta = `${l.blockedJoins} entrada(s) barrada(s)${l.unlockAt ? `. Abre sozinho em ${fmtDate(l.unlockAt)}` : '. Só abre quando alguém desbloquear'}.`;
       actions = [el('button', { class: 'btn ok hero-cta', type: 'button', onclick: doUnlock }, 'Desbloquear servidor')];
     } else if (!d.config.enabled) {
-      tag = 'proteção desligada';
-      next = 'O anti-raid está pausado';
-      meta = 'Nada está sendo monitorado neste servidor agora.';
+      state = 'state-paused';
+      word = 'Pausado';
+      line = 'O anti-raid está desligado e nada está sendo monitorado.';
+      meta = 'Ligue de novo para voltar a proteger entradas, canais, cargos e mensagens.';
       actions = [el('button', { class: 'btn hero-cta', type: 'button', onclick: () => saveConfig({ enabled: true }) }, 'Ligar proteção')];
     } else {
-      tag = 'beyond the invisible network';
-      next = 'Servidor protegido';
-      meta = 'Entradas, canais, cargos, permissões e spam monitorados em tempo real.';
+      state = 'state-ok';
+      word = 'Protegido';
+      line = 'Entradas, canais, cargos, permissões e mensagens monitorados em tempo real.';
+      meta = inc24.length ? `${inc24.length} incidente(s) nas últimas 24h, ${crit ? `${crit} crítico(s)` : 'nenhum crítico'}.` : 'Nenhum incidente nas últimas 24h.';
       actions = [el('button', { class: 'btn ghost', type: 'button', onclick: lockdownDialog }, 'Ativar modo de emergência')];
     }
 
-    const hero = el('section', { class: `hero${l ? ' alert' : ''}` },
+    const hero = el('section', { class: `hero ${state}${l ? ' alert' : ''}` },
       networkBackdrop(),
       el('div', { class: 'hero-grad', 'aria-hidden': 'true' }),
       el('div', { class: 'hero-inner' },
         el('div', { class: 'hero-copy' },
-          el('p', { class: 'hero-tag' }, tag),
-          el('h1', { class: 'hero-title' }, d.guild.name),
+          el('p', { class: 'hero-guild' }, guildIco(d.guild), el('span', {}, d.guild.name)),
+          el('h1', { class: 'hero-title' }, el('span', { class: 'state-dot', 'aria-hidden': 'true' }), word),
           el('p', { class: 'hero-lead' },
-            el('span', { class: 'hero-kicker' }, l ? `Motivo: ${l.reason}` : 'Situação'),
-            el('span', { class: 'hero-next' }, next),
+            el('span', { class: 'hero-next' }, line),
             el('span', { class: 'hero-meta' }, meta)),
           el('div', { class: 'hero-actions' }, actions)),
         el('div', { class: 'hero-ring' }, ring(done, checks.length), el('p', { class: 'hero-ring-sub' }, `${done} de ${checks.length} itens configurados`))));
@@ -406,8 +409,8 @@
             d.health.map((x) => el('li', { class: 'alert' }, x)),
             pending.filter(([, label]) => label !== 'BOT_HEALTH').map(([, label]) => el('li', {}, label))),
           el('div', { class: 'signal-facts' },
-            el('a', { href: `#/g/${d.guild.id}/config` }, 'Abrir configuração →'),
-            !d.backups.length ? el('a', { href: `#/g/${d.guild.id}/backups` }, 'Criar backup →') : null))
+            el('a', { href: `#/g/${d.guild.id}/config` }, 'Abrir configuração'),
+            !d.backups.length ? el('a', { href: `#/g/${d.guild.id}/backups` }, 'Criar backup') : null))
       : el('div', { class: 'signal-card' },
           el('h2', {}, 'Tudo configurado'),
           el('p', {}, 'Canal de alertas, backups e permissões estão em ordem. O bot está pronto para agir sozinho.'));
@@ -573,7 +576,8 @@
   function viewOwner() {
     const o = S.owner;
     const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Personalizado']].map(([v, t]) => el('option', { value: v }, t)));
-    const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '7', 'aria-label': 'Dias' });
+    const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '7', 'aria-label': 'Dias (só no plano personalizado)', title: 'Dias (só no plano personalizado)', disabled: true });
+    plan.addEventListener('change', () => { days.disabled = plan.value !== 'custom'; });
     const qty = el('input', { id: 'k-qty', type: 'number', min: '1', max: '100', value: '1', 'aria-label': 'Quantidade' });
     const note = el('input', { id: 'k-note', maxlength: '100', placeholder: 'Anotação (ex.: comprador, Pix)', 'aria-label': 'Anotação' });
     const out = el('div', {});
@@ -634,7 +638,7 @@
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e a quantidade. "Personalizado" usa o campo de dias.')), el('div', { class: 'set-body wide' }, gen, out)),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Keys'), el('p', {}, 'Todas as keys geradas. Keys não usadas podem ser canceladas.')), el('div', { class: 'set-body wide' }, keysTable())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Servidores'), el('p', {}, 'Todos os servidores em que o bot está, com a situação da assinatura.')), el('div', { class: 'set-body wide' }, guildRows)),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Venda e key grátis'), el('p', {}, 'Preços e instruções que os clientes veem, e o link com anúncio da key de 24h.')), el('div', { class: 'set-body wide' }, settingsForm))),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Venda e key grátis'), el('p', {}, 'Preços, convite do servidor de vendas e a key grátis de 24h, como os clientes veem.')), el('div', { class: 'set-body wide' }, settingsForm))),
       footer()];
   }
 
@@ -856,7 +860,7 @@
   function incidentItem(i) {
     return el('details', { class: `inc ${i.severity}` },
       el('summary', {},
-        el('div', { class: 'inc-title' }, `${i.emoji} ${i.label}`, el('span', { class: `sig ${i.severity}` }, SEV[i.severity] || i.severity)),
+        el('div', { class: 'inc-title' }, i.label, el('span', { class: `sig ${i.severity}` }, SEV[i.severity] || i.severity)),
         el('div', { class: 'inc-when', title: fmtDate(i.at) }, ago(i.at)),
         el('div', { class: 'inc-sum' }, rich(i.summary))),
       el('div', { class: 'inc-body' },

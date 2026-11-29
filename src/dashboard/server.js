@@ -198,7 +198,6 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         at: i.at,
         type: i.type,
         label: INCIDENT_INFO[i.type]?.label || i.type,
-        emoji: INCIDENT_INFO[i.type]?.emoji || '🛡️',
         meaning: INCIDENT_INFO[i.type]?.meaning || '',
         severity: i.severity,
         summary: plainMentions(i.summary, guild),

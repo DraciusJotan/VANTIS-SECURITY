@@ -152,11 +152,21 @@ client.once(Events.ClientReady, async (c) => {
   ui.setBotUser(c.user);
   try {
     const app = await c.application.fetch();
-    const ownerIds = app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id];
-    licensing.setOwners(ownerIds);
-    console.log(`[assinatura] Dono(s) do bot: ${licensing.owners().join(', ')}`);
+    licensing.setOwners(app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id]);
   } catch (e) {
-    console.warn('[assinatura] Não consegui descobrir o dono do bot:', e.message);
+    console.warn('[assinatura] Não consegui ler o dono do app no Developer Portal:', e.message);
+  }
+  try {
+    for (const guild of c.guilds.cache.values()) {
+      for (const name of licensing.ownerNames()) {
+        const found = await guild.members.fetch({ query: name, limit: 5 }).catch(() => null);
+        found?.forEach((m) => licensing.isBotOwner(m.id, m.user.username));
+      }
+      for (const id of licensing.owners()) await guild.members.fetch(id).catch(() => null);
+    }
+    console.log(`[assinatura] Dono(s) do bot: ${licensing.owners().join(', ') || '(nenhum encontrado)'} · por usuário: ${licensing.ownerNames().join(', ')}`);
+  } catch (e) {
+    console.warn('[assinatura] Não consegui procurar o dono nos servidores:', e.message);
   }
   for (const guild of c.guilds.cache.values()) {
     await registerCommands(guild);

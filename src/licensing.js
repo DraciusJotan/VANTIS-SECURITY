@@ -24,27 +24,48 @@ const PLANS = {
   custom: { label: 'Personalizado', days: null },
 };
 
+const DEFAULT_FREE_KEY_URL = 'https://work.ink/3cAn/vantis-key';
 const DEFAULT_SETTINGS = {
-  freeKeyEnabled: false,
-  freeKeyUrl: '', // link do encurtador com anúncio; o destino dele deve ser <painel>/key/claim
+  freeKeyEnabled: true,
+  freeKeyUrl: DEFAULT_FREE_KEY_URL, // link do encurtador com anúncio; o destino dele deve ser <painel>/key/claim
   freeKeyMinSeconds: 20, // tempo mínimo entre clicar e chegar no /key/claim
   prices: { monthly: 'R$ 14,90', semiannual: 'R$ 79,90', annual: 'R$ 149,90' },
   buyInfo: 'Fale com o dono do bot para comprar uma key.', // como comprar (Pix, Discord, site…)
 };
 
-let ownerIds = new Set((process.env.BOT_OWNER_IDS || '').split(',').map((s) => s.trim()).filter(Boolean));
+const list = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
+const ownerIds = new Set(list(process.env.BOT_OWNER_IDS));
+// Donos também por nome de usuário do Discord (o ID é descoberto sozinho quando o bot vê a pessoa).
+const ownerUsernames = new Set(list(process.env.BOT_OWNER_USERNAMES || 'j9sncgoat').map((u) => u.toLowerCase()));
 
 function setOwners(ids) {
   for (const id of ids) if (id) ownerIds.add(id);
 }
-const isBotOwner = (userId) => ownerIds.has(userId);
+/** Dono do bot? Pelo ID, ou pelo nome de usuário (que já registra o ID). */
+function isBotOwner(userId, username) {
+  if (ownerIds.has(userId)) return true;
+  if (username && ownerUsernames.has(String(username).toLowerCase())) {
+    ownerIds.add(userId);
+    return true;
+  }
+  return false;
+}
 const owners = () => [...ownerIds];
+const ownerNames = () => [...ownerUsernames];
 
 function globalState() {
   const g = storage.getGuildState(GLOBAL);
   if (!g.keys) g.keys = [];
   if (!g.freeClaims) g.freeClaims = {};
   g.settings = { ...DEFAULT_SETTINGS, ...(g.settings || {}), prices: { ...DEFAULT_SETTINGS.prices, ...(g.settings?.prices || {}) } };
+  if (!g.settings.v) {
+    // Versão anterior salvava a key grátis desligada e sem link: aplica o link padrão uma vez.
+    if (!g.settings.freeKeyUrl) {
+      g.settings.freeKeyUrl = DEFAULT_FREE_KEY_URL;
+      g.settings.freeKeyEnabled = true;
+    }
+    g.settings.v = 1;
+  }
   return g;
 }
 const saveGlobal = () => storage.saveGuildState(GLOBAL);
@@ -128,8 +149,20 @@ function revokeKey(code) {
 // ---------------------------------------------------------------------------
 // Assinatura do servidor
 // ---------------------------------------------------------------------------
+/**
+ * Servidores do dono do bot funcionam sem key: quando ele é o dono do servidor
+ * ou é membro com Administrador.
+ */
 function isOwnerGuild(guild) {
-  return Boolean(guild?.ownerId && ownerIds.has(guild.ownerId));
+  if (!guild?.ownerId) return false;
+  if (ownerIds.has(guild.ownerId)) return true;
+  const members = guild.members?.cache;
+  if (!members) return false;
+  for (const id of ownerIds) {
+    const m = members.get(id);
+    if (m && m.permissions?.has?.('Administrator')) return true;
+  }
+  return false;
 }
 
 /** O bot pode funcionar neste servidor? Aceita o objeto do servidor ou só o ID. */
@@ -271,6 +304,7 @@ module.exports = {
   setOwners,
   isBotOwner,
   owners,
+  ownerNames,
   settings,
   updateSettings,
   createKeys,

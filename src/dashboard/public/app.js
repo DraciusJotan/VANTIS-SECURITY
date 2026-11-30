@@ -164,12 +164,13 @@
     const crit = inGuild && S.data.incidents ? S.data.incidents.filter((i) => i.severity === 'critical' && i.at > Date.now() - 86_400_000).length : 0;
     const tabs = inGuild && S.data.locked ? TABS.filter(([id]) => id === 'license') : TABS;
     const ownerLink = S.me.isOwner ? el('a', { href: '#/pagamento', class: S.ownerView ? 'active' : '' }, 'Pagamento') : null;
+    const storeLink = el('a', { href: '/loja', class: 'store-link' }, 'Loja');
     const nav = inGuild
       ? el('nav', { class: 'topnav', 'aria-label': 'Seções' },
           tabs.map(([id, label]) => el('a', {
             href: `#/g/${S.guildId}/${id}`, class: S.tab === id ? 'active' : '', 'aria-current': S.tab === id ? 'page' : null,
-          }, label, id === 'incidents' && crit ? el('span', { class: 'badge danger', 'aria-label': `${crit} críticos em 24h` }, crit) : null)), ownerLink)
-      : el('nav', { class: 'topnav', 'aria-label': 'Principal' }, el('a', { href: '#/', class: S.ownerView ? '' : 'active' }, 'Servidores'), ownerLink);
+          }, label, id === 'incidents' && crit ? el('span', { class: 'badge danger', 'aria-label': `${crit} críticos em 24h` }, crit) : null)), storeLink, ownerLink)
+      : el('nav', { class: 'topnav', 'aria-label': 'Principal' }, el('a', { href: '#/', class: S.ownerView ? '' : 'active' }, 'Servidores'), storeLink, ownerLink);
     return el('header', { class: 'topbar' },
       el('a', { class: 'brand', href: '#/' }, LOGO(), 'VANTIS', el('span', { class: 'brand-tag' }, 'SECURITY')),
       nav,
@@ -187,6 +188,7 @@
       el('div', { class: 'menu-head' }, avatar('avatar lg'),
         el('div', {}, el('b', {}, name), el('small', {}, `@${u.username}`), el('span', { class: 'role-tag' }, 'Administrador'))),
       el('a', { role: 'menuitem', href: '#/' }, 'Trocar de servidor'),
+      el('a', { role: 'menuitem', href: '/loja' }, 'Loja: planos e servidores adicionais'),
       el('a', { role: 'menuitem', href: S.me.inviteUrl, target: '_blank', rel: 'noopener' }, 'Adicionar o bot a outro servidor'),
       el('div', { class: 'menu-sep', role: 'separator' }),
       el('button', { role: 'menuitem', type: 'button', class: 'danger-item', onclick: logout }, 'Sair'));

@@ -171,12 +171,8 @@ client.once(Events.ClientReady, async (c) => {
 
   antiraid.init(c);
   ui.setBotUser(c.user);
-  try {
-    const app = await c.application.fetch();
-    licensing.setOwners(app.owner?.members ? [...app.owner.members.keys()] : [app.owner?.id]);
-  } catch (e) {
-    console.warn('[assinatura] Não consegui ler o dono do app no Developer Portal:', e.message);
-  }
+  // Donos do bot: SÓ os IDs fixos no código (e BOT_OWNER_IDS, se existir). A conta dona do app
+  // no Developer Portal (ou o Team dele) NÃO vira dona automaticamente.
   try {
     for (const guild of c.guilds.cache.values()) {
       for (const name of licensing.ownerNames()) {

@@ -1181,16 +1181,12 @@
       el('div', { class: 'form-actions' }, el('button', { class: 'btn', type: 'submit' }, 'Salvar alterações')));
 
     const guildRows = el('ul', { class: 'sess-list' }, o.guilds.map((g) => {
-      const daysIn = el('input', { type: 'number', min: '1', max: '3650', value: '30', 'aria-label': 'Dias', class: 'days-in' });
       return el('li', { class: 'sess' },
         guildIco(g),
         el('div', {},
           el('div', { class: 'sess-top' }, el('strong', {}, g.name), licenseBadge(g.license)),
           el('div', { class: 'sess-meta' }, el('span', {}, `${g.memberCount} membros`), el('span', { class: 'mono' }, g.id))),
-        el('div', { class: 'row-actions' }, daysIn,
-          el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
-            try { await api('POST', `/api/owner/guilds/${g.id}/grant`, { days: Number(daysIn.value) }); toast(`+${daysIn.value} dia(s) para ${g.name}.`); await openOwner(); } catch (e) { toast(e.message, 'error'); }
-          } }, 'Dar dias'),
+        el('div', { class: 'row-actions' },
           g.license.active && !g.license.owner ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
             if (!(await confirmBox({ title: 'Encerrar assinatura?', text: `A proteção de **${g.name}** para agora.`, ok: 'Encerrar' }))) return;
             try { await api('POST', `/api/owner/guilds/${g.id}/cancel`); toast('Assinatura encerrada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }

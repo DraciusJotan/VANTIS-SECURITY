@@ -66,7 +66,7 @@
         el('div', { class: 'hero-inner' },
           el('div', { class: 'hero-copy' },
             el('p', { class: 'hero-hello' }, 'VANTIS SECURITY'),
-            el('h1', { class: 'hero-title' }, 'Proteção para todos os seus servidores'),
+            el('h1', { class: 'hero-title' }, 'Proteção para os seus servidores do Discord'),
             el('p', { class: 'hero-lead' }, el('span', { class: 'hero-next' }, 'Cada plano protege até 3 servidores do Discord em que você é dono ou administrador. Precisa de mais? Adicione servidores pagando menos por cada um.'))))),
     );
 
@@ -94,9 +94,17 @@
 
   function renderUser(me) {
     const box = document.getElementById('store-user');
-    box.replaceChildren(me
-      ? el('span', { class: 'store-user-name' }, `@${me.user.username}`)
-      : el('a', { class: 'btn ghost small', href: '/login?next=/loja' }, 'Entrar com Discord'));
+    if (!me) {
+      box.replaceChildren(el('a', { class: 'btn ghost small', href: '/login?next=/loja&trocar=1' }, 'Entrar com Discord'));
+      return;
+    }
+    const out = el('button', { class: 'btn ghost small', type: 'button', title: 'Sair e entrar com outra conta do Discord' }, 'Trocar de conta');
+    out.addEventListener('click', async () => {
+      out.disabled = true;
+      await fetch('/logout', { method: 'POST', headers: { 'X-Requested-With': 'vantis-dashboard' } }).catch(() => {});
+      location.href = '/login?next=/loja&trocar=1';
+    });
+    box.replaceChildren(el('span', { class: 'store-user-name' }, `Conectado como @${me.user.username}`), out);
   }
 
   function planColumn(p, info, me) {
@@ -104,7 +112,7 @@
     const best = p.id === 'annual';
     const btn = el('button', { class: best ? 'btn' : 'btn ghost', type: 'button' }, 'Comprar');
     btn.addEventListener('click', async () => {
-      if (!me) { location.href = '/login?next=/loja'; return; }
+      if (!me) { location.href = '/login?next=/loja&trocar=1'; return; }
       if (!info.enabled) {
         if (info.buyDiscordUrl) location.href = info.buyDiscordUrl;
         else toast('O pagamento online ainda não está disponível.', 'error');
@@ -135,7 +143,7 @@
     const btn = el('button', { class: 'btn', type: 'button' }, 'Adicionar servidor');
     const hasPlan = me?.account?.active && !me.account.owner;
     btn.addEventListener('click', async () => {
-      if (!me) { location.href = '/login?next=/loja'; return; }
+      if (!me) { location.href = '/login?next=/loja&trocar=1'; return; }
       if (!hasPlan) { toast('Compre um plano primeiro: o servidor adicional aumenta as vagas do plano.', 'error'); return; }
       if (!info.enabled) { if (info.buyDiscordUrl) location.href = info.buyDiscordUrl; else toast('O pagamento online ainda não está disponível.', 'error'); return; }
       btn.disabled = true; btn.textContent = 'Abrindo pagamento…';

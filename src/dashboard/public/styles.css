@@ -407,7 +407,7 @@ input:disabled { opacity: .4; cursor: not-allowed; }
 
 /* ---------- loja ---------- */
 .store .topbar .topnav { margin-left: 18px; }
-.store-user { margin-left: auto; color: var(--ash-2); font-size: 14px; font-weight: 600; }
+.store-user { margin-left: auto; display: flex; align-items: center; gap: 12px; color: var(--ash-2); font-size: 14px; font-weight: 600; }
 .store-page { max-width: 1040px; }
 .store-hero { min-height: 0; margin-bottom: 22px; }
 .store-hero .hero-inner { padding: 40px 44px; }

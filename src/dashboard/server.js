@@ -236,7 +236,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('scope', 'identify');
     url.searchParams.set('state', state);
-    url.searchParams.set('prompt', 'none');
+    // "trocar": mostra a tela do Discord com a conta que vai entrar (lá dá para trocar de conta)
+    url.searchParams.set('prompt', reqUrl?.searchParams.get('trocar') ? 'consent' : 'none');
     redirect(res, url.toString(), [cookie('vs_state', state, 600), cookie('vs_next', encodeURIComponent(next), 600)]);
   }
 

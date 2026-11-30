@@ -621,9 +621,10 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     if (rest[0] === 'orders' && rest[1] && method === 'GET') {
       let order = store.getOrder(rest[1], session.user.id);
       if (!order) return fail(res, 404, 'Pedido não encontrado.');
-      const pid = url.searchParams.get('payment_id') || url.searchParams.get('collection_id');
-      if (order.status !== 'approved' && pid) {
-        await store.confirmPayment(pid).catch((e) => console.error('[loja] confirmação:', e.message));
+      if (order.status !== 'approved') {
+        await store.refresh(rest[1], session.user.id).catch((e) => console.error('[loja] confirmação:', e.message));
+        const pid = url.searchParams.get('payment_id') || url.searchParams.get('collection_id');
+        if (pid && /^\d+$/.test(pid)) await store.confirmPayment(pid).catch((e) => console.error('[loja] confirmação:', e.message));
         order = store.getOrder(rest[1], session.user.id);
       }
       return json(res, 200, { order });
@@ -633,7 +634,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
   /**
    * Aviso do Mercado Pago. Responde 200 rápido e confere o pagamento na API em seguida.
-   * Formato: ?type=payment&data.id=123  (ou corpo {type:'payment', data:{id:'123'}}).
+   * Formato (API de Orders): ?type=order&data.id=ORD...  (corpo {type:'order', action:'order.processed', data:{id}}).
+   * Avisos antigos ?type=payment&data.id=123 continuam aceitos.
    */
   async function mercadoPagoWebhook(req, res, url) {
     if (req.method !== 'POST') return send(res, 405, 'Método não permitido', 'text/plain; charset=utf-8');
@@ -645,13 +647,14 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     }
     const type = url.searchParams.get('type') || url.searchParams.get('topic') || body.type || body.topic;
     const id = url.searchParams.get('data.id') || body?.data?.id || (type === 'payment' ? url.searchParams.get('id') : null);
-    if (type !== 'payment' || !id) return json(res, 200, { ignored: true });
+    const isOrder = type === 'order' || type === 'orders_v2';
+    if ((type !== 'payment' && !isOrder) || !id) return json(res, 200, { ignored: true });
     if (!store.verifySignature(req.headers, id)) {
       console.warn('[loja] Webhook com assinatura inválida recusado');
       return fail(res, 401, 'assinatura inválida');
     }
     json(res, 200, { received: true });
-    store.confirmPayment(id).catch((e) => console.error('[loja] webhook:', e.message));
+    (isOrder ? store.confirmOrder(id) : store.confirmPayment(id)).catch((e) => console.error('[loja] webhook:', e.message));
   }
 
   // Entrega de pedido pago: ativa no servidor escolhido (se ainda for admin) e manda a key por DM.

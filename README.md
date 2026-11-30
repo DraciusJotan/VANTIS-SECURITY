@@ -150,9 +150,9 @@ Um plano novo **soma** ao tempo que ainda resta. O assinante recebe DM 3 dias e 
 - **Segurança:** o bot nunca confia só no aviso do Mercado Pago. Ele sempre consulta o pagamento direto na API e confere pedido, moeda e valor. Avisos repetidos não geram key em dobro, e pagamento com valor diferente fica em análise.
 - **Para ligar:**
   1. Abra uma **conta vendedora** no Mercado Pago (PJ/CNPJ é a mais indicada para sócios).
-  2. Em **Suas integrações**, crie uma aplicação ("Checkout Pro") e copie o **Access Token de produção**.
+  2. Em **Suas integrações**, crie uma aplicação **Checkout Pro** com o tipo **API de Orders** e copie o **Access Token de produção**.
   3. No Render, em **Environment**, adicione `MP_ACCESS_TOKEN` com o Access Token.
-  4. Na aplicação do Mercado Pago, em **Webhooks**, cadastre `https://vantis-security.onrender.com/webhooks/mercadopago` com o evento **Pagamentos**, copie a **assinatura secreta** e adicione no Render como `MP_WEBHOOK_SECRET`.
+  4. Na aplicação do Mercado Pago, em **Webhooks**, cadastre `https://vantis-security.onrender.com/webhooks/mercadopago` com o evento **Order (Mercado Pago)**, copie a **assinatura secreta** e adicione no Render como `MP_WEBHOOK_SECRET`.
   5. Confira os preços na aba **Pagamento**: a loja cobra exatamente o valor escrito ali (ex.: `R$ 14,90`).
 - **Sem `MP_ACCESS_TOKEN`:** a loja mostra os planos e o botão de compra leva ao Discord de vendas.
 

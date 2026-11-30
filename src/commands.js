@@ -211,9 +211,10 @@ async function securityStatus(interaction) {
       ui.field('Últimas 24h', recent.length ? `**${recent.length}** incidente(s)\n-# ${critical ? `${critical} crítico(s)` : 'nenhum crítico'}` : 'Nenhum incidente'),
     ),
     ...ui.row(
-      ui.field('Raid', `**${config.joinLimit}** entradas\n-# em ${config.joinWindowSec}s`),
-      ui.field('Nuke', `**${config.channelDeleteLimit}** canais apagados\n-# por pessoa em ${config.actionWindowSec}s`),
-      ui.field('Spam', `**${config.spamMessages}** mensagens\n-# em ${config.spamWindowSec}s`),
+      // São LIMITES de detecção (configuração), não histórico: o histórico é "Últimas 24h".
+      ui.field('Limite de raid', `${config.joinLimit} entradas em ${config.joinWindowSec}s\n-# acima disso, tranca o servidor`),
+      ui.field('Limite de nuke', `${config.channelDeleteLimit} canais apagados em ${config.actionWindowSec}s\n-# por pessoa`),
+      ui.field('Limite de spam', `${config.spamMessages} mensagens em ${config.spamWindowSec}s\n-# por pessoa`),
     ),
     ui.field('Respostas automáticas', [
       `${ui.onOff(config.autoLockdown, 'Emergência automática')}    ${ui.onOff(config.autoRestore, 'Restauração automática')}`,
@@ -222,13 +223,23 @@ async function securityStatus(interaction) {
     ].join('\n')),
     ...ui.row(
       ui.field('Contra o responsável', `${ACTION_CHOICES.executor.find((c) => c.value === config.executorAction)?.name}`),
-      ui.field('Alertas', `${config.logChannelId ? `<#${config.logChannelId}>` : 'DM do dono'}${config.alertRoleId ? `\n-# marca <@&${config.alertRoleId}>` : ''}`),
+      ui.field('Alertas', alertTarget(guild, config)),
       ui.field('Confiáveis', `**${config.trustedUserIds.length}**\n-# ignorados pelo anti-raid`),
     ),
   );
   if (health.length) embed.addFields(ui.field('Precisa de atenção', ui.bullets(health)));
   if (lic.via === 'account') ui.footer(embed, 'Coberto pela assinatura da conta de um administrador');
   await reply(interaction, embed, { components: hubButtons(`/#/g/${guild.id}/overview`) });
+}
+
+/** Onde chegam os alertas. Canal apagado ou invisível para o bot vira um aviso em vez de "# unknown". */
+function alertTarget(guild, config) {
+  let where;
+  if (!config.logChannelId) where = 'DM do dono\n-# escolha um canal no Hub';
+  else if (guild.channels.cache.has(config.logChannelId)) where = `<#${config.logChannelId}>`;
+  else where = '`CANAL NÃO ENCONTRADO`\n-# foi apagado ou o bot não vê; escolha outro no Hub';
+  const role = config.alertRoleId && guild.roles.cache.has(config.alertRoleId) ? `\n-# marca <@&${config.alertRoleId}>` : '';
+  return where + role;
 }
 
 /** Botão para abrir o Hub (opcionalmente numa página dele). */

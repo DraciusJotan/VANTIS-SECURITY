@@ -163,7 +163,7 @@
     const toggle = el('button', { class: 'hub-toggle', type: 'button' });
     const paintToggle = () => {
       const c = hubCompact();
-      toggle.replaceChildren(icon(c ? 'right' : 'left'), el('span', { class: 'hub-label' }, 'Só ícones'));
+      toggle.replaceChildren(icon(c ? 'right' : 'left'));
       toggle.title = c ? 'Mostrar ícones com legenda' : 'Mostrar só os ícones';
       toggle.setAttribute('aria-pressed', String(c));
       toggle.setAttribute('aria-label', toggle.title);
@@ -187,7 +187,18 @@
             el('p', { class: 'hub-title' }, icon('lock', 'ico tiny'), el('span', { class: 'hub-label' }, 'Somente dono')),
             item('pay', '#/pagamento', 'Pagamento', 'pay'))
         : null,
-      el('div', { class: 'hub-foot' }, toggle));
+      el('div', { class: 'hub-foot' }, hubAccount(), toggle));
+  }
+
+  /** Cartão da conta no pé do Hub: foto, nome e situação do plano (abre a Assinatura). */
+  function hubAccount() {
+    const u = S.me.user;
+    const acc = S.me.account || {};
+    const status = acc.owner ? 'Dono do bot' : acc.active ? `${acc.label} · ${daysLeft(acc.expiresAt)}d` : 'Sem plano';
+    return el('a', { class: `hub-account${S.accountView ? ' active' : ''}`, href: '#/assinatura', title: `Assinatura de @${u.username}` },
+      avatarImg(u, 'hub-avatar'),
+      el('span', { class: 'hub-label hub-account-text' }, el('b', {}, u.globalName || u.username),
+        el('small', { class: acc.owner || acc.active ? 'ok' : 'off' }, status)));
   }
 
   /** Seletor de servidor + seções do servidor aberto. */
@@ -372,9 +383,9 @@
     const erro = params.get('erro');
     if (erro) history.replaceState(null, '', '/');
     const errText = {
-      cancelado: 'O login foi cancelado no Discord.',
-      estado: 'O login expirou ou foi aberto em outra aba. Tente de novo.',
-      oauth: 'O Discord recusou o login. Confira o Client Secret e o Redirect no Developer Portal.',
+      cancelado: 'O login foi cancelado no Discord. Clique em Entrar com Discord para tentar de novo.',
+      estado: 'O login expirou ou foi aberto em outra aba. Clique em Entrar com Discord de novo.',
+      oauth: 'O Discord recusou o login. Tente de novo em alguns segundos.',
     }[erro];
     const discordIco = () => {
       const ns = 'http://www.w3.org/2000/svg';
@@ -385,17 +396,43 @@
       svg.append(p);
       return svg;
     };
-    return el('main', { class: 'gate' },
+    // Um ataque do começo ao fim, do jeito que o VANTIS responde (o "replay" da tela de entrada).
+    const REPLAY = [
+      ['21:04:07', 'alert', '12 contas novas entraram em 15 segundos', 'Onda de entradas acima do limite do servidor.'],
+      ['21:04:08', 'lock', 'Servidor trancado', 'Convites pausados, verificação no máximo e quem entra é expulso.'],
+      ['21:04:09', 'shield', 'Atacante neutralizado', 'Cargos removidos de quem apagou 3 canais. Canais falsos apagados.'],
+      ['21:04:56', 'restore', 'Servidor restaurado', 'O ataque parou e o backup de antes dele voltou sozinho.'],
+    ];
+    const replay = el('ol', { class: 'replay', 'aria-label': 'Exemplo: como o VANTIS reage a um raid' },
+      REPLAY.map(([t, ico, title, text], i) => el('li', { class: `replay-step step-${i}${i === REPLAY.length - 1 ? ' done' : ''}` },
+        el('time', {}, t),
+        el('span', { class: 'replay-node' }, icon(ico)),
+        el('div', {}, el('b', {}, title), el('p', {}, text)))));
+
+    return el('main', { class: 'gate gate-v2' },
       networkBackdrop(),
-      el('div', { class: 'gate-inner' },
-        el('div', { class: 'gate-brand' }, LOGO(), el('span', {}, 'VANTIS')),
-        el('p', { class: 'tagline' }, 'security · painel de proteção'),
+      el('section', { class: 'gate-story' },
+        el('a', { class: 'gate-mark', href: '/loja', 'aria-label': 'VANTIS SECURITY' }, LOGO(), el('span', {}, 'VANTIS'), el('small', {}, 'Security')),
+        el('h1', { class: 'gate-title' }, 'Seu servidor do Discord, vigiado a cada segundo.'),
+        el('p', { class: 'gate-lead' }, 'Anti-raid, anti-nuke e backups que agem sozinhos. Você acompanha e ajusta tudo pelo Hub.'),
+        el('figure', { class: 'replay-card' },
+          replay,
+          el('figcaption', {}, 'Um raid do começo ao fim, em 49 segundos, sem ninguém da staff online.'))),
+      el('section', { class: 'gate-panel' },
+        el('a', { class: 'gate-mark gate-mark-mobile', href: '/loja', 'aria-hidden': 'true', tabindex: '-1' }, LOGO(), el('span', {}, 'VANTIS'), el('small', {}, 'Security')),
         el('div', { class: 'gate-card' },
-          el('h2', {}, 'Entrar no painel'),
-          el('p', { class: 'sub' }, 'Use sua conta do Discord. Você verá só os servidores em que é ', el('strong', {}, 'administrador'), '.'),
+          el('h2', {}, 'Entrar no Hub'),
+          el('p', { class: 'sub' }, 'Use sua conta do Discord. Você verá os servidores em que é ', el('strong', {}, 'dono ou administrador'), '.'),
           errText ? el('div', { class: 'form-msg error', role: 'alert' }, errText) : null,
-          el('a', { class: 'btn block', href: '/login' }, discordIco(), 'Entrar com Discord'),
-          el('p', { class: 'privacy-hint' }, 'O painel recebe apenas seu nome e avatar do Discord. Nenhuma mensagem sua é lida.'))));
+          el('a', { class: 'btn block discord', href: '/login' }, discordIco(), 'Entrar com Discord'),
+          el('ul', { class: 'gate-facts' },
+            el('li', {}, 'O Hub recebe só seu nome e sua foto do Discord.'),
+            el('li', {}, 'Nenhuma mensagem sua é lida.'),
+            el('li', {}, 'Você pode sair quando quiser.')),
+          el('div', { class: 'gate-alt' },
+            el('span', {}, 'Ainda não tem plano?'),
+            el('a', { href: '/loja' }, 'Ver planos e preços'))),
+        el('p', { class: 'gate-legal' }, el('a', { href: '/termos' }, 'Termos de uso'), el('span', { 'aria-hidden': 'true' }, ' / '), 'VANTIS SECURITY')));
   }
 
   async function logout() {
@@ -408,7 +445,6 @@
   // ---------------------------------------------------------------- servidores
   function viewPicker() {
     const { guilds, inviteUrl } = S.me;
-    const first = (S.me.user.globalName || S.me.user.username).split(' ')[0];
     const cards = guilds.map((g) =>
       el('button', { class: 'practice-card', type: 'button', onclick: () => (location.hash = `#/g/${g.id}/overview`) },
         el('div', { class: 'card-top' }, guildIco(g),
@@ -420,10 +456,58 @@
       el('p', {}, 'Convide o bot para mais um servidor. Ele aparece aqui assim que entrar.'),
       el('span', { class: 'go' }, 'Abrir convite')));
     return shell(topbar(), el('main', { class: 'page', id: 'main' },
-      el('div', { class: 'page-head' },
-        el('h1', {}, `Olá, ${first}`),
-        el('p', {}, guilds.length ? 'Escolha o servidor que você quer proteger ou configurar.' : 'O bot ainda não está em nenhum servidor em que você é administrador.')),
+      accountSummary(),
+      el('div', { class: 'section-head picker-head' },
+        el('div', {}, el('h2', {}, 'Seus servidores'),
+          el('p', {}, guilds.length ? 'Escolha o servidor que você quer proteger ou configurar.' : 'O bot ainda não está em nenhum servidor em que você é administrador.'))),
       el('div', { class: 'practice-grid' }, cards)), footer());
+  }
+
+  /** Resumo da conta no topo do Hub: plano, vagas, servidores protegidos e alertas da semana. */
+  function accountSummary() {
+    const u = S.me.user;
+    const acc = S.me.account || {};
+    const guilds = S.me.guilds || [];
+    const first = (u.globalName || u.username).split(' ')[0];
+    const protectedCount = guilds.filter((g) => g.license?.active).length;
+    const used = (acc.servers || []).length;
+
+    let planValue; let planSub;
+    if (acc.owner) { planValue = 'Dono do bot'; planSub = 'Seus servidores funcionam sem plano'; }
+    else if (acc.active) { planValue = acc.label; planSub = `Válido até ${new Date(acc.expiresAt).toLocaleDateString('pt-BR')} · ${daysLeft(acc.expiresAt)} dia(s)`; }
+    else { planValue = acc.expiresAt ? 'Expirado' : 'Sem plano'; planSub = 'Compre na Loja ou ative uma key'; }
+
+    const slots = acc.owner
+      ? el('div', { class: 'sum-metric' }, el('span', { class: 'sum-k' }, 'Vagas'), el('b', {}, 'Sem limite'), el('small', {}, 'Conta de dono'))
+      : el('div', { class: 'sum-metric' }, el('span', { class: 'sum-k' }, 'Vagas de servidor'),
+          el('b', {}, acc.active ? `${used} de ${acc.slots}` : '—'),
+          acc.active
+            ? el('div', { class: 'meter', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(acc.slots), 'aria-valuenow': String(used), 'aria-label': 'Vagas em uso' },
+                el('span', { style: null, class: 'meter-fill', 'data-pct': String(Math.round((used / Math.max(acc.slots, 1)) * 100)) }))
+            : el('small', {}, 'Sem plano ativo'));
+
+    const alerts = S.me.alerts || [];
+    const alertList = alerts.length
+      ? el('ul', { class: 'sum-alerts' }, alerts.map((a) => el('li', {},
+          el('a', { href: `#/g/${a.guildId}/incidents` },
+            el('span', { class: `dot ${a.severity === 'critical' ? 'alert' : 'warn'}`, 'aria-hidden': 'true' }),
+            el('span', { class: 'grow' }, el('b', {}, a.label), el('small', {}, a.guildName)),
+            el('time', {}, ago(a.at))))))
+      : el('p', { class: 'sum-quiet' }, 'Nenhum alerta grave nos seus servidores nos últimos 7 dias.');
+
+    const box = el('section', { class: 'summary', 'aria-label': 'Resumo da sua conta' },
+      el('div', { class: 'sum-id' },
+        avatarImg(u, 'sum-avatar'),
+        el('div', {}, el('h1', {}, `Olá, ${first}`), el('p', {}, `@${u.username}`)),
+        el('a', { class: 'btn ghost small sum-cta', href: acc.owner || acc.active ? '#/assinatura' : '/loja' }, acc.owner || acc.active ? 'Minha assinatura' : 'Ver planos')),
+      el('div', { class: 'sum-metrics' },
+        el('div', { class: 'sum-metric' }, el('span', { class: 'sum-k' }, 'Plano'), el('b', {}, planValue), el('small', {}, planSub)),
+        slots,
+        el('div', { class: 'sum-metric' }, el('span', { class: 'sum-k' }, 'Servidores protegidos'), el('b', {}, `${protectedCount} de ${guilds.length}`), el('small', {}, guilds.length ? 'em que o bot está e você é admin' : 'Convide o bot para começar'))),
+      el('div', { class: 'sum-feed' }, el('h2', {}, 'Alertas da semana'), alertList));
+    // largura da barra de vagas sem estilo inline (CSP): aplicada depois de montar
+    requestAnimationFrame(() => box.querySelectorAll('.meter-fill').forEach((f) => { f.style.width = `${f.dataset.pct}%`; }));
+    return box;
   }
 
   // ---------------------------------------------------------------- servidor
@@ -1029,13 +1113,17 @@
   function viewOwner() {
     const o = S.owner;
     const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Plano personalizado'], ['extra', 'Servidor adicional']].map(([v, t]) => el('option', { value: v }, t)));
-    const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '7', 'aria-label': 'Dias (só no plano personalizado)', title: 'Dias (só no plano personalizado)', disabled: true });
+    const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '30', disabled: true });
+    const daysHint = el('small', { class: 'field-hint' }, 'O plano já define os dias');
     plan.addEventListener('change', () => {
-      days.disabled = plan.value !== 'custom' && plan.value !== 'extra';
-      if (plan.value === 'extra' && !days.value) days.value = '30';
+      const free = plan.value === 'custom' || plan.value === 'extra';
+      days.disabled = !free;
+      daysHint.textContent = free ? 'Quantos dias a key vale' : 'O plano já define os dias';
+      if (!free) days.value = { monthly: 30, semiannual: 180, annual: 365 }[plan.value];
     });
-    const qty = el('input', { id: 'k-qty', type: 'number', min: '1', max: '100', value: '1', 'aria-label': 'Quantidade' });
-    const note = el('input', { id: 'k-note', maxlength: '100', placeholder: 'Anotação (ex.: comprador, Pix)', 'aria-label': 'Anotação' });
+    const qty = el('input', { id: 'k-qty', type: 'number', min: '1', max: '100', value: '1' });
+    const note = el('input', { id: 'k-note', maxlength: '100', placeholder: 'Ex.: comprador, Pix de 14,90' });
+    const field = (id, label, ctl, hint) => el('div', { class: 'field' }, el('label', { for: id }, label), ctl, hint || null);
     const out = el('div', {});
     const gen = el('form', { class: 'owner-gen', onsubmit: async (e) => {
       e.preventDefault();
@@ -1045,7 +1133,12 @@
         S.owner = await api('GET', '/api/owner');
         document.getElementById('owner-keys').replaceWith(keysTable());
       } catch (err) { toast(err.message, 'error'); }
-    } }, plan, days, qty, note, el('button', { class: 'btn', type: 'submit' }, 'Gerar'));
+    } },
+      field('k-plan', 'Plano', plan),
+      field('k-days', 'Dias', days, daysHint),
+      field('k-qty', 'Quantidade', qty),
+      field('k-note', 'Anotação (opcional)', note),
+      el('button', { class: 'btn gen-btn', type: 'submit' }, 'Gerar keys'));
 
     const s = o.settings;
     const fFree = el('input', { type: 'checkbox', checked: s.freeKeyEnabled });
@@ -1190,9 +1283,21 @@
         el('input', { type: 'checkbox', id, checked: Boolean(v), onchange: (e) => setDirty(spec.key, e.target.checked) }), el('span', {}));
     }
     if (spec.type === 'int') {
-      return [el('input', { type: 'number', id, min: spec.min, max: spec.max, step: '1', value: v,
-        oninput: (e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) setDirty(spec.key, n); } }),
-      el('span', { class: 'unit' }, unitFor(spec.key))];
+      // Campo numérico com - e + e a unidade dentro do próprio campo.
+      const input = el('input', { type: 'number', id, min: spec.min, max: spec.max, step: '1', value: v, inputmode: 'numeric',
+        oninput: (e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) setDirty(spec.key, n); } });
+      const step = (delta) => {
+        const cur = Number(input.value);
+        const n = Math.min(spec.max, Math.max(spec.min, (Number.isInteger(cur) ? cur : Number(v)) + delta));
+        input.value = n;
+        setDirty(spec.key, n);
+      };
+      const unit = unitFor(spec.key);
+      return el('div', { class: 'num-field' },
+        el('button', { class: 'num-step', type: 'button', tabindex: '-1', 'aria-label': 'Diminuir', onclick: () => step(-1) }, '−'),
+        input,
+        unit ? el('span', { class: 'num-unit' }, unit) : null,
+        el('button', { class: 'num-step', type: 'button', tabindex: '-1', 'aria-label': 'Aumentar', onclick: () => step(1) }, '+'));
     }
     const select = (opts) => el('select', { id, onchange: (e) => setDirty(spec.key, e.target.value || null) }, opts);
     if (spec.type === 'choice') return select(spec.choices.map((c) => el('option', { value: c.value, selected: c.value === v }, c.name)));

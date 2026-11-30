@@ -307,14 +307,25 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     if (parts[1] === 'me' && method === 'GET') {
       await refreshUser(session);
       const guilds = [];
+      const alerts = [];
+      const weekAgo = Date.now() - 7 * 86_400_000;
       for (const g of client.guilds.cache.values()) {
         if (await isAdmin(g, session.user.id)) {
           guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: lockdown.isActive(g.id), license: licensing.status(g) });
+          // Alertas recentes de todos os servidores da pessoa (resumo do Hub).
+          for (const i of storage.getGuildState(g.id).incidents || []) {
+            if (i.at < weekAgo) break;
+            if (i.severity === 'high' || i.severity === 'critical') {
+              alerts.push({ guildId: g.id, guildName: g.name, at: i.at, severity: i.severity, label: INCIDENT_INFO[i.type]?.label || i.type });
+            }
+          }
         }
       }
+      alerts.sort((x, y) => y.at - x.at);
       return json(res, 200, {
         user: session.user,
         guilds,
+        alerts: alerts.slice(0, 5),
         botName: BOT_NAME,
         botAvatar: client.user.displayAvatarURL({ size: 128 }),
         inviteUrl: `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=8`,

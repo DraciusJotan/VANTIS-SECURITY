@@ -11,10 +11,14 @@
 
   const TABS = [
     ['overview', 'Visão geral'],
+    ['modules', 'Módulos'],
     ['config', 'Configuração'],
     ['backups', 'Backups'],
     ['incidents', 'Incidentes'],
   ];
+  const TAB_ICON = { overview: 'pulse', modules: 'modules', config: 'sliders', backups: 'archive', incidents: 'alert' };
+  // Subpáginas da Configuração (no Hub, abaixo de "Configuração").
+  const CONFIG_GROUPS = [['geral', 'Geral'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Backup'], ['trusted', 'Confiáveis']];
   const GROUP_INTRO = {
     geral: 'Liga e desliga a proteção, define onde chegam os alertas e como o modo de emergência se comporta.',
     entradas: 'Detecta raids pela quantidade de pessoas entrando ao mesmo tempo e pela idade das contas.',
@@ -106,6 +110,25 @@
     lock: 'M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9.5h-13zM12 15v2.5',
     left: 'M14.5 6l-6 6 6 6',
     right: 'M9.5 6l6 6-6 6',
+    chev: 'M7 10l5 5 5-5',
+    pulse: 'M3 12h4l2.5-6 4 12 2.5-6H21',
+    modules: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+    sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+    archive: 'M3 4.5h18v4H3zM5 8.5v11h14v-11M9.5 12.5h5',
+    alert: 'M12 3.5l9.5 16.5h-19L12 3.5zM12 10v4.5M12 17.5h.01',
+    search: 'M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5L20 20',
+    shield: 'M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6L12 3z',
+    door: 'M5 21V4h10v17M15 6.5h4V21M11.5 12.5h.01M3 21h18',
+    eye: 'M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z',
+    bot: 'M6 8.5h12v10H6zM12 4.5v4M9.5 13h.01M14.5 13h.01M3.5 12.5v3M20.5 12.5v3',
+    key: 'M14.5 4a5.5 5.5 0 1 1-4.9 8L4 17.6V20h3v-2h2v-2h2l1.1-1.1M16 8.5h.01',
+    undo: 'M9 8H4V3M4.5 8A8 8 0 1 1 6 17.5',
+    gear: 'M12 4.5l1.8 1.1 2.1-.3.9 1.9 1.9.9-.3 2.1L19.5 12l-1.1 1.8.3 2.1-1.9.9-.9 1.9-2.1-.3L12 19.5l-1.8-1.1-2.1.3-.9-1.9-1.9-.9.3-2.1L4.5 12l1.1-1.8-.3-2.1 1.9-.9.9-1.9 2.1.3L12 4.5zM12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z',
+    link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+    mail: 'M4 6.5h16v11H4zM4 7l8 6 8-6',
+    restore: 'M4 12a8 8 0 1 0 2.3-5.7M4 4v4.5h4.5M12 8v4l3 2',
+    users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.5a6.5 6.5 0 0 1 3.5 5.5',
+    msg: 'M4 5h16v11H9l-5 4V5zM8 9.5h8M8 12.5h5',
   };
   function icon(name, cls = 'ico') {
     const ns = 'http://www.w3.org/2000/svg';
@@ -130,12 +153,13 @@
   const HUB_KEY = 'vs_hub';
   const hubCompact = () => localStorage.getItem(HUB_KEY) === 'icons';
 
-  /** Hub: navegação principal à esquerda. A área do dono fica separada embaixo. */
+  /** Hub: navegação principal à esquerda. Dentro de um servidor, mostra o seletor e as seções dele. */
   function hub() {
-    const where = S.ownerView ? 'pay' : (S.accountView ? 'account' : 'servers');
-    const item = (id, href, label, ico) => el('a', {
+    const inGuild = Boolean(S.data && S.guildId);
+    const where = S.ownerView ? 'pay' : (S.accountView ? 'account' : (inGuild ? null : 'servers'));
+    const item = (id, href, label, ico, extra) => el('a', {
       class: `hub-item${where === id ? ' active' : ''}`, href, title: label, 'aria-current': where === id ? 'page' : null,
-    }, icon(ico), el('span', { class: 'hub-label' }, label));
+    }, icon(ico), el('span', { class: 'hub-label' }, label), extra || null);
     const toggle = el('button', { class: 'hub-toggle', type: 'button' });
     const paintToggle = () => {
       const c = hubCompact();
@@ -153,6 +177,7 @@
     return el('aside', { class: 'hub', 'aria-label': 'Hub' },
       el('a', { class: 'hub-brand', href: '#/', title: 'VANTIS SECURITY' }, LOGO(),
         el('span', { class: 'hub-label hub-brand-text' }, 'VANTIS', el('small', {}, 'Hub'))),
+      inGuild ? guildNav() : null,
       el('nav', { class: 'hub-group', 'aria-label': 'Hub' },
         el('p', { class: 'hub-title hub-label' }, 'Hub'),
         item('servers', '#/', 'Servidores', 'servers'),
@@ -163,6 +188,50 @@
             item('pay', '#/pagamento', 'Pagamento', 'pay'))
         : null,
       el('div', { class: 'hub-foot' }, toggle));
+  }
+
+  /** Seletor de servidor + seções do servidor aberto. */
+  function guildNav() {
+    const d = S.data;
+    const crit = d.incidents ? d.incidents.filter((i) => i.severity === 'critical' && i.at > Date.now() - 86_400_000).length : 0;
+    const list = el('div', { class: 'switcher-list', role: 'menu', hidden: true },
+      (S.me.guilds || []).map((g) => el('a', {
+        class: `switcher-row${g.id === S.guildId ? ' current' : ''}`, role: 'menuitem', href: `#/g/${g.id}/overview`,
+      }, guildIco(g), el('span', { class: 'grow' }, g.name),
+        el('span', { class: `dot ${g.lockdown ? 'alert' : g.license?.active ? 'ok' : 'off'}`, title: g.lockdown ? 'Em emergência' : g.license?.active ? 'Protegido' : 'Sem assinatura' }))),
+      el('a', { class: 'switcher-row all', role: 'menuitem', href: '#/' }, icon('servers'), el('span', {}, 'Todos os servidores')));
+    const btn = el('button', { class: 'switcher', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: `Servidor: ${d.guild.name}` },
+      guildIco(d.guild),
+      el('span', { class: 'hub-label switcher-name' }, el('small', {}, 'Servidor'), d.guild.name),
+      el('span', { class: 'hub-label' }, icon('chev', 'ico tiny')));
+    const close = () => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', onDoc); };
+    const onDoc = (e) => { if (!wrap.contains(e.target)) close(); };
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (list.hidden) { list.hidden = false; btn.setAttribute('aria-expanded', 'true'); document.addEventListener('click', onDoc); list.querySelector('a')?.focus(); }
+      else close();
+    });
+    list.addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); btn.focus(); } });
+    const wrap = el('div', { class: 'switcher-wrap' }, btn, list);
+
+    const tabs = d.locked ? [['overview', 'Situação']] : TABS;
+    const link = (id, label) => {
+      const active = S.tab === id && !(id === 'config' && S.section);
+      return el('a', {
+        class: `hub-item${active ? ' active' : ''}`, href: `#/g/${S.guildId}/${id}`, title: label, 'aria-current': active ? 'page' : null,
+      }, icon(TAB_ICON[id] || 'pulse'), el('span', { class: 'hub-label' }, label),
+        id === 'incidents' && crit ? el('span', { class: 'hub-badge', 'aria-label': `${crit} críticos em 24h` }, crit) : null);
+    };
+    return el('nav', { class: 'hub-group guild', 'aria-label': 'Servidor' },
+      wrap,
+      tabs.map(([id, label]) => [
+        link(id, label),
+        id === 'config' && S.tab === 'config'
+          ? el('div', { class: 'hub-sub' }, CONFIG_GROUPS.map(([gid, glabel]) => el('a', {
+              class: `hub-subitem${S.section === gid ? ' active' : ''}`, href: `#/g/${S.guildId}/${gid}`, 'aria-current': S.section === gid ? 'page' : null,
+            }, glabel)))
+          : null,
+      ]));
   }
 
   /** Tela logada: Hub à esquerda, barra de cima e conteúdo à direita. */
@@ -232,18 +301,21 @@
   // ---------------------------------------------------------------- estrutura
   function topbar() {
     const inGuild = Boolean(S.data);
-    const crit = inGuild && S.data.incidents ? S.data.incidents.filter((i) => i.severity === 'critical' && i.at > Date.now() - 86_400_000).length : 0;
-    let left;
-    if (inGuild && !S.data.locked) {
-      left = el('nav', { class: 'topnav', 'aria-label': 'Seções do servidor' },
-        TABS.map(([id, label]) => el('a', {
-          href: `#/g/${S.guildId}/${id}`, class: S.tab === id ? 'active' : '', 'aria-current': S.tab === id ? 'page' : null,
-        }, label, id === 'incidents' && crit ? el('span', { class: 'badge danger', 'aria-label': `${crit} críticos em 24h` }, crit) : null)));
+    const crumbs = [];
+    if (inGuild) {
+      crumbs.push(el('a', { href: `#/g/${S.guildId}/overview` }, S.data.guild.name));
+      const tab = S.data.locked ? 'Situação' : (TABS.find(([id]) => id === S.tab) || [])[1];
+      if (tab) crumbs.push(S.section ? el('a', { href: `#/g/${S.guildId}/config` }, tab) : el('span', {}, tab));
+      if (S.section) crumbs.push(el('span', {}, (CONFIG_GROUPS.find(([id]) => id === S.section) || [])[1]));
     } else {
-      const title = inGuild ? S.data.guild.name : S.ownerView ? 'Pagamento · somente dono' : S.accountView ? 'Assinatura' : 'Servidores';
-      left = el('p', { class: 'top-title' }, title);
+      crumbs.push(el('span', {}, S.ownerView ? 'Pagamento' : S.accountView ? 'Assinatura' : 'Servidores'));
+      if (S.ownerView) crumbs.push(el('span', { class: 'crumb-tag' }, 'somente dono'));
     }
-    return el('header', { class: 'topbar' }, left, profileMenu());
+    const trail = el('nav', { class: 'crumbs', 'aria-label': 'Você está em' },
+      crumbs.map((c, i) => [i ? el('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '/') : null, c]));
+    const search = el('button', { class: 'search-btn', type: 'button', onclick: openPalette, 'aria-keyshortcuts': 'Control+K' },
+      icon('search'), el('span', { class: 'search-text' }, 'Buscar'), el('kbd', {}, 'Ctrl K'));
+    return el('header', { class: 'topbar' }, trail, search, profileMenu());
   }
 
   function profileMenu() {
@@ -356,7 +428,9 @@
 
   // ---------------------------------------------------------------- servidor
   async function openGuild(id, tab) {
-    S.tab = TABS.some(([t]) => t === tab) ? tab : (['geral', 'entradas', 'protecao', 'spam', 'backup', 'trusted'].includes(tab) ? 'config' : 'overview');
+    const group = CONFIG_GROUPS.some(([g]) => g === tab);
+    S.tab = TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : 'overview');
+    S.section = group ? tab : null;
     if (S.guildId !== id || !S.data) {
       S.dirty = {};
       mount(loading('Carregando servidor…'));
@@ -382,8 +456,9 @@
     clearTimeout(S.poll);
     S.ownerView = false; S.accountView = false;
     if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
-    const view = S.data.locked ? viewLocked : { overview: viewOverview, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    const view = S.data.locked ? viewLocked : { overview: viewOverview, modules: viewModules, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
     mount(shell(topbar(), el('main', { class: S.tab === 'overview' && !S.data.locked ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar()));
+    flashPending();
   }
 
   function pageHead(title, text, extra) {
@@ -465,7 +540,7 @@
     const stats = el('div', { class: 'stats' },
       el('div', { class: 'stat' }, el('b', {}, d.backups.length), el('span', {}, d.backups[0] ? `backups · último ${ago(d.backups[0].createdAt)}` : 'backups · nenhum ainda')),
       el('div', { class: `stat${crit ? ' alert' : ''}` }, el('b', {}, inc24.length), el('span', {}, crit ? `incidentes em 24h · ${crit} crítico(s)` : 'incidentes em 24h')),
-      el('div', { class: 'stat' }, el('b', {}, d.trusted.length), el('span', {}, 'usuários confiáveis')),
+      el('a', { class: 'stat link', href: `#/g/${d.guild.id}/modules` }, el('b', {}, `${modulesOn(d.config)}/${MODULE_COUNT}`), el('span', {}, 'módulos ligados')),
       el('div', { class: 'stat' }, el('b', {}, d.guild.memberCount ?? '—'), el('span', {}, 'membros no servidor')));
 
     const pending = checks.filter(([ok]) => !ok);
@@ -484,12 +559,211 @@
           el('p', {}, 'Canal de alertas, backups e permissões estão em ordem. O bot está pronto para agir sozinho.'));
 
     const recent = d.incidents.slice(0, 3);
-    return [hero, stats, el('div', { class: 'section' }, signal),
+    return [hero, stats, activityCard(d.activity || []), el('div', { class: 'section' }, signal),
       el('div', { class: 'section' },
         el('div', { class: 'section-head' },
           el('div', {}, el('h2', {}, 'Últimos incidentes'), el('p', {}, 'O que o bot detectou e fez mais recentemente.')),
           el('a', { class: 'btn ghost small', href: `#/g/${d.guild.id}/incidents` }, 'Ver todos')),
         recent.length ? el('div', { class: 'inc-list' }, recent.map(incidentItem)) : el('div', { class: 'empty' }, 'Nenhum incidente registrado até agora.'))];
+  }
+
+  // ---------------------------------------------------------------- módulos
+  // Cada módulo é uma proteção que liga e desliga na hora. Os que não têm chave própria
+  // funcionam enquanto a Proteção geral estiver ligada.
+  const MODULES = [
+    { area: 'Contra raids', items: [
+      { key: 'enabled', name: 'Proteção geral', desc: 'Liga toda a detecção automática do VANTIS neste servidor.', icon: 'shield', go: 'geral', master: true },
+      { name: 'Entrada em massa', desc: 'Detecta ondas de entradas e contas recém-criadas entrando juntas.', icon: 'users', go: 'entradas' },
+      { key: 'autoLockdown', name: 'Emergência automática', desc: 'Tranca o servidor sozinho assim que um ataque é detectado.', icon: 'lock', go: 'geral' },
+      { key: 'blockJoinsInLockdown', name: 'Portas fechadas na emergência', desc: 'Pausa os convites e expulsa quem conseguir entrar durante o bloqueio.', icon: 'door', go: 'geral' },
+      { key: 'raiseVerification', name: 'Verificação máxima na emergência', desc: 'Exige telefone verificado enquanto o servidor estiver trancado.', icon: 'eye', go: 'geral' },
+    ] },
+    { area: 'Contra nuke', items: [
+      { name: 'Limites por pessoa', desc: 'Pune quem apaga ou cria canais, cargos e permissões em massa.', icon: 'sliders', go: 'protecao' },
+      { key: 'quarantineBots', name: 'Quarentena de bots', desc: 'Tira as permissões perigosas de bots que entram com Administrador.', icon: 'bot', go: 'protecao' },
+      { key: 'blockBotAdds', name: 'Bots não autorizados', desc: 'Expulsa na hora bots adicionados por quem não é confiável.', icon: 'bot', go: 'protecao' },
+      { key: 'revertDangerousPerms', name: 'Permissões perigosas', desc: 'Desfaz Administrador e permissões críticas dadas por não confiáveis.', icon: 'key', go: 'protecao' },
+      { key: 'undoCreations', name: 'Limpeza do ataque', desc: 'Apaga os canais e cargos criados por quem passou do limite.', icon: 'undo', go: 'protecao' },
+      { key: 'protectServerSettings', name: 'Configurações do servidor', desc: 'Desfaz mudanças de nome, ícone, banner e verificação feitas por não confiáveis.', icon: 'gear', go: 'protecao' },
+    ] },
+    { area: 'Mensagens', items: [
+      { name: 'Anti-spam', desc: 'Flood, mensagens repetidas e menções em massa.', icon: 'msg', go: 'spam' },
+      { key: 'blockScamLinks', name: 'Links de golpe', desc: 'Apaga links falsos de Nitro, Discord e Steam antes do clique.', icon: 'link', go: 'links' },
+      { key: 'blockInvites', name: 'Convites de outros servidores', desc: 'Apaga convites discord.gg enviados por membros comuns.', icon: 'mail', go: 'links' },
+    ] },
+    { area: 'Recuperação', items: [
+      { key: 'autoRestore', name: 'Restauração automática', desc: 'Quando o ataque termina, volta o servidor ao backup de antes dele.', icon: 'restore', go: 'protecao' },
+      { key: 'backupIntervalHours', hours: true, name: 'Backup automático', desc: 'Salva canais, cargos e permissões de tempos em tempos.', icon: 'archive', go: 'backup' },
+    ] },
+  ];
+  const SWITCHABLE = MODULES.flatMap((g) => g.items).filter((m) => m.key && !m.master);
+  const MODULE_COUNT = SWITCHABLE.length;
+  const moduleOn = (cfg, m) => (m.hours ? Number(cfg[m.key]) > 0 : Boolean(cfg[m.key]));
+  const modulesOn = (cfg) => SWITCHABLE.filter((m) => moduleOn(cfg, m)).length;
+
+  function viewModules() {
+    const d = S.data;
+    const cfg = d.config;
+    const master = Boolean(cfg.enabled);
+    const tile = (m) => {
+      const on = m.key ? moduleOn(cfg, m) : master;
+      const live = m.master ? on : master && on;
+      const sw = m.key
+        ? el('label', { class: 'toggle', title: on ? 'Desligar' : 'Ligar' },
+            el('input', { type: 'checkbox', checked: on, 'aria-label': `${m.name}: ${on ? 'ligado' : 'desligado'}`, onchange: (e) => toggleModule(m, e.target.checked, e.target) }),
+            el('span', {}))
+        : null;
+      return el('article', { class: `module${live ? ' live' : ''}${m.master ? ' master' : ''}` },
+        el('div', { class: 'module-head' },
+          el('span', { class: 'module-ico' }, icon(m.icon)),
+          sw),
+        el('h3', {}, m.name),
+        el('p', {}, m.desc),
+        el('div', { class: 'module-foot' },
+          el('span', { class: 'module-state' }, m.key ? (on ? (live ? 'Armado' : 'Ligado, mas a proteção geral está desligada') : 'Desligado') : (master ? 'Sempre ativo com a proteção geral' : 'Parado: proteção geral desligada')),
+          el('a', { href: `#/g/${S.guildId}/${m.go}` }, 'Ajustar')));
+    };
+    return [
+      pageHead('Módulos', `${modulesOn(cfg)} de ${MODULE_COUNT} módulos ligados. Cada um vale na hora em que você liga ou desliga.`),
+      !master ? el('div', { class: 'signal-card alert' },
+        el('h2', {}, 'A proteção geral está desligada'),
+        el('p', {}, 'Nenhum módulo age enquanto ela estiver desligada. Ligue para voltar a proteger o servidor.'),
+        el('div', { class: 'signal-facts' }, el('button', { class: 'btn', type: 'button', onclick: (e) => toggleModule(MODULES[0].items[0], true, e.currentTarget) }, 'Ligar proteção geral'))) : null,
+      MODULES.map((g) => el('section', { class: 'module-area' },
+        el('h2', {}, g.area),
+        el('div', { class: 'module-grid' }, g.items.map(tile)))),
+    ];
+  }
+
+  async function toggleModule(m, on, ctl) {
+    if (ctl) ctl.disabled = true;
+    const value = m.hours ? (on ? 24 : 0) : on;
+    try {
+      const r = await api('PATCH', `/api/guilds/${S.guildId}/config`, { [m.key]: value });
+      S.data.config = r.config;
+      toast(`${m.name}: ${on ? 'ligado' : 'desligado'}.`);
+      renderGuild();
+    } catch (e) {
+      toast(e.message, 'error');
+      if (ctl) { ctl.disabled = false; if (ctl.type === 'checkbox') ctl.checked = !on; }
+    }
+  }
+
+  // ---------------------------------------------------------------- atividade (14 dias)
+  const SEV_ORDER = ['low', 'medium', 'high', 'critical'];
+  function activityCard(rows) {
+    const total = rows.reduce((t, r) => t + SEV_ORDER.reduce((a, k) => a + (r[k] || 0), 0), 0);
+    const ns = 'http://www.w3.org/2000/svg';
+    const mk = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text != null) n.textContent = text; return n; };
+    const W = 700, H = 150, top = 10, base = 124, gap = 10;
+    const bw = (W - gap * (rows.length - 1)) / rows.length;
+    const max = Math.max(3, ...rows.map((r) => SEV_ORDER.reduce((a, k) => a + (r[k] || 0), 0)));
+    const svg = mk('svg', { class: 'activity', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Incidentes por dia nos últimos 14 dias: ${total} no total` });
+    svg.append(mk('line', { class: 'act-base', x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5 }));
+    rows.forEach((r, i) => {
+      const x = i * (bw + gap);
+      const dayTotal = SEV_ORDER.reduce((a, k) => a + (r[k] || 0), 0);
+      const [, mm, dd] = r.day.split('-');
+      const g = mk('g', {});
+      g.append(mk('title', {}, `${dd}/${mm}: ${dayTotal} incidente(s)${dayTotal ? ` (${SEV_ORDER.filter((k) => r[k]).map((k) => `${r[k]} ${SEV[k].toLowerCase()}`).join(', ')})` : ''}`));
+      g.append(mk('rect', { class: 'act-slot', x, y: top, width: bw, height: base - top, rx: 4 }));
+      let y = base;
+      for (const k of SEV_ORDER) {
+        const h = ((r[k] || 0) / max) * (base - top);
+        if (!h) continue;
+        y -= h;
+        g.append(mk('rect', { class: `act-${k}`, x, y, width: bw, height: Math.max(h - 1, 1), rx: 3 }));
+      }
+      if (i % 2 === (rows.length - 1) % 2) g.append(mk('text', { class: 'act-day', x: x + bw / 2, y: H - 6 }, `${dd}/${mm}`));
+      svg.append(g);
+    });
+    const legend = el('ul', { class: 'act-legend' }, SEV_ORDER.map((k) => el('li', {}, el('span', { class: `sw act-${k}` }), SEV[k])));
+    return el('section', { class: 'section act-card' },
+      el('div', { class: 'section-head' },
+        el('div', {}, el('h2', {}, 'Atividade nos últimos 14 dias'),
+          el('p', {}, total ? `${total} incidente(s) detectado(s). Passe o mouse sobre um dia para ver o detalhe.` : 'Nenhum incidente nos últimos 14 dias.')),
+        legend),
+      svg);
+  }
+
+  // ---------------------------------------------------------------- busca rápida (Ctrl+K)
+  const fold = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  function paletteEntries() {
+    const out = [];
+    const add = (group, label, hint, go, key) => out.push({ group, label, hint, go, key, hay: fold(`${label} ${hint || ''} ${group}`) });
+    add('Hub', 'Servidores', 'Todos os seus servidores', '#/');
+    add('Hub', 'Assinatura', 'Plano, key e vagas', '#/assinatura');
+    add('Hub', 'Loja', 'Planos e servidores adicionais', '/loja');
+    if (S.me.isOwner) add('Somente dono', 'Pagamento', 'Keys, assinantes e vendas', '#/pagamento');
+    for (const g of S.me.guilds || []) add('Servidores', g.name, 'Abrir o servidor', `#/g/${g.id}/overview`);
+    if (S.data && S.guildId && !S.data.locked) {
+      const gid = S.guildId;
+      for (const [id, label] of TABS) add(S.data.guild.name, label, 'Seção do servidor', `#/g/${gid}/${id}`);
+      for (const [id, label] of CONFIG_GROUPS) add('Configuração', label, 'Área da configuração', `#/g/${gid}/${id}`);
+      for (const [id, group] of Object.entries(S.data.spec || {})) {
+        for (const o of group.options) add(`Ajuste · ${group.title}`, o.label, o.help, `#/g/${gid}/${id}`, o.key);
+      }
+      for (const g of MODULES) for (const m of g.items) add('Módulos', m.name, m.desc, `#/g/${gid}/modules`);
+    }
+    return out;
+  }
+
+  function openPalette() {
+    if (document.querySelector('.palette-back')) return;
+    const all = paletteEntries();
+    const input = el('input', { class: 'palette-input', type: 'text', placeholder: 'Buscar servidor, página ou ajuste', 'aria-label': 'Buscar', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list' });
+    const list = el('ul', { class: 'palette-list', id: 'palette-list', role: 'listbox' });
+    let shown = [];
+    let sel = 0;
+    const back = el('div', { class: 'palette-back' });
+    const close = () => { back.remove(); document.removeEventListener('keydown', onKey, true); };
+    const go = (e) => {
+      if (!e) return;
+      close();
+      if (e.key) S.flashKey = e.key;
+      if (e.go.startsWith('#')) { if (location.hash === e.go) { route(); } else location.hash = e.go; } else location.href = e.go;
+    };
+    const paint = () => {
+      const q = fold(input.value.trim());
+      shown = (q ? all.filter((e) => q.split(/\s+/).every((w) => e.hay.includes(w))) : all.filter((e) => !e.key)).slice(0, 40);
+      sel = Math.min(sel, Math.max(shown.length - 1, 0));
+      list.replaceChildren(...(shown.length ? shown.map((e, i) => el('li', {
+        class: `palette-row${i === sel ? ' sel' : ''}`, role: 'option', 'aria-selected': String(i === sel), id: `pal-${i}`,
+        onmousedown: (ev) => { ev.preventDefault(); go(e); },
+      }, el('span', { class: 'pal-label' }, e.label), el('span', { class: 'pal-group' }, e.group))) : [el('li', { class: 'palette-empty' }, 'Nada encontrado. Tente outra palavra.')]));
+      input.setAttribute('aria-activedescendant', shown.length ? `pal-${sel}` : '');
+      list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, shown.length - 1); paint(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); paint(); }
+      else if (e.key === 'Enter') { e.preventDefault(); go(shown[sel]); }
+    };
+    input.addEventListener('input', () => { sel = 0; paint(); });
+    back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+    back.append(el('div', { class: 'palette', role: 'dialog', 'aria-label': 'Busca rápida' },
+      el('div', { class: 'palette-field' }, icon('search'), input, el('kbd', {}, 'Esc')),
+      list,
+      el('p', { class: 'palette-hint' }, 'Setas para escolher, Enter para abrir.')));
+    document.body.append(back);
+    document.addEventListener('keydown', onKey, true);
+    paint();
+    input.focus();
+  }
+
+  /** Depois de abrir um ajuste pela busca, rola até ele e dá um destaque. */
+  function flashPending() {
+    const key = S.flashKey;
+    if (!key) return;
+    S.flashKey = null;
+    const row = document.querySelector(`.cfg-row[data-key="${CSS.escape(key)}"]`);
+    if (!row) return;
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('flash');
+    row.querySelector('input, select')?.focus({ preventScroll: true });
+    setTimeout(() => row.classList.remove('flash'), 1800);
   }
 
   function lockdownDialog() {
@@ -929,7 +1203,12 @@
 
   function viewConfig() {
     const d = S.data;
-    const cards = Object.entries(d.spec).map(([id, group]) =>
+    const only = S.section;
+    if (only === 'trusted') {
+      return [pageHead('Confiáveis', 'Quem pode mexer na estrutura do servidor sem disparar o anti-raid.'), trustedCard()];
+    }
+    const groups = Object.entries(d.spec).filter(([id]) => !only || id === only);
+    const cards = groups.map(([id, group]) =>
       el('section', { class: 'set-card', id: `grp-${id}` },
         el('div', { class: 'set-desc' }, el('h2', {}, group.title), el('p', {}, GROUP_INTRO[id] || group.description)),
         el('div', { class: 'set-body wide' },
@@ -937,7 +1216,8 @@
             el('div', { class: `cfg-row${spec.key in S.dirty ? ' dirty' : ''}`, 'data-key': spec.key },
               el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help)),
               el('div', { class: 'cfg-ctl' }, control(spec)))))));
-    return [pageHead('Configuração', 'Ajuste como o bot detecta e responde a ataques. As mudanças valem na hora em que você salva.'),
+    if (only) return [pageHead(d.spec[only]?.title || 'Configuração', GROUP_INTRO[only] || ''), cards];
+    return [pageHead('Configuração', 'Ajuste como o bot detecta e responde a ataques. As mudanças valem na hora em que você salva. Escolha uma área no Hub para ver só ela.'),
       cards, trustedCard()];
   }
 
@@ -1162,6 +1442,11 @@
       return;
     }
     window.addEventListener('hashchange', route);
+    document.addEventListener('keydown', (e) => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+      if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openPalette(); }
+      else if (e.key === '/' && !typing && !dlg.open) { e.preventDefault(); openPalette(); }
+    });
     route();
   }
 

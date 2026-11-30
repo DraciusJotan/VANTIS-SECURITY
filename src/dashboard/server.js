@@ -217,6 +217,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       account: accountView(session.user.id),
       sales: salesInfo(session),
       lastRestore: lastRestore.get(guild.id) || null,
+      activity: activityByDay(state.incidents, 14),
       incidents: state.incidents.slice(0, 60).map((i) => ({
         id: i.id,
         at: i.at,
@@ -230,6 +231,23 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         actions: i.actions.map((a) => plainMentions(a, guild)),
       })),
     };
+  }
+
+  /** Incidentes por dia (fuso de Brasília) nos últimos `days` dias, separados por gravidade. */
+  function activityByDay(incidents, days) {
+    const key = (ms) => new Date(ms - 3 * 3_600_000).toISOString().slice(0, 10);
+    const out = [];
+    const index = new Map();
+    for (let i = days - 1; i >= 0; i--) {
+      const row = { day: key(Date.now() - i * 86_400_000), low: 0, medium: 0, high: 0, critical: 0 };
+      index.set(row.day, row);
+      out.push(row);
+    }
+    for (const inc of incidents) {
+      const row = index.get(key(inc.at));
+      if (row && inc.severity in row) row[inc.severity] += 1;
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ OAuth

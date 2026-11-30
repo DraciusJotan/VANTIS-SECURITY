@@ -113,14 +113,19 @@ async function sendAccountNotices() {
     const user = await client.users.fetch(userId).catch(() => null);
     if (!user) continue;
     const st = licensing.userStatus(userId);
-    const { dashboardUrl } = require('./commands');
     const title = kind === 'expired' ? 'Sua assinatura expirou' : kind === 'd1' ? 'Sua assinatura vence amanhã' : 'Sua assinatura vence em 3 dias';
-    const body =
-      kind === 'expired'
-        ? 'A assinatura do VANTIS SECURITY na sua conta expirou.\n\n> **A proteção parou** em todos os servidores em que você é dono ou administrador.'
-        : `A assinatura da sua conta vence em **${new Date(st.expiresAt).toLocaleString('pt-BR')}**.\n\n> Quando vencer, a proteção para em todos os seus servidores.`;
+    const body = kind === 'expired'
+      ? 'A proteção parou em todos os servidores da sua conta.'
+      : 'Quando vencer, a proteção para em todos os servidores da sua conta.';
     const { licenseButtons } = require('./commands');
-    const embed = ui.base().setTitle(title).setDescription(body).addFields(ui.field('Como renovar', `Compre um plano novo${dashboardUrl() ? ` em ${dashboardUrl()}/loja` : ''}.\n-# O tempo novo soma ao que ainda resta.`));
+    const embed = ui.base('Assinatura').setTitle(title).setDescription(body).addFields(
+      ...ui.row(
+        ui.field('Plano', st.label || '—'),
+        ui.field(kind === 'expired' ? 'Venceu' : 'Vence', st.expiresAt ? `<t:${Math.floor(st.expiresAt / 1000)}:f>` : '—'),
+        ui.field('Servidores', `${(st.servers || []).length} protegido(s)`),
+      ),
+      ui.field('Como renovar', 'Compre um plano na loja. O tempo novo soma ao que ainda resta, na mesma key.'),
+    );
     await user.send({ embeds: [embed], components: licenseButtons() }).catch(() => {});
   }
 }
@@ -132,18 +137,23 @@ async function sendLicenseNotices(guild) {
   const notices = licensing.dueNotices(guild);
   if (!notices.length) return;
   const st = licensing.status(guild);
-  const { dashboardUrl } = require('./commands');
   const kind = notices[notices.length - 1];
-  const title = kind === 'expired' ? 'Assinatura expirada' : kind === 'd1' ? 'Sua assinatura vence amanhã' : 'Sua assinatura vence em 3 dias';
-  const body =
-    kind === 'expired'
-      ? `A assinatura do VANTIS SECURITY em **${guild.name}** expirou.\n\n> **A proteção está desligada:** anti-raid, bloqueio automático, backups e painel pararam até a renovação.`
-      : `A assinatura do VANTIS SECURITY em **${guild.name}** vence em **${new Date(st.expiresAt).toLocaleString('pt-BR')}**.\n\n> Renove antes para o servidor não ficar sem proteção.`;
+  const title = kind === 'expired' ? 'Assinatura expirada' : kind === 'd1' ? 'A assinatura vence amanhã' : 'A assinatura vence em 3 dias';
+  const body = kind === 'expired'
+    ? `A proteção de **${guild.name}** está desligada: anti-raid, bloqueio automático e backups pararam até a renovação.`
+    : `Renove antes para **${guild.name}** não ficar sem proteção.`;
   const embed = ui
-    .base()
+    .base('Assinatura')
     .setTitle(title)
     .setDescription(body)
-    .addFields(ui.field('Como renovar', `Ative uma key nova no painel${dashboardUrl() ? `: ${dashboardUrl()}` : ''}\n-# Keys de 30, 180 e 365 dias somam ao tempo que ainda resta.`));
+    .addFields(
+      ...ui.row(
+        ui.field('Servidor', guild.name),
+        ui.field('Plano', st.label || '—'),
+        ui.field(kind === 'expired' ? 'Venceu' : 'Vence', st.expiresAt ? `<t:${Math.floor(st.expiresAt / 1000)}:f>` : '—'),
+      ),
+      ui.field('Como renovar', 'Compre um plano na loja ou ative uma key no Hub (seu perfil → Assinatura). O tempo soma ao que ainda resta.'),
+    );
   const { licenseButtons } = require('./commands');
   const msg = { embeds: [embed], components: licenseButtons() };
   const owner = await guild.fetchOwner().catch(() => null);
@@ -167,7 +177,8 @@ client.once(Events.ClientReady, async (c) => {
       .then(() => console.log(`Nome do bot alterado para "${BOT_NAME}".`))
       .catch((e) => console.warn(`Não consegui renomear o bot (${e.message}). Renomeie no Developer Portal.`));
   }
-  c.user.setPresence({ activities: [{ name: 'o servidor • /security', type: ActivityType.Watching }], status: 'online' });
+  applyPresence();
+  setInterval(applyPresence, 30 * 60_000).unref(); // a presença some em algumas reconexões; reaplica de tempos em tempos
 
   antiraid.init(c);
   ui.setBotUser(c.user);
@@ -215,6 +226,16 @@ client.on(Events.GuildCreate, async (guild) => {
     .then((b) => console.log(`[backup] ${guild.name}: backup inicial ${b.id}`))
     .catch((e) => console.error(`[backup] ${guild.name}: ${e.message}`));
 });
+
+/** Status do bot: "/security • <endereço do Hub>" (status personalizado, sem o "Assistindo"). */
+function applyPresence() {
+  if (!client.user) return;
+  const { dashboardUrl } = require('./commands');
+  const hub = dashboardUrl() ? dashboardUrl().replace(/^https?:\/\//, '') : null;
+  const text = hub ? `/security • ${hub}` : '/security';
+  client.user.setPresence({ activities: [{ name: text, state: text, type: ActivityType.Custom }], status: 'online' });
+}
+client.on(Events.ShardResume, () => applyPresence());
 
 // ---------------------------------------------------------------------------
 // Dashboard web
@@ -286,10 +307,16 @@ client.on(Events.GuildDelete, async (guild) => {
   console.warn(`[-] Fui removido de ${guild.name} (${guild.id})`);
   const owner = await client.users.fetch(guild.ownerId).catch(() => null);
   const embed = ui
-    .base(0xe03141)
+    .base('Aviso')
     .setTitle('O VANTIS foi removido do seu servidor')
-    .setDescription(
-      `Fui expulso ou banido de **${guild.name}**. **A proteção contra raids parou.**\n\nSe não foi você, é sinal de conta de staff comprometida ou de um bot de raid acima do meu cargo. Adicione o bot de novo, coloque o cargo dele no topo e revise quem tem Administrador. Os backups continuam guardados: ao me adicionar de volta, use \`/backup restore\`.`,
+    .setDescription(`Fui expulso ou banido de **${guild.name}**. A proteção contra raids parou.`)
+    .addFields(
+      ui.field('Se não foi você', 'Pode ser uma conta de staff comprometida ou um bot de raid acima do meu cargo.'),
+      ui.field('O que fazer', ui.steps([
+        'Adicione o VANTIS de novo e coloque o cargo dele no topo',
+        'Revise quem tem Administrador',
+        'Use `/backup restore`: os backups continuam guardados',
+      ])),
     );
   await owner?.send({ embeds: [embed] }).catch(() => {});
 });

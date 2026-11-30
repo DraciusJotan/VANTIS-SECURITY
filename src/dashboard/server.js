@@ -740,23 +740,29 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const user = await client.users.fetch(order.userId).catch(() => null);
     if (user) {
       const ui = require('../ui');
+      const extra = order.plan.startsWith('extra_');
       const embed = ui
-        .base()
+        .base('Pagamento')
         .setTitle('Pagamento aprovado')
-        .setDescription(
-          (() => {
-            const extra = order.plan.startsWith('extra_');
-            const head = `-# VANTIS SECURITY  ·  PEDIDO ${order.id.slice(0, 8).toUpperCase()}\n### ${extra ? store.PLAN_NAMES[order.plan] : `Plano ${store.PLAN_NAMES[order.plan]} (${order.days} dias)`}\n`;
-            if (!activated) return `${head}Ative a key abaixo no Hub, em **seu perfil → Assinatura**.`;
-            return extra
-              ? `${head}Sua assinatura ganhou **mais uma vaga de servidor**. Ela já entra sozinha no próximo servidor seu que ainda não está protegido.`
-              : `${head}O plano já foi **ativado na sua conta** e protege até **3 servidores** em que você é dono ou administrador, sem precisar fazer nada. Sua key fica no Hub, em **seu perfil → Assinatura**.`;
-          })(),
-        )
-        .addFields(ui.field('Sua key', `\`\`\`\n${order.keyCode}\n\`\`\``), ui.field('Painel', `${baseUrl}`));
+        .setDescription(!activated
+          ? 'Ative a key abaixo no Hub, em **seu perfil → Assinatura**.'
+          : extra
+            ? 'Sua assinatura ganhou **mais uma vaga de servidor**. Ela entra sozinha no próximo servidor seu sem proteção.'
+            : 'O plano já está **ativo na sua conta** e protege até **3 servidores** em que você é dono ou administrador.')
+        .addFields(
+          ...ui.row(
+            ui.field('Produto', extra ? store.PLAN_NAMES[order.plan] : `Plano ${store.PLAN_NAMES[order.plan]}`),
+            ui.field('Duração', `${order.days} dias`),
+            ui.field('Valor', `R$ ${Number(order.amount).toFixed(2).replace('.', ',')}`),
+          ),
+          ui.field('Sua key', `\`\`\`\n${order.keyCode}\n\`\`\``),
+        );
+      ui.footer(embed, `Pedido ${order.id.slice(0, 8).toUpperCase()}  ·  a key também fica no Hub, em seu perfil → Assinatura`);
+      const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+      const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Abrir Hub').setStyle(ButtonStyle.Link).setURL(`${baseUrl}/#/assinatura`));
       // DM fechada ou falha no envio não pode desfazer a entrega: a key também fica na página da loja.
       try {
-        await user.send({ embeds: [embed] });
+        await user.send({ embeds: [embed], components: [row] });
       } catch {
         /* sem DM */
       }

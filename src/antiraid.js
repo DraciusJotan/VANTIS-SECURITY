@@ -6,7 +6,7 @@ const { report, addIncident } = require('./incidents');
 const lockdown = require('./lockdown');
 const licensing = require('./licensing');
 const autorestore = require('./autorestore');
-const { BOT_NAME, COLORS, runPool, errMsg } = require('./util');
+const { BOT_NAME, COLORS, runPool, errMsg, truncate } = require('./util');
 const ui = require('./ui');
 
 /** Permissões que, concedidas de repente, indicam tomada de controle. */
@@ -182,11 +182,9 @@ async function onMemberAdd(member) {
   // Durante o bloqueio, ninguém novo entra.
   if (state.lockdown?.active && config.blockJoinsInLockdown) {
     const dm = ui
-      .base(COLORS.warn)
+      .base('Aviso')
       .setTitle(`${guild.name} está temporariamente fechado`)
-      .setDescription(
-        'O servidor está em **modo de emergência** por segurança e não está aceitando novos membros neste momento.\n\nNão é nada com você: tente entrar de novo mais tarde, quando o servidor for reaberto.',
-      )
+      .setDescription('O servidor está em modo de emergência e não aceita novos membros agora. Não é nada com você: tente entrar de novo mais tarde.')
       .setThumbnail(guild.iconURL({ size: 128 }));
     await member.send({ embeds: [dm] }).catch(() => {});
     await member.kick(`${BOT_NAME}: entrada bloqueada durante o modo de emergência`).catch(() => {});
@@ -805,11 +803,14 @@ async function onSelfUpdate(oldMember, newMember) {
   if (!lost || onCooldown(`selfperm:${guild.id}`, 10 * 60_000)) return;
   const owner = await guild.fetchOwner().catch(() => null);
   const embed = ui
-    .base(COLORS.danger)
+    .base('Alerta de segurança')
     .setTitle('O VANTIS perdeu a permissão de Administrador')
-    .setDescription(
-      `Em **${guild.name}**, o VANTIS não tem mais **Administrador**. Sem isso ele não consegue bloquear o servidor nem desfazer ataques.\n\nSe não foi você: devolva a permissão ao cargo do VANTIS, deixe o cargo dele no **topo** da lista (assim só o dono pode mexer nele) e revise quem tem Administrador.`,
-    );
+    .setDescription(`Em **${guild.name}**, o VANTIS não consegue mais bloquear o servidor nem desfazer ataques.`)
+    .addFields(ui.field('Se não foi você', ui.steps([
+      'Devolva **Administrador** ao cargo do VANTIS',
+      'Deixe o cargo dele no **topo** da lista (assim só o dono mexe nele)',
+      'Revise quem tem Administrador',
+    ])));
   await owner?.send({ embeds: [embed] }).catch(() => {});
 }
 
@@ -966,13 +967,15 @@ async function checkLinks(message, member) {
   }
 
   const dm = ui
-    .base(isScam ? COLORS.danger : COLORS.warn)
+    .base('Aviso')
     .setTitle(isScam ? 'Sua mensagem foi apagada: link de golpe' : 'Sua mensagem foi apagada: convite')
-    .setDescription(
-      isScam
-        ? `Você enviou em **${guild.name}** um link que imita Discord/Nitro/Steam (\`${found}\`). Links assim roubam contas.\n\n**Se não foi você quem mandou, sua conta provavelmente foi invadida:** troque a senha agora e ative a autenticação em 2 fatores (Configurações → Minha conta).`
-        : `**${guild.name}** não permite convites para outros servidores. A mensagem foi apagada; você pode continuar conversando normalmente.`,
-    );
+    .setDescription(isScam
+      ? `O link que você enviou em **${guild.name}** imita Discord, Nitro ou Steam. Links assim roubam contas.`
+      : `**${guild.name}** não permite convites para outros servidores. Você pode continuar conversando normalmente.`)
+    .addFields(...ui.row(ui.field('Servidor', guild.name), ui.field('Link', `\`${truncate(found, 80)}\``)));
+  if (isScam) {
+    dm.addFields(ui.field('Não foi você?', 'Sua conta provavelmente foi invadida. Troque a senha agora e ative a autenticação em 2 fatores (Configurações → Minha conta).'));
+  }
   Promise.resolve()
     .then(() => message.author.send({ embeds: [dm] }))
     .catch(() => {});
@@ -1125,10 +1128,16 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
         .then(() => {
           actions.push(`Castigo de ${config.spamTimeoutMin} min aplicado`);
           const dm = ui
-            .base(COLORS.warn)
+            .base('Aviso')
             .setTitle('Você recebeu um castigo temporário')
-            .setDescription(
-              `Suas mensagens em **${guild.name}** foram identificadas como spam (${reason}) e você ficou sem poder falar por **${config.spamTimeoutMin} minutos**.\n\nAs mensagens foram apagadas. Depois do castigo, você pode voltar a conversar normalmente. Se acha que foi engano, fale com a staff do servidor.`,
+            .setDescription('Suas mensagens foram identificadas como spam e apagadas. Depois do castigo, você volta a conversar normalmente.')
+            .addFields(
+              ...ui.row(
+                ui.field('Servidor', guild.name),
+                ui.field('Motivo', reason),
+                ui.field('Duração', `${config.spamTimeoutMin} min`),
+              ),
+              ui.field('Acha que foi engano?', 'Fale com a staff do servidor.'),
             );
           Promise.resolve()
             .then(() => message.author.send({ embeds: [dm] }))

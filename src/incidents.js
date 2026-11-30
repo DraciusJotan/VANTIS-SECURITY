@@ -28,14 +28,14 @@ const INCIDENT_INFO = {
     next: [
       'Recrie o que foi apagado com `/backup restore id:{backup}`',
       'Revise quem tem a permissão **Gerenciar canais**',
-      'Se foi alguém de confiança, adicione em **Painel → Configuração → Confiáveis**',
+      'Se foi alguém de confiança, adicione em **Hub → Configuração → Confiáveis**',
     ],
   },
   channel_create: {
     emoji: '',
     label: 'Criação excessiva de canais',
     meaning: 'Uma pessoa criou muitos canais em pouco tempo. Atacantes fazem isso para poluir o servidor e espalhar spam.',
-    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em **Painel → Configuração → Confiáveis**'],
+    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em **Hub → Configuração → Confiáveis**'],
   },
   role_create: {
     emoji: '',
@@ -59,7 +59,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Permissão crítica concedida',
     meaning: 'Alguém que não está na lista de confiáveis deu uma permissão poderosa (como Administrador) a um cargo ou membro. Com ela, quem recebe pode destruir o servidor.',
-    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em **Painel → Configuração → Confiáveis** e refaça a alteração'],
+    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em **Hub → Configuração → Confiáveis** e refaça a alteração'],
   },
   ban_kick: {
     emoji: '',
@@ -71,7 +71,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Restauração automática',
     meaning: 'Depois de neutralizar o ataque, o bot tenta restaurar sozinho o último backup feito antes dele, para o servidor voltar ao normal sem ninguém precisar agir.',
-    next: ['Confira se canais, cargos e permissões voltaram como esperado', 'Se algo não ficou certo, restaure outro backup pelo painel'],
+    next: ['Confira se canais, cargos e permissões voltaram como esperado', 'Se algo não ficou certo, restaure outro backup pelo Hub'],
   },
   self_attack: {
     emoji: '',
@@ -87,7 +87,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Bot novo em quarentena',
     meaning: 'Um bot entrou com permissões perigosas (como Administrador). Bots de raid entram assim, então o VANTIS retirou essas permissões do cargo do bot.',
-    next: ['Se o bot é legítimo: adicione-o em **Painel → Configuração → Confiáveis** e devolva as permissões ao cargo dele', 'Se você não reconhece o bot, expulse-o'],
+    next: ['Se o bot é legítimo: adicione-o em **Hub → Configuração → Confiáveis** e devolva as permissões ao cargo dele', 'Se você não reconhece o bot, expulse-o'],
   },
   backup_paused: {
     emoji: '',
@@ -99,7 +99,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Servidor alterado sem autorização',
     meaning: 'Alguém fora da lista de confiáveis mudou o nome, o ícone ou configurações do servidor. Raids fazem isso para "assinar" o ataque. O bot voltou tudo como estava.',
-    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em **Painel → Configuração → Confiáveis** e refaça'],
+    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em **Hub → Configuração → Confiáveis** e refaça'],
   },
   rename: {
     emoji: '',
@@ -129,7 +129,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Bot adicionado sem autorização',
     meaning: 'Alguém que não está na lista de confiáveis adicionou um bot ao servidor. Bots de "nuke" entram assim, com permissão de administrador, para apagar tudo em segundos.',
-    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em **Painel → Configuração → Confiáveis** (ou o próprio bot) e convide-o de novo'],
+    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em **Hub → Configuração → Confiáveis** (ou o próprio bot) e convide-o de novo'],
   },
   webhook_create: {
     emoji: '',
@@ -141,7 +141,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Link de golpe bloqueado',
     meaning: 'Uma mensagem com link que imita Discord, Nitro ou Steam foi apagada. Esses links roubam contas; quem envia normalmente teve a própria conta invadida.',
-    next: ['Avise o membro para trocar a senha e ativar a autenticação em 2 fatores', 'Se o link era legítimo, desative em **Painel → Configuração → Links**'],
+    next: ['Avise o membro para trocar a senha e ativar a autenticação em 2 fatores', 'Se o link era legítimo, desative em **Hub → Configuração → Links**'],
   },
   invite_link: {
     emoji: '',
@@ -221,25 +221,24 @@ function incidentEmbed(incident, guildId) {
   const latest = guildId ? listBackups(guildId).find((b) => !b.safety && b.createdAt < incident.at)?.id || null : null;
 
   const embed = ui
-    .base()
-    .setTitle(meta.label.toUpperCase())
-    .setDescription(
-      truncate(`-# ALERTA DE SEGURANÇA  ·  INCIDENTE ${incident.id.toUpperCase()}\n### Resumo\n${incident.summary}${meta.meaning ? `\n\n>>> ${meta.meaning}` : ''}`, 4096),
-    )
-    .addFields(
-      ui.field('Gravidade', `\`${SEVERITY_BAR[incident.severity] || '■■□□'}\`  **${sev.label.toUpperCase()}**`, true),
-      ui.field('Quando', ts(incident.at, 'R'), true),
-    )
-    .setFooter({ text: `VANTIS SECURITY  ·  /security logs incidente:${incident.id}` })
+    .base(`Alerta de segurança  ·  ${sev.label}`)
+    .setTitle(meta.label)
+    .setDescription(truncate(`${incident.summary}${meta.meaning ? `\n-# ${meta.meaning}` : ''}`, 4096))
+    .addFields(...ui.row(
+      ui.field('Gravidade', `\`${SEVERITY_BAR[incident.severity] || '■■□□'}\`  ${sev.label}`),
+      ui.field('Quando', `${ts(incident.at, 'T')}\n-# ${ts(incident.at, 'R')}`),
+      incident.executorId ? ui.field('Responsável', `<@${incident.executorId}>\n-# \`${incident.executorId}\``) : null,
+    ))
     .setTimestamp(incident.at);
+  ui.footer(embed, `Incidente ${incident.id}  ·  /security logs incidente:${incident.id}`);
 
-  if (incident.executorId) embed.addFields(ui.field('Responsável', `<@${incident.executorId}>\n\`${incident.executorId}\``, true));
   if (incident.details.length) embed.addFields(ui.field('O que foi detectado', ui.bullets(incident.details)));
   if (incident.actions.length) embed.addFields(ui.field('O que o bot fez', ui.actionLines(incident.actions)));
 
   const next = meta.next
     .filter((n) => latest || !n.includes('{backup}'))
-    .map((n) => n.replace('{backup}', latest || ''));
+    .map((n) => n.replace('{backup}', latest || ''))
+    .map((n) => n.replace(/Painel → /g, 'Hub → '));
   if (next.length) embed.addFields(ui.field('Próximos passos', ui.steps(next)));
   return embed;
 }
@@ -256,7 +255,7 @@ async function alert(guild, incident, { ping = false } = {}) {
   if (config.logChannelId) {
     const channel = await guild.channels.fetch(config.logChannelId).catch(() => null);
     if (channel?.isTextBased()) {
-      const mention = ping && config.alertRoleId ? `<@&${config.alertRoleId}> — **alerta de segurança**` : undefined;
+      const mention = ping && config.alertRoleId ? `<@&${config.alertRoleId}>  alerta de segurança` : undefined;
       sent = await channel
         .send({
           content: mention,
@@ -275,7 +274,7 @@ async function alert(guild, incident, { ping = false } = {}) {
   if (!sent || ping) {
     const owner = await guild.fetchOwner().catch(() => null);
     if (owner) {
-      const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (**Painel → Configuração → Geral**).';
+      const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (**Hub → Configuração → Geral**).';
       await owner
         .send({ content: `Alerta de segurança em **${guild.name}**${note}`, embeds: [embed] })
         .catch(() => {});

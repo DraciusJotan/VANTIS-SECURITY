@@ -37,17 +37,22 @@ function licenseRequiredEmbed(guild) {
   const st = licensing.status(guild);
   const s = licensing.settings();
   const e = ui
-    .base()
-    .setTitle(st.expiresAt ? 'Assinatura expirada' : 'Assinatura necessária')
-    .setDescription(
-      `O **VANTIS SECURITY** só funciona em servidores com assinatura ativa.\n\n> Enquanto isso, **${guild.name}** está **sem proteção**: anti-raid, bloqueio automático e backups estão parados.`,
-    )
+    .base('Assinatura')
+    .setTitle(st.expiresAt ? 'A assinatura deste servidor expirou' : 'Este servidor ainda não tem assinatura')
+    .setDescription(`Enquanto isso, **${guild.name}** fica sem proteção: anti-raid, bloqueio automático e backups estão parados.`)
     .addFields(
-      ui.field('Planos', `\`Mensal\` ${s.prices.monthly}\n\`Semestral\` ${s.prices.semiannual}\n\`Anual\` ${s.prices.annual}`, true),
-      ui.field('Como ativar', `${dashboardUrl ? `Abra o [painel](${dashboardUrl}), escolha o servidor e ative sua key.` : 'Ative sua key no painel.'}${s.freeKeyEnabled ? '\nQuer testar? Pegue uma **key grátis de 24h** no painel.' : ''}`, true),
+      ...ui.row(
+        ui.field('Mensal', s.prices.monthly),
+        ui.field('Semestral', s.prices.semiannual),
+        ui.field('Anual', s.prices.annual),
+      ),
+      ui.field('Como ativar', ui.steps([
+        'Compre um plano na loja (Pix, cartão ou boleto)',
+        'O plano ativa na sua conta e protege até 3 servidores sozinho',
+        ...(s.freeKeyEnabled ? ['Quer testar antes? Pegue uma key grátis de 24h no Hub'] : []),
+      ])),
     );
-  e.addFields(ui.field('Termos', `${dashboardUrl ? `Ao comprar ou ativar uma key, você concorda com os [Termos de uso](${dashboardUrl}/termos).` : 'Ao comprar ou ativar uma key, você concorda com os Termos de uso.'}\n-# Vendas definitivas: não há reembolso.`));
-  return e;
+  return ui.footer(e, 'Vendas definitivas, sem reembolso. Veja os Termos de uso na loja.');
 }
 
 /** Botões da mensagem de assinatura: comprar na loja e abrir o Hub. */
@@ -69,7 +74,7 @@ function buildCommands() {
     .setDefaultMemberPermissions(P.Administrator)
     .setDMPermission(false)
     .addSubcommand((s) => s.setName('status').setDescription('Status da proteção'))
-    .addSubcommand((s) => s.setName('painel').setDescription('Link do painel: configuração, assinatura, backups e incidentes'))
+    .addSubcommand((s) => s.setName('painel').setDescription('Abrir o Hub: módulos, configuração, assinatura, backups e incidentes'))
     .addSubcommand((s) =>
       s
         .setName('lockdown')
@@ -178,108 +183,78 @@ async function securityStatus(interaction) {
   const critical = recent.filter((i) => i.severity === 'critical').length;
   const health = botHealth(guild);
   const ld = state.lockdown;
-
-  let color = COLORS.ok;
-  let headline;
-  if (ld?.active) {
-    color = COLORS.danger;
-    headline = [
-      '## Modo de emergência ATIVO',
-      `Desde ${ts(ld.since, 'R')}${ld.auto ? ' — ativado **automaticamente** pelo bot' : ld.byId ? ` — ativado por <@${ld.byId}>` : ''}.`,
-      `**Motivo:** ${truncate(ld.reason, 300)}`,
-      ld.unlockAt ? `**Desbloqueio automático:** ${ts(ld.unlockAt, 'R')}` : '**Desbloqueio:** manual, com `/security unlock`',
-      `**Entradas barradas até agora:** ${ld.blockedJoins || 0}`,
-    ].join('\n');
-  } else if (!config.enabled) {
-    color = COLORS.warn;
-    headline = '## Proteção desativada\nO anti-raid não está monitorando nada. Para ligar, use o **Painel → Configuração → Geral**.';
-  } else {
-    headline = '## Servidor protegido\nO anti-raid está monitorando entradas, canais, cargos, permissões e spam.';
-  }
-  if (health.length && !ld?.active) color = COLORS.warn;
-
-  const embed = ui
-    .base(color)
-    .setTitle(`Status da proteção — ${guild.name}`)
-    .setThumbnail(guild.iconURL({ size: 128 }))
-    .setDescription(headline)
-    .addFields(
-      ui.field(
-        'Entradas',
-        `Raid se **${config.joinLimit}** entrarem em **${config.joinWindowSec}s**\nou **${config.newAccountLimit}** contas com menos de **${config.minAccountAgeDays} dias** em **${config.newAccountWindowSec}s**`,
-        true,
-      ),
-      ui.field(
-        'Estrutura (por pessoa, em ' + config.actionWindowSec + 's)',
-        `Apagar canais: **${config.channelDeleteLimit}** • criar: **${config.channelCreateLimit}**\nCriar cargos: **${config.roleCreateLimit}** • apagar: **${config.roleDeleteLimit}**\nPermissões: **${config.permChangeLimit}** • banir/expulsar: **${config.banKickLimit}**`,
-        true,
-      ),
-      ui.field(
-        'Spam',
-        `**${config.spamMessages}** msgs em **${config.spamWindowSec}s** ou **${config.spamDuplicates}** iguais\n**${config.spamMentions}** menções numa mensagem\nCastigo: **${config.spamTimeoutMin ? `${config.spamTimeoutMin} min` : 'nenhum'}**`,
-        true,
-      ),
-      ui.field(
-        'Resposta a ataques',
-        [
-          `Emergência automática: **${config.autoLockdown ? 'sim' : 'não'}**`,
-          `Contra o responsável: **${ACTION_CHOICES.executor.find((c) => c.value === config.executorAction)?.name}**`,
-          `Desfazer criações: **${config.undoCreations ? 'sim' : 'não'}** • reverter permissões: **${config.revertDangerousPerms ? 'sim' : 'não'}**`,
-          `Nome/ícone do servidor: **${config.protectServerSettings ? 'protegidos' : 'livres'}** • renomeações: **${config.renameLimit}** por pessoa`,
-          `Bots de não confiáveis: **${config.blockBotAdds ? 'expulsos' : 'permitidos'}** • links de golpe: **${config.blockScamLinks ? 'bloqueados' : 'permitidos'}** • convites: **${config.blockInvites ? 'bloqueados' : 'permitidos'}**`,
-          `Alertas em: ${config.logChannelId ? `<#${config.logChannelId}>` : '*DM do dono (configure um canal de logs)*'}${config.alertRoleId ? ` marcando <@&${config.alertRoleId}>` : ''}`,
-          `Usuários confiáveis: **${config.trustedUserIds.length}**`,
-        ].join('\n'),
-      ),
-      ui.field(
-        'Backups',
-        backups.length
-          ? `**${backups.length}** salvos • último ${ts(backups[0].createdAt, 'R')} (\`${backups[0].id}\`)\nAutomático: **${config.backupIntervalHours ? `a cada ${config.backupIntervalHours}h` : 'desligado'}**`
-          : 'Nenhum backup ainda! Crie um agora com `/backup create` — sem backup não é possível restaurar o servidor depois de um ataque.',
-        true,
-      ),
-      ui.field(
-        'Últimas 24h',
-        recent.length ? `**${recent.length}** incidente(s)${critical ? `, **${critical}** crítico(s)` : ''}\nVeja com \`/security logs\`` : 'Nenhum incidente ',
-        true,
-      ),
-    );
-
   const lic = licensing.status(guild);
+
+  let title; let description;
+  if (ld?.active) {
+    title = 'Modo de emergência ativo';
+    description = `Trancado ${ts(ld.since, 'R')}${ld.auto ? ', automaticamente pelo bot' : ld.byId ? ` por <@${ld.byId}>` : ''}.\n> ${truncate(ld.reason, 300)}`;
+  } else if (!config.enabled) {
+    title = 'Proteção desligada';
+    description = 'O anti-raid não está monitorando nada. Ligue em **Hub → Módulos → Proteção geral**.';
+  } else {
+    title = 'Servidor protegido';
+    description = 'Entradas, canais, cargos, permissões e mensagens estão sendo monitorados agora.';
+  }
+
+  const embed = ui.base(guild.name).setTitle(title).setDescription(description).setThumbnail(guild.iconURL({ size: 128 }));
+  if (ld?.active) {
+    embed.addFields(...ui.row(
+      ui.field('Desbloqueio', ld.unlockAt ? ts(ld.unlockAt, 'R') : 'Manual: `/security unlock`'),
+      ui.field('Entradas barradas', `**${ld.blockedJoins || 0}**`),
+    ));
+  }
   embed.addFields(
-    ui.field(
-      'Assinatura',
-      lic.owner ? '`ATIVA`  servidor do dono do bot' : lic.active ? `\`ATIVA\`  ${lic.label} até ${ts(lic.expiresAt, 'f')} (${ts(lic.expiresAt, 'R')})${lic.via === 'account' ? `
--# Coberto pela assinatura da conta de <@${lic.subscriberId}>` : ''}` : '`INATIVA`  ative uma key no painel',
+    ...ui.row(
+      ui.field('Assinatura', lic.owner ? 'Servidor do dono' : lic.active ? `${lic.label}\n-# até ${ts(lic.expiresAt, 'd')}` : '`INATIVA`'),
+      ui.field('Backups', backups.length ? `**${backups.length}** salvos\n-# último ${ts(backups[0].createdAt, 'R')}` : '`NENHUM`\n-# crie com `/backup create`'),
+      ui.field('Últimas 24h', recent.length ? `**${recent.length}** incidente(s)\n-# ${critical ? `${critical} crítico(s)` : 'nenhum crítico'}` : 'Nenhum incidente'),
+    ),
+    ...ui.row(
+      ui.field('Raid', `**${config.joinLimit}** entradas\n-# em ${config.joinWindowSec}s`),
+      ui.field('Nuke', `**${config.channelDeleteLimit}** canais apagados\n-# por pessoa em ${config.actionWindowSec}s`),
+      ui.field('Spam', `**${config.spamMessages}** mensagens\n-# em ${config.spamWindowSec}s`),
+    ),
+    ui.field('Respostas automáticas', [
+      `${ui.onOff(config.autoLockdown, 'Emergência automática')}    ${ui.onOff(config.autoRestore, 'Restauração automática')}`,
+      `${ui.onOff(config.undoCreations, 'Limpeza do ataque')}    ${ui.onOff(config.revertDangerousPerms, 'Permissões perigosas')}`,
+      `${ui.onOff(config.blockBotAdds, 'Bots não autorizados')}    ${ui.onOff(config.blockScamLinks, 'Links de golpe')}`,
+    ].join('\n')),
+    ...ui.row(
+      ui.field('Contra o responsável', `${ACTION_CHOICES.executor.find((c) => c.value === config.executorAction)?.name}`),
+      ui.field('Alertas', `${config.logChannelId ? `<#${config.logChannelId}>` : 'DM do dono'}${config.alertRoleId ? `\n-# marca <@&${config.alertRoleId}>` : ''}`),
+      ui.field('Confiáveis', `**${config.trustedUserIds.length}**\n-# ignorados pelo anti-raid`),
     ),
   );
   if (health.length) embed.addFields(ui.field('Precisa de atenção', ui.bullets(health)));
-  if (dashboardUrl) embed.addFields(ui.field('Painel web', `[Abrir dashboard](${dashboardUrl})`));
-  await reply(interaction, embed);
+  if (lic.via === 'account') ui.footer(embed, 'Coberto pela assinatura da conta de um administrador');
+  await reply(interaction, embed, { components: hubButtons(`/#/g/${guild.id}/overview`) });
+}
+
+/** Botão para abrir o Hub (opcionalmente numa página dele). */
+function hubButtons(path = '/', label = 'Abrir Hub') {
+  if (!dashboardUrl) return [];
+  return [new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel(label).setStyle(ButtonStyle.Link).setURL(`${dashboardUrl}${path}`))];
 }
 
 async function securityDashboard(interaction) {
   if (!dashboardUrl) {
-    return reply(
-      interaction,
-      ui.warn(
-        'Dashboard desligado',
-        'O painel web ainda não foi configurado neste bot.',
-      ).addFields(ui.field('Como ligar', 'Quem hospeda o bot precisa colocar `DISCORD_CLIENT_SECRET` no arquivo `.env` (veja o README, seção **Dashboard**) e reiniciar o bot.')),
-    );
+    return reply(interaction, ui.warn('O Hub não está ligado', 'O painel web ainda não foi configurado neste bot.')
+      .addFields(ui.field('Como ligar', 'Quem hospeda o bot precisa definir `DISCORD_CLIENT_SECRET` e reiniciar o bot.')));
   }
-  const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('Abrir dashboard').setStyle(ButtonStyle.Link).setURL(dashboardUrl));
-  await reply(
-    interaction,
-    ui.info('Painel de configuração', `Configure a proteção pelo navegador: limites, canal de logs, confiáveis, bloqueio, backups e incidentes.\n\nEntre com a sua conta do Discord — você só verá os servidores em que é **administrador**.\n\n${dashboardUrl}`),
-    { components: [row] },
-  );
+  const embed = ui.info('VANTIS Hub', 'Toda a configuração do VANTIS fica no Hub. Entre com a sua conta do Discord: você vê os servidores em que é dono ou administrador.')
+    .addFields(...ui.row(
+      ui.field('Módulos', 'Ligue e desligue cada proteção'),
+      ui.field('Configuração', 'Limites, alertas e confiáveis'),
+      ui.field('Backups', 'Crie e restaure a estrutura'),
+    ));
+  await reply(interaction, embed, { components: hubButtons(`/#/g/${interaction.guild.id}/overview`) });
 }
 
 async function securityLockdown(interaction) {
   const guild = interaction.guild;
   if (lockdown.isActive(guild.id)) {
-    return reply(interaction, ui.warn('O bloqueio já está ativo', 'O servidor já está em modo de emergência.\nPara reabrir, use `/security unlock`.'));
+    return reply(interaction, ui.warn('O bloqueio já está ativo', 'O servidor já está em modo de emergência. Para reabrir, use `/security unlock`.'));
   }
   const reason = interaction.options.getString('motivo') || 'Bloqueio manual (sem motivo informado)';
   const duration = interaction.options.getInteger('duracao_min') || 0;
@@ -288,14 +263,17 @@ async function securityLockdown(interaction) {
   if (r.already) return interaction.editReply({ embeds: [ui.warn('O bloqueio já está ativo', 'Outro administrador acabou de ativá-lo.')] });
 
   const embed = ui
-    .base(COLORS.danger)
+    .base('Emergência')
     .setTitle('Modo de emergência ativado')
-    .setDescription(
-      `O servidor está **trancado**. Membros comuns não podem enviar mensagens e novas entradas estão suspensas.\nAdministradores e cargos com permissão própria continuam falando normalmente.\n\n**Motivo:** ${reason}`,
-    )
+    .setDescription('O servidor está trancado. Membros comuns não falam e novas entradas estão suspensas; a staff continua normal.')
     .addFields(
+      ...ui.row(
+        ui.field('Motivo', truncate(reason, 200)),
+        ui.field('Desbloqueio', duration ? `Em ${duration} min` : 'Manual'),
+        ui.field('Ativado por', `<@${interaction.user.id}>`),
+      ),
       ui.field('O que o bot fez', ui.actionLines(r.actions)),
-      ui.field('Para desfazer', 'Use `/security unlock` quando o perigo passar. Cada canal, o nível de verificação e os convites voltam **exatamente** como estavam antes.'),
+      ui.field('Para reabrir', '`/security unlock`. Canais, verificação e convites voltam exatamente como estavam.'),
     );
   await interaction.editReply({ embeds: [embed] });
 }
@@ -303,15 +281,18 @@ async function securityLockdown(interaction) {
 async function securityUnlock(interaction) {
   const guild = interaction.guild;
   if (!lockdown.isActive(guild.id)) {
-    return reply(interaction, ui.info('ℹ️ Nada para desbloquear', 'O servidor não está em modo de emergência.'));
+    return reply(interaction, ui.info('Nada para desbloquear', 'O servidor não está em modo de emergência.'));
   }
   await interaction.deferReply(EPHEMERAL);
   const r = await actions.endLockdown(guild, { byId: interaction.user.id });
   if (r.busy) return interaction.editReply({ embeds: [ui.warn('Aguarde um instante', 'Ainda estou aplicando o bloqueio. Tente de novo em alguns segundos.')] });
-  if (r.notActive) return interaction.editReply({ embeds: [ui.info('ℹ️ Nada para desbloquear', 'O servidor não está em modo de emergência.')] });
+  if (r.notActive) return interaction.editReply({ embeds: [ui.info('Nada para desbloquear', 'O servidor não está em modo de emergência.')] });
   const embed = ui
-    .success('Servidor desbloqueado', 'Tudo voltou ao normal: os membros podem falar de novo e o servidor voltou a aceitar entradas.')
-    .addFields(ui.field('O que o bot fez', ui.actionLines(r.actions)));
+    .success('Servidor desbloqueado', 'Os membros podem falar de novo e o servidor voltou a aceitar entradas.')
+    .addFields(
+      ...ui.row(ui.field('Desbloqueado por', `<@${interaction.user.id}>`), ui.field('Quando', ts(Date.now(), 'R'))),
+      ui.field('O que o bot fez', ui.actionLines(r.actions)),
+    );
   await interaction.editReply({ embeds: [embed] });
 }
 
@@ -329,19 +310,21 @@ async function securityLogs(interaction) {
   const n = interaction.options.getInteger('quantidade') || 10;
   const list = state.incidents.slice(0, n);
   if (!list.length) {
-    return reply(interaction, ui.success('Nenhum incidente', 'Nenhum incidente foi registrado neste servidor até agora.'));
+    return reply(interaction, ui.success('Nenhum incidente', 'Nada foi detectado neste servidor até agora.'));
   }
-  const lines = list.map((i) => {
-    const meta = INCIDENT_INFO[i.type] || { emoji: '', label: i.type };
-    const sev = SEVERITY[i.severity] || SEVERITY.medium;
-    return `\`${SEVERITY_BAR[i.severity] || '■■□□'}\` **${meta.label}**  ·  ${ts(i.at, 'R')}  ·  \`${i.id}\`\n-# ${truncate(i.summary.replace(/\n/g, ' '), 140)}`;
-  });
   const embed = ui
-    .base(COLORS.info)
-    .setTitle(`Incidentes — ${list.length} mais recentes`)
-    .setDescription(truncate(lines.join('\n\n'), 4096))
-    .addFields(ui.field('Legenda', '`■□□□` baixa  ·  `■■□□` média  ·  `■■■□` alta  ·  `■■■■` crítica\n-# Detalhes de um incidente: `/security logs incidente:<ID>`'));
-  if (state.incidents.length > list.length) embed.setFooter({ text: `Mostrando ${list.length} de ${state.incidents.length} • use quantidade: para ver mais` });
+    .base('Incidentes')
+    .setTitle(`${list.length} incidente(s) mais recente(s)`)
+    .setDescription('Para ver um incidente completo: `/security logs incidente:<ID>`')
+    .addFields(list.map((i) => {
+      const meta = INCIDENT_INFO[i.type] || { label: i.type };
+      const sev = SEVERITY[i.severity] || SEVERITY.medium;
+      return ui.field(
+        `${meta.label}  ·  ${sev.label}`,
+        `${truncate(i.summary.replace(/\n/g, ' '), 160)}\n-# ${ts(i.at, 'R')}  ·  \`${i.id}\``,
+      );
+    }));
+  ui.footer(embed, state.incidents.length > list.length ? `Mostrando ${list.length} de ${state.incidents.length}. Use quantidade: para ver mais` : 'Gravidade: baixa, média, alta, crítica');
   await reply(interaction, embed);
 }
 
@@ -354,18 +337,18 @@ async function backupCreate(interaction) {
   const name = interaction.options.getString('nome') || undefined;
   const b = await backup.createBackup(interaction.guild, { name, auto: false, byId: interaction.user.id });
   const embed = ui
-    .success('Backup criado', `A estrutura do servidor foi salva.\n\n**ID:** \`${b.id}\`\n**Nome:** ${b.name}`)
+    .success('Backup criado', `A estrutura do servidor foi salva como **${b.name}**.`)
     .addFields(
-      ui.field('Categorias', `**${b.counts.categories}**`, true),
-      ui.field('Canais de texto', `**${b.counts.text}**`, true),
-      ui.field('Canais de voz', `**${b.counts.voice}**`, true),
-      ui.field('Cargos', `**${b.counts.roles}**`, true),
-      ui.field('Permissões', 'Salvas', true),
-      ui.field('Mensagens', 'Não incluídas', true),
-      ui.field('Para restaurar', `\`/backup restore id:${b.id}\`\nAntes de mudar qualquer coisa o bot mostra uma prévia e pede confirmação.`),
+      ...ui.row(
+        ui.field('Categorias', `**${b.counts.categories}**`),
+        ui.field('Canais', `**${b.counts.text}** texto  ·  **${b.counts.voice}** voz`),
+        ui.field('Cargos', `**${b.counts.roles}**`),
+      ),
+      ui.field('Para restaurar', `\`/backup restore id:${b.id}\`\n-# O bot mostra uma prévia e pede confirmação antes de mudar qualquer coisa.`),
     );
+  ui.footer(embed, `Backup ${b.id}  ·  permissões incluídas, mensagens não`);
   if (lockdown.isActive(interaction.guild.id)) {
-    embed.addFields(ui.field('Observação', 'O bloqueio está ativo, mas as permissões foram salvas como eram **antes** dele — restaurar este backup não deixa o servidor trancado.'));
+    embed.addFields(ui.field('Observação', 'O bloqueio está ativo, mas as permissões foram salvas como eram **antes** dele. Restaurar este backup não deixa o servidor trancado.'));
   }
   await interaction.editReply({ embeds: [embed] });
 }
@@ -378,20 +361,19 @@ async function backupList(interaction) {
   }
   const best = backup.bestBackup(interaction.guild.id);
   const attack = backup.lastAttackAt(interaction.guild.id);
-  const lines = list.slice(0, 15).map((b) => {
-    const c = b.counts || {};
-    const tag = backupTag(b, best, attack);
-    return `${tag} **${truncate(b.name, 40)}** • ${ts(b.createdAt, 'R')}\n\`${b.id}\` — ${c.categories ?? '?'} categorias, ${c.text ?? '?'} texto, ${c.voice ?? '?'} voz, ${c.roles ?? '?'} cargos`;
-  });
+  const shown = list.slice(0, 12);
   const embed = ui
-    .base(COLORS.info)
+    .base('Backups')
     .setTitle(`Backups do servidor (${list.length})`)
-    .setDescription(truncate(lines.join('\n\n'), 4096))
-    .addFields(
-      ui.field('Legenda', `\`RECOMENDADO\` último backup antes do último ataque\n\`AUTO\` automático: a cada ${config.backupIntervalHours || '—'}h e 3 min após mudanças (guarda os ${config.maxBackups} últimos)\n\`MANUAL\` criado por alguém da staff\n\`ANTES DE RESTAURAR\` foto tirada antes de uma restauração\n\`PÓS-ATAQUE\` feito depois de um ataque`),
-      ui.field('Para restaurar', '`/backup restore` sem ID usa o recomendado. Ou escolha outro no autocompletar do campo `id`.'),
-    );
-  if (list.length > 15) embed.setFooter({ text: `Mostrando 15 de ${list.length}` });
+    .setDescription('`/backup restore` sem ID usa o **recomendado**: o último backup feito antes do último ataque.')
+    .addFields(shown.map((b) => {
+      const c = b.counts || {};
+      return ui.field(
+        `${truncate(b.name, 60)}  ·  ${backupTag(b, best, attack, true).slice(1, -1).toLowerCase()}`,
+        `${c.categories ?? '?'} categorias  ·  ${c.text ?? '?'} texto  ·  ${c.voice ?? '?'} voz  ·  ${c.roles ?? '?'} cargos\n-# ${ts(b.createdAt, 'R')}  ·  \`${b.id}\``,
+      );
+    }));
+  ui.footer(embed, `${list.length > shown.length ? `Mostrando ${shown.length} de ${list.length}  ·  ` : ''}Automático a cada ${config.backupIntervalHours || '—'}h, guarda os ${config.maxBackups} últimos`);
   await reply(interaction, embed);
 }
 
@@ -441,20 +423,22 @@ async function backupRestore(interaction) {
   const nothingMissing = !plan.missingRoles.length && !plan.missingCategories.length && !plan.missingChannels.length;
 
   const embed = ui
-    .base(removeExtras ? COLORS.danger : COLORS.warn)
+    .base('Restauração')
     .setTitle('Confirmar restauração')
     .setDescription(
-      `Você vai restaurar o backup **${data.name}** (\`${data.id}\`), criado ${ts(data.createdAt, 'R')}.${best ? '\nEscolhido automaticamente: o último backup bom, feito antes do último ataque.' : ''}\n\n` +
+      `Backup **${data.name}**, criado ${ts(data.createdAt, 'R')}.${best ? ' Escolhido sozinho: o último backup bom, de antes do último ataque.' : ''}\n` +
         (nothingMissing
-          ? 'Nada foi apagado desde esse backup — o bot só vai **corrigir** permissões, nomes, categorias e ordem do que estiver diferente.'
-          : 'Confira abaixo o que será recriado. Nada é feito até você clicar em **Confirmar**.'),
+          ? 'Nada foi apagado desde esse backup: o bot só vai **corrigir** permissões, nomes, categorias e ordem.'
+          : 'Confira o que será recriado. Nada muda até você clicar em **Confirmar restauração**.'),
     )
     .addFields(
-      ui.field(`Cargos a recriar (${plan.missingRoles.length})`, namesPreview(plan.missingRoles, (r) => r.name)),
-      ui.field(`Categorias a recriar (${plan.missingCategories.length})`, namesPreview(plan.missingCategories, (c) => c.name)),
-      ui.field(`Canais a recriar (${plan.missingChannels.length})`, namesPreview(plan.missingChannels, (c) => `#${c.name}`)),
-      ui.field('Também será ajustado', 'Permissões dos cargos e do @everyone • overwrites de cada canal • canais dentro das categorias certas • ordem dos canais • hierarquia dos cargos (quando possível)'),
-      ui.field('Dá para desfazer', 'Antes de começar, o bot salva automaticamente um backup do estado atual. Se o resultado não ficar bom, é só restaurar esse backup.'),
+      ...ui.row(
+        ui.field(`Cargos (${plan.missingRoles.length})`, namesPreview(plan.missingRoles, (r) => r.name, 5)),
+        ui.field(`Categorias (${plan.missingCategories.length})`, namesPreview(plan.missingCategories, (c) => c.name, 5)),
+        ui.field(`Canais (${plan.missingChannels.length})`, namesPreview(plan.missingChannels, (c) => `#${c.name}`, 5)),
+      ),
+      ui.field('Também será ajustado', 'Permissões dos cargos e do @everyone, permissões de cada canal, categorias, ordem dos canais e hierarquia dos cargos (quando possível).'),
+      ui.field('Dá para desfazer', 'Antes de começar, o bot salva um backup do estado atual.'),
     );
   if (removeExtras) {
     embed.addFields(
@@ -467,7 +451,7 @@ async function backupRestore(interaction) {
   if (lockdown.isActive(guild.id)) embed.addFields(ui.field('Bloqueio ativo', 'O modo de emergência será reaplicado por cima da estrutura restaurada.'));
   const warns = restoreWarnings(guild, meta);
   if (warns.length) embed.addFields(ui.field('Atenção antes de confirmar', ui.bullets(warns)));
-  embed.setFooter({ text: 'Você tem 60 segundos para confirmar' });
+  ui.footer(embed, `Backup ${data.id}  ·  você tem 60 segundos para confirmar`);
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('restore_confirm').setLabel('Confirmar restauração').setStyle(ButtonStyle.Danger),
@@ -486,7 +470,7 @@ async function backupRestore(interaction) {
   }
 
   const progressEmbed = (text) =>
-    ui.base(COLORS.info).setTitle('Restaurando…').setDescription(`${text}\n\n-# Isso pode levar alguns minutos em servidores grandes. Não precisa ficar nesta tela: o resumo também vai para o canal de logs.`);
+    ui.base('Restauração').setTitle('Restaurando…').setDescription(`${text}\n-# Pode levar alguns minutos em servidores grandes. O resumo também vai para o canal de logs.`);
   await click.update({ embeds: [progressEmbed('Preparando…')], components: [] });
   let lastProgress = 0;
   const onProgress = async (text) => {
@@ -508,7 +492,7 @@ async function backupRestore(interaction) {
     ? ui.warn('Restauração concluída com avisos', 'A maior parte foi restaurada, mas alguns itens não puderam ser recriados ou ajustados.')
     : ui.success('Restauração concluída', `O servidor foi restaurado a partir do backup **${data.name}**.`);
   final.addFields(ui.field('O que o bot fez', ui.actionLines(out.actions)));
-  if (out.details.length) final.addFields(ui.field('Avisos', ui.bullets(out.details)), ui.field('Dica', 'Avisos costumam acontecer quando um cargo está acima do meu ou o servidor perdeu boosts (bitrate, banners). Ajuste manualmente o que faltou.'));
+  if (out.details.length) final.addFields(ui.field('Avisos', ui.bullets(out.details)), ui.field('Por que acontece', 'Um cargo acima do meu, ou o servidor perdeu boosts (bitrate, banners). Ajuste à mão o que faltou.'));
   await interaction.editReply({ embeds: [final] }).catch(() => {});
 }
 
@@ -579,28 +563,27 @@ async function handleCommand(interaction) {
 /** Mensagem de boas-vindas quando o bot entra num servidor. */
 function welcomeEmbed(guild) {
   const active = licensing.isActive(guild);
-  return ui
-    .base()
-    .setTitle('VANTIS SECURITY CHEGOU')
+  const e = ui
+    .base('Boas-vindas')
+    .setTitle(`O VANTIS chegou em ${truncate(guild.name, 200)}`)
     .setThumbnail(guild.iconURL({ size: 128 }))
-    .setDescription(
-      `-# BEM-VINDO\n### Proteção completa para **${guild.name}**\nAnti-raid, bloqueio de emergência, proteção contra destruição de canais e cargos, filtro de golpes, backups e restauração.\n\n> ${
-        active ? 'A assinatura deste servidor está **ativa**: a proteção já está ligada.' : '**Falta ativar a assinatura.** Até lá, o bot fica parado neste servidor.'
-      }`,
-    )
+    .setDescription(active
+      ? 'A assinatura está **ativa**: a proteção já está ligada. Faltam só alguns ajustes.'
+      : 'Falta ativar a assinatura. Até lá o bot fica parado neste servidor.')
     .addFields(
-      ui.field(
-        'Primeiros passos',
-        ui.steps([
-          ...(active ? [] : ['Ative sua key no Hub, em **seu perfil → Assinatura** (ou pegue uma key grátis de 24h)']),
-          'Arraste o cargo do VANTIS para o **topo** em Configurações do servidor → Cargos',
-          'No painel, escolha o canal e o cargo de alerta em **Configuração → Geral**',
-          'Adicione seus admins e bots de confiança em **Configuração → Confiáveis**',
-        ]),
+      ui.field('Primeiros passos', ui.steps([
+        ...(active ? [] : ['Compre um plano na loja ou ative sua key no Hub (seu perfil → Assinatura)']),
+        'Arraste o cargo do VANTIS para o **topo** em Configurações do servidor → Cargos',
+        'No Hub, escolha o canal e o cargo de alerta em **Configuração → Geral**',
+        'Adicione admins e bots de confiança em **Configuração → Confiáveis**',
+      ])),
+      ...ui.row(
+        ui.field('Status', '`/security status`'),
+        ui.field('Emergência', '`/security lockdown`\n`/security unlock`'),
+        ui.field('Backups', '`/backup create`\n`/backup restore`'),
       ),
-      ui.field('Painel', dashboardUrl ? `[Abrir o painel](${dashboardUrl})\n-# Toda a configuração é feita por lá.` : 'Use `/security painel` para abrir.', true),
-      ui.field('Comandos', '`/security status`\n`/security lockdown`  ·  `/security unlock`\n`/security logs`  ·  `/backup ...`', true),
     );
+  return e;
 }
 
 /**
@@ -623,16 +606,16 @@ async function handleMention(message) {
 
   const lic = licensing.status(message.guild);
   const embed = ui.info(
-    'Painel do VANTIS SECURITY',
+    'VANTIS Hub',
     dashboardUrl
-      ? `Toda a configuração do VANTIS é feita pelo **painel web**: proteção anti-raid e anti-nuke, limites, canal de logs, confiáveis, bloqueio, backups e assinatura.\n\nEntre com a sua conta do Discord. Você só verá os servidores em que é **dono ou administrador**.`
-      : 'O painel web ainda não foi configurado neste bot. Quem hospeda o bot precisa ligar o dashboard.',
-  ).addFields(
-    ui.field('Neste servidor', lic.active ? '`ATIVO`  a proteção está ligada' : '`INATIVO`  ative uma assinatura no painel', true),
-    ui.field('Comandos', '`/security painel`  ·  `/security status`', true),
-  );
+      ? 'Toda a configuração do VANTIS fica no **Hub**: módulos, limites, alertas, confiáveis, backups e assinatura. Entre com a sua conta do Discord.'
+      : 'O Hub ainda não foi configurado neste bot.',
+  ).addFields(...ui.row(
+    ui.field('Neste servidor', lic.active ? '`PROTEGIDO`' : '`SEM ASSINATURA`'),
+    ui.field('Comandos', '`/security status`\n`/security painel`'),
+  ));
   const buttons = [];
-  if (dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Abrir painel').setStyle(ButtonStyle.Link).setURL(dashboardUrl));
+  if (dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Abrir Hub').setStyle(ButtonStyle.Link).setURL(dashboardUrl));
   if (dashboardUrl && require('./store').enabled()) buttons.push(new ButtonBuilder().setLabel('Planos').setStyle(ButtonStyle.Link).setURL(`${dashboardUrl}/loja`));
   await message.reply({
     embeds: [embed],

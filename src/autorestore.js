@@ -68,7 +68,7 @@ async function attempt(guild, entry) {
           severity: 'high',
           summary: 'A restauração automática foi cancelada: o atacante continuou no servidor por 30 minutos.',
           details: present.map((id) => `Atacante ainda presente: <@${id}>`),
-          actions: ['Falha: expulse o atacante e restaure pelo painel ou com /backup restore'],
+          actions: ['Falha: expulse o atacante e restaure pelo Hub ou com /backup restore'],
         },
         { ping: true },
       );
@@ -115,7 +115,7 @@ async function attempt(guild, entry) {
       type: 'auto_restore',
       severity: 'high',
       summary: `A restauração automática do backup \`${data.id}\` falhou.`,
-      actions: [`Falha: ${errMsg(e)}`, 'Restaure pelo painel ou com /backup restore'],
+      actions: [`Falha: ${errMsg(e)}`, 'Restaure pelo Hub ou com /backup restore'],
     }, { ping: true });
   }
   return done(guild);

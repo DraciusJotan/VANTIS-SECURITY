@@ -596,7 +596,7 @@ function welcomeEmbed(guild) {
       ui.field(
         'Primeiros passos',
         ui.steps([
-          ...(active ? [] : ['Ative sua key no painel, na aba **Assinatura** (ou pegue uma key grátis de 24h)']),
+          ...(active ? [] : ['Ative sua key no Hub, em **seu perfil → Assinatura** (ou pegue uma key grátis de 24h)']),
           'Arraste o cargo do VANTIS para o **topo** em Configurações do servidor → Cargos',
           'No painel, escolha o canal e o cargo de alerta em **Configuração → Geral**',
           'Adicione seus admins e bots de confiança em **Configuração → Confiáveis**',

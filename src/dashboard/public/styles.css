@@ -453,3 +453,71 @@ input:disabled { opacity: .4; cursor: not-allowed; }
 .extra-buy { display: flex; gap: 10px; flex-shrink: 0; }
 .extra-buy select { width: auto; }
 @media (max-width: 800px) { .extra-sheet { flex-direction: column; align-items: stretch; } .extra-buy { flex-direction: column; } .extra-buy select { width: 100%; } }
+
+/* ---------- Hub (navegação à esquerda) ---------- */
+.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh; transition: grid-template-columns .2s ease; }
+.shell.compact { grid-template-columns: 78px minmax(0, 1fr); }
+.shell-main { min-width: 0; display: flex; flex-direction: column; }
+.shell-main > main { flex: 1; width: 100%; }
+.hub {
+  position: sticky; top: 0; height: 100vh; z-index: 20;
+  display: flex; flex-direction: column; gap: 22px; padding: 18px 12px;
+  background: linear-gradient(180deg, rgba(20, 11, 12, 0.86), rgba(20, 11, 12, 0.66));
+  border-right: 1px solid var(--hair);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.25); backdrop-filter: blur(var(--blur)) saturate(1.25);
+}
+.hub-brand { display: flex; align-items: center; gap: 12px; padding: 6px 10px; color: var(--ash); text-decoration: none; }
+.hub-brand .brand-mark { width: 30px; height: 30px; flex-shrink: 0; }
+.hub-brand-text { font-family: var(--display); font-weight: 600; font-size: 15px; letter-spacing: 0.32em; line-height: 1.1; }
+.hub-brand-text small { display: block; margin-top: 3px; font-size: 10px; letter-spacing: 0.24em; color: #ff8a93; text-transform: uppercase; }
+.hub-group { display: flex; flex-direction: column; gap: 4px; }
+.hub-title {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 0 12px;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim);
+}
+.hub-item {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--r-md);
+  border: 1px solid transparent; color: var(--dim); font-size: 14px; font-weight: 500; text-decoration: none;
+  transition: color .15s, background .15s, border-color .15s;
+}
+.hub-item:hover { color: var(--ash); background: rgba(255, 255, 255, 0.04); }
+.hub-item.active {
+  color: #fff; border-color: rgba(226, 59, 72, 0.34);
+  background: linear-gradient(180deg, rgba(226, 59, 72, 0.22), rgba(158, 31, 43, 0.14));
+  box-shadow: inset 0 1px 0 rgba(255, 220, 220, 0.12);
+}
+.ico { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ico.tiny { width: 13px; height: 13px; }
+.hub-group.owner {
+  margin-top: auto; padding: 12px 6px 6px;
+  border: 1px dashed rgba(226, 59, 72, 0.38); border-radius: var(--r-lg); background: rgba(226, 59, 72, 0.05);
+}
+.hub-group.owner .hub-title { color: #ff8a93; }
+.hub-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--hair); }
+.hub-group.owner + .hub-foot { margin-top: 0; }
+.hub-toggle {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 9px 12px; border: 0; border-radius: var(--r-md);
+  background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer;
+}
+.hub-toggle:hover { color: var(--ash); background: rgba(255, 255, 255, 0.04); }
+.shell.compact .hub-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.shell.compact .hub-item, .shell.compact .hub-toggle, .shell.compact .hub-brand, .shell.compact .hub-title { justify-content: center; padding-left: 0; padding-right: 0; }
+.shell.compact .hub-group.owner { padding: 10px 4px 4px; }
+.shell .topbar { padding: 0 28px; }
+.shell .topbar .topnav { margin-left: 0; }
+.shell .topbar .profile { margin-left: auto; }
+.top-title { margin: 0; font-family: var(--display); font-size: 16px; font-weight: 600; letter-spacing: 0.02em; color: var(--ash); }
+@media (max-width: 760px) {
+  .shell, .shell.compact { grid-template-columns: minmax(0, 1fr); }
+  .shell-main { padding-bottom: 76px; }
+  .hub {
+    position: fixed; inset: auto 0 0 0; height: auto; flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 8px;
+    border-right: 0; border-top: 1px solid var(--hair);
+  }
+  .hub-brand, .hub-foot, .hub-title { display: none; }
+  .hub-group { flex-direction: row; }
+  .hub-group.owner { margin: 0; padding: 0 4px; border-style: dashed; }
+  .hub .hub-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .shell .topbar { padding: 0 14px; }
+}
+.store .back-hub { margin-left: 18px; }

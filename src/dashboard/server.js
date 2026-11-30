@@ -119,7 +119,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   }
 
   const avatarUrl = (u) =>
-    u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=64` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(u.id) >> 22n) % 6n)}.png`;
+    u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=128` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(u.id) >> 22n) % 6n)}.png`;
 
   async function isAdmin(guild, userId) {
     if (guild.ownerId === userId) return true;
@@ -157,6 +157,15 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const acc = licensing.userStatus(userId);
     return { ...acc, serverList: (acc.servers || []).map((id) => ({ id, name: client.guilds.cache.get(id)?.name || 'Servidor (bot fora dele)' })) };
   };
+
+  /** Foto e nome atualizados: o que veio no login fica velho se a pessoa troca de avatar. */
+  async function refreshUser(session) {
+    const fresh = await client.users.fetch(session.user.id).catch(() => null);
+    if (!fresh) return;
+    session.user.avatarUrl = fresh.displayAvatarURL({ size: 128, extension: 'png' });
+    session.user.globalName = fresh.globalName ?? session.user.globalName;
+    session.user.username = fresh.username || session.user.username;
+  }
 
   const withSubscriberName = (st) => (st.subscriberId ? { ...st, subscriberName: client.users.cache.get(st.subscriberId)?.username || null } : st);
 
@@ -278,6 +287,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const method = req.method;
 
     if (parts[1] === 'me' && method === 'GET') {
+      await refreshUser(session);
       const guilds = [];
       for (const g of client.guilds.cache.values()) {
         if (await isAdmin(g, session.user.id)) {
@@ -292,7 +302,39 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         inviteUrl: `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=8`,
         isOwner: licensing.canManagePayments(session.user.id, session.user.username), // mostra a aba Pagamento
         account: accountView(session.user.id),
+        sales: salesInfo(session),
+        storeEnabled: store.enabled(),
       });
+    }
+
+    // Assinatura da CONTA (aba Assinatura, no menu do perfil): não depende de servidor.
+    if (parts[1] === 'account' && method === 'POST') {
+      const by = session.user.id;
+      const body = await readBody(req);
+      // POST /api/account/redeem {code}
+      if (parts[2] === 'redeem') {
+        try {
+          licensing.redeem(null, body.code, by);
+          console.log(`[assinatura] ${session.user.username} ativou uma key pela aba Assinatura`);
+          return json(res, 200, { ok: true, account: accountView(by) });
+        } catch (e) {
+          return fail(res, 400, e.message);
+        }
+      }
+      // POST /api/account/release {guildId}
+      if (parts[2] === 'release') {
+        if (!licensing.releaseServer(by, String(body.guildId || ''))) return fail(res, 400, 'Esse servidor não usa uma vaga da sua conta.');
+        return json(res, 200, { ok: true, account: accountView(by) });
+      }
+      // POST /api/account/cancel — encerra a assinatura da conta agora (sem reembolso)
+      if (parts[2] === 'cancel') {
+        if (licensing.isBotOwner(by)) return fail(res, 400, 'Você é dono do bot: não há plano para cancelar.');
+        if (!licensing.userStatus(by).active) return fail(res, 400, 'Sua conta não tem plano ativo.');
+        licensing.cancelUser(by, by);
+        console.log(`[assinatura] ${session.user.username} cancelou a assinatura da conta`);
+        return json(res, 200, { ok: true, account: accountView(by) });
+      }
+      return fail(res, 404, 'Rota não encontrada');
     }
 
     // POST /api/freekey/start — começa o passo do link com anúncio
@@ -379,7 +421,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
     // Sem assinatura, só dá para ativar key e destrancar o servidor.
     if (!licensing.isActive(guild) && !(rest[0] === 'unlock' && method === 'POST')) {
-      return fail(res, 402, 'Este servidor não tem assinatura ativa. Ative uma key na aba Assinatura.');
+      return fail(res, 402, 'Este servidor não tem assinatura ativa. Ative uma key no Hub, em seu perfil → Assinatura.');
     }
 
     // PATCH /api/guilds/:id/config
@@ -583,7 +625,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       'Sua key grátis de 24h',
       `<p class="sub">Copie a key abaixo e ative no painel, na aba <strong>Assinatura</strong> do servidor. Ela vale 24h a partir de agora e é pessoal.</p>
 <div class="key-box">${esc(key.code)}</div>
-<a class="btn block" href="/#/ativar/${encodeURIComponent(key.code)}">Ativar no painel</a>
+<a class="btn block" href="/#/ativar/${encodeURIComponent(key.code)}">Ativar na minha assinatura</a>
 <p class="privacy-hint">Uma key grátis por conta a cada 24h. Para não depender disso, assine um plano. Ao ativar, você concorda com os <a href="/termos">Termos de uso</a>.</p>`,
     );
   }
@@ -602,6 +644,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const method = req.method;
     // GET /api/store/me — servidores da pessoa e histórico de compras
     if (rest[0] === 'me' && method === 'GET') {
+      await refreshUser(session);
       return json(res, 200, { user: session.user, account: accountView(session.user.id), guilds: await adminGuildsOf(session.user.id), orders: store.ordersOf(session.user.id) });
     }
     // POST /api/store/checkout {plan, guildId?}
@@ -677,10 +720,10 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
           (() => {
             const extra = order.plan.startsWith('extra_');
             const head = `-# VANTIS SECURITY  ·  PEDIDO ${order.id.slice(0, 8).toUpperCase()}\n### ${extra ? store.PLAN_NAMES[order.plan] : `Plano ${store.PLAN_NAMES[order.plan]} (${order.days} dias)`}\n`;
-            if (!activated) return `${head}Ative a key abaixo no painel, na aba **Assinatura**.`;
+            if (!activated) return `${head}Ative a key abaixo no Hub, em **seu perfil → Assinatura**.`;
             return extra
               ? `${head}Sua assinatura ganhou **mais uma vaga de servidor**. Ela já entra sozinha no próximo servidor seu que ainda não está protegido.`
-              : `${head}O plano já foi **ativado na sua conta** e protege até **3 servidores** em que você é dono ou administrador, sem precisar fazer nada. Sua key fica na aba **Assinatura** do painel.`;
+              : `${head}O plano já foi **ativado na sua conta** e protege até **3 servidores** em que você é dono ou administrador, sem precisar fazer nada. Sua key fica no Hub, em **seu perfil → Assinatura**.`;
           })(),
         )
         .addFields(ui.field('Sua key', `\`\`\`\n${order.keyCode}\n\`\`\``), ui.field('Painel', `${baseUrl}`));

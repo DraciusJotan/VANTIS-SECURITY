@@ -14,7 +14,6 @@
     ['config', 'Configuração'],
     ['backups', 'Backups'],
     ['incidents', 'Incidentes'],
-    ['license', 'Assinatura'],
   ];
   const GROUP_INTRO = {
     geral: 'Liga e desliga a proteção, define onde chegam os alertas e como o modo de emergência se comporta.',
@@ -99,6 +98,78 @@
 
   const LOGO = () => el('img', { class: 'brand-mark', src: '/vantis.webp', alt: '', 'aria-hidden': 'true' });
 
+  // Ícones de traço (SVG), sem emoji.
+  const ICONS = {
+    servers: 'M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01',
+    store: 'M5.5 8h13l-1.2 12H6.7L5.5 8zM9 8V7a3 3 0 0 1 6 0v1',
+    pay: 'M3 6.5h18v11H3zM3 10.5h18M7 14.5h4',
+    lock: 'M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9.5h-13zM12 15v2.5',
+    left: 'M14.5 6l-6 6 6 6',
+    right: 'M9.5 6l6 6-6 6',
+  };
+  function icon(name, cls = 'ico') {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', cls); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', ICONS[name]);
+    svg.append(p);
+    return svg;
+  }
+
+  /** Foto de perfil: se o link falhar, cai no avatar padrão do Discord. */
+  function avatarImg(user, cls) {
+    const img = el('img', { class: cls, src: user.avatarUrl, alt: '', 'aria-hidden': 'true' });
+    img.addEventListener('error', () => {
+      const fallback = `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
+      if (img.src !== fallback) img.src = fallback;
+    }, { once: true });
+    return img;
+  }
+
+  const HUB_KEY = 'vs_hub';
+  const hubCompact = () => localStorage.getItem(HUB_KEY) === 'icons';
+
+  /** Hub: navegação principal à esquerda. A área do dono fica separada embaixo. */
+  function hub() {
+    const where = S.ownerView ? 'pay' : (S.accountView ? 'account' : 'servers');
+    const item = (id, href, label, ico) => el('a', {
+      class: `hub-item${where === id ? ' active' : ''}`, href, title: label, 'aria-current': where === id ? 'page' : null,
+    }, icon(ico), el('span', { class: 'hub-label' }, label));
+    const toggle = el('button', { class: 'hub-toggle', type: 'button' });
+    const paintToggle = () => {
+      const c = hubCompact();
+      toggle.replaceChildren(icon(c ? 'right' : 'left'), el('span', { class: 'hub-label' }, 'Só ícones'));
+      toggle.title = c ? 'Mostrar ícones com legenda' : 'Mostrar só os ícones';
+      toggle.setAttribute('aria-pressed', String(c));
+      toggle.setAttribute('aria-label', toggle.title);
+    };
+    paintToggle();
+    toggle.addEventListener('click', () => {
+      localStorage.setItem(HUB_KEY, hubCompact() ? 'full' : 'icons');
+      document.querySelector('.shell')?.classList.toggle('compact', hubCompact());
+      paintToggle();
+    });
+    return el('aside', { class: 'hub', 'aria-label': 'Hub' },
+      el('a', { class: 'hub-brand', href: '#/', title: 'VANTIS SECURITY' }, LOGO(),
+        el('span', { class: 'hub-label hub-brand-text' }, 'VANTIS', el('small', {}, 'Hub'))),
+      el('nav', { class: 'hub-group', 'aria-label': 'Hub' },
+        el('p', { class: 'hub-title hub-label' }, 'Hub'),
+        item('servers', '#/', 'Servidores', 'servers'),
+        item('store', '/loja', 'Loja', 'store')),
+      S.me.isOwner
+        ? el('nav', { class: 'hub-group owner', 'aria-label': 'Somente para o dono' },
+            el('p', { class: 'hub-title' }, icon('lock', 'ico tiny'), el('span', { class: 'hub-label' }, 'Somente dono')),
+            item('pay', '#/pagamento', 'Pagamento', 'pay'))
+        : null,
+      el('div', { class: 'hub-foot' }, toggle));
+  }
+
+  /** Tela logada: Hub à esquerda, barra de cima e conteúdo à direita. */
+  function shell(...nodes) {
+    return el('div', { class: `shell${hubCompact() ? ' compact' : ''}` }, hub(), el('div', { class: 'shell-main' }, ...nodes));
+  }
+
   function guildIco(g) {
     if (g.iconUrl) return el('img', { class: 'guild-ico', src: g.iconUrl, alt: '' });
     return el('span', { class: 'guild-ico', 'aria-hidden': 'true' }, g.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase());
@@ -162,33 +233,31 @@
   function topbar() {
     const inGuild = Boolean(S.data);
     const crit = inGuild && S.data.incidents ? S.data.incidents.filter((i) => i.severity === 'critical' && i.at > Date.now() - 86_400_000).length : 0;
-    const tabs = inGuild && S.data.locked ? TABS.filter(([id]) => id === 'license') : TABS;
-    const ownerLink = S.me.isOwner ? el('a', { href: '#/pagamento', class: S.ownerView ? 'active' : '' }, 'Pagamento') : null;
-    const storeLink = el('a', { href: '/loja', class: 'store-link' }, 'Loja');
-    const nav = inGuild
-      ? el('nav', { class: 'topnav', 'aria-label': 'Seções' },
-          tabs.map(([id, label]) => el('a', {
-            href: `#/g/${S.guildId}/${id}`, class: S.tab === id ? 'active' : '', 'aria-current': S.tab === id ? 'page' : null,
-          }, label, id === 'incidents' && crit ? el('span', { class: 'badge danger', 'aria-label': `${crit} críticos em 24h` }, crit) : null)), storeLink, ownerLink)
-      : el('nav', { class: 'topnav', 'aria-label': 'Principal' }, el('a', { href: '#/', class: S.ownerView ? '' : 'active' }, 'Servidores'), storeLink, ownerLink);
-    return el('header', { class: 'topbar' },
-      el('a', { class: 'brand', href: '#/' }, LOGO(), 'VANTIS', el('span', { class: 'brand-tag' }, 'SECURITY')),
-      nav,
-      profileMenu());
+    let left;
+    if (inGuild && !S.data.locked) {
+      left = el('nav', { class: 'topnav', 'aria-label': 'Seções do servidor' },
+        TABS.map(([id, label]) => el('a', {
+          href: `#/g/${S.guildId}/${id}`, class: S.tab === id ? 'active' : '', 'aria-current': S.tab === id ? 'page' : null,
+        }, label, id === 'incidents' && crit ? el('span', { class: 'badge danger', 'aria-label': `${crit} críticos em 24h` }, crit) : null)));
+    } else {
+      const title = inGuild ? S.data.guild.name : S.ownerView ? 'Pagamento · somente dono' : S.accountView ? 'Assinatura' : 'Servidores';
+      left = el('p', { class: 'top-title' }, title);
+    }
+    return el('header', { class: 'topbar' }, left, profileMenu());
   }
 
   function profileMenu() {
     const u = S.me.user;
     const name = u.globalName || u.username;
-    const avatar = (cls) => el('img', { class: cls, src: u.avatarUrl, alt: '', 'aria-hidden': 'true' });
+    const avatar = (cls) => avatarImg(u, cls);
     const btn = el('button', { class: 'profile-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': 'profile-menu' },
       avatar('avatar'), el('span', { class: 'profile-name', 'aria-hidden': 'true' }, name), el('span', { class: 'chev', 'aria-hidden': 'true' }),
       el('span', { class: 'sr-only' }, `Menu da conta de ${name}`));
     const menu = el('div', { class: 'menu', id: 'profile-menu', role: 'menu', 'aria-label': 'Conta', hidden: true },
       el('div', { class: 'menu-head' }, avatar('avatar lg'),
-        el('div', {}, el('b', {}, name), el('small', {}, `@${u.username}`), el('span', { class: 'role-tag' }, 'Administrador'))),
+        el('div', {}, el('b', {}, name), el('small', {}, `@${u.username}`), el('span', { class: 'role-tag' }, S.me.isOwner ? 'Dono do bot' : 'Administrador'))),
+      el('a', { role: 'menuitem', href: '#/assinatura' }, 'Assinatura'),
       el('a', { role: 'menuitem', href: '#/' }, 'Trocar de servidor'),
-      el('a', { role: 'menuitem', href: '/loja' }, 'Loja: planos e servidores adicionais'),
       el('a', { role: 'menuitem', href: S.me.inviteUrl, target: '_blank', rel: 'noopener' }, 'Adicionar o bot a outro servidor'),
       el('div', { class: 'menu-sep', role: 'separator' }),
       el('button', { role: 'menuitem', type: 'button', class: 'danger-item', onclick: logout }, 'Sair'));
@@ -278,12 +347,11 @@
       el('h2', {}, '+ Adicionar a outro servidor'),
       el('p', {}, 'Convide o bot para mais um servidor. Ele aparece aqui assim que entrar.'),
       el('span', { class: 'go' }, 'Abrir convite')));
-    return [topbar(), el('main', { class: 'page', id: 'main' },
+    return shell(topbar(), el('main', { class: 'page', id: 'main' },
       el('div', { class: 'page-head' },
         el('h1', {}, `Olá, ${first}`),
-        sessionStorage.getItem('vs_pending_key') ? el('div', { class: 'form-msg info' }, `Key ${sessionStorage.getItem('vs_pending_key')} pronta: escolha o servidor em que quer ativá-la.`) : null,
         el('p', {}, guilds.length ? 'Escolha o servidor que você quer proteger ou configurar.' : 'O bot ainda não está em nenhum servidor em que você é administrador.')),
-      el('div', { class: 'practice-grid' }, cards)), footer()];
+      el('div', { class: 'practice-grid' }, cards)), footer());
   }
 
   // ---------------------------------------------------------------- servidor
@@ -295,7 +363,6 @@
       try {
         S.data = await api('GET', `/api/guilds/${id}`);
         S.guildId = id;
-        if (sessionStorage.getItem('vs_pending_key') && S.tab === 'overview') S.tab = 'license';
       } catch (e) {
         toast(e.message, 'error');
         location.hash = '#/';
@@ -313,11 +380,10 @@
 
   function renderGuild() {
     clearTimeout(S.poll);
-    S.ownerView = false;
-    if (S.data.locked && S.tab !== 'license') S.tab = 'license';
+    S.ownerView = false; S.accountView = false;
     if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
-    const view = { overview: viewOverview, config: viewConfig, backups: viewBackups, incidents: viewIncidents, license: viewLicense }[S.tab];
-    mount(topbar(), el('main', { class: S.tab === 'overview' ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar());
+    const view = S.data.locked ? viewLocked : { overview: viewOverview, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    mount(shell(topbar(), el('main', { class: S.tab === 'overview' && !S.data.locked ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar()));
   }
 
   function pageHead(title, text, extra) {
@@ -473,99 +539,130 @@
     return el('span', { class: 'sig alert' }, lic.expiresAt ? 'Assinatura expirada' : 'Sem assinatura');
   }
 
-  function viewLicense() {
+  /** Servidor sem proteção: o que falta e o atalho para resolver. */
+  function viewLocked() {
     const d = S.data;
     const lic = d.license;
-    const sales = d.sales || {};
-    const pending = sessionStorage.getItem('vs_pending_key') || '';
-    const input = el('input', { id: 'key-code', class: 'mono', placeholder: 'VNTS-XXXX-XXXX-XXXX', value: pending, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Key' });
-    const btn = el('button', { class: 'btn', type: 'submit' }, 'Ativar key');
-
     const acc = d.account || {};
-    const mine = lic.via === 'account' && lic.subscriberId === S.me.user.id;
-    const free = (acc.slots || 0) - (acc.servers || []).length;
-    const slotsLine = acc.active && !acc.owner ? `${(acc.servers || []).length} de ${acc.slots} vagas em uso` : '';
-
-    let statusCard;
-    if (lic.owner) {
-      statusCard = el('div', { class: 'signal-card' }, el('h2', {}, 'Servidor do dono do bot'), el('p', {}, 'Este servidor pertence ao dono do VANTIS SECURITY e funciona sem assinatura.'));
-    } else if (lic.active && lic.via === 'account') {
-      statusCard = el('div', { class: 'signal-card' },
-        el('h2', {}, mine ? 'Protegido pela sua assinatura' : `Protegido pela assinatura de @${lic.subscriberName || 'outro administrador'}`),
-        el('p', {}, mine
-          ? `Plano ${lic.label}, válido até ${fmtDay(lic.expiresAt)} (${daysLeft(lic.expiresAt)} dia(s) restantes). Este servidor usa uma das suas vagas (${slotsLine}).`
-          : `Válido até ${fmtDay(lic.expiresAt)}.`),
-        mine ? el('div', { class: 'signal-facts' },
-          el('button', { class: 'btn ghost small', type: 'button', onclick: () => releaseSlot(S.guildId) }, 'Liberar a vaga deste servidor'),
-          el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')) : null);
-    } else if (lic.active) {
-      statusCard = el('div', { class: 'signal-card' },
-        el('h2', {}, `Assinatura ativa · ${lic.label}`),
-        el('p', {}, `Plano deste servidor, válido até ${fmtDay(lic.expiresAt)} (${daysLeft(lic.expiresAt)} dia(s) restantes).`),
-        el('div', { class: 'signal-facts' }, el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')));
-    } else if (acc.active && !acc.owner) {
-      // Tem plano, mas este servidor ainda não usa vaga.
-      statusCard = el('div', { class: 'signal-card attention' },
+    const used = (acc.servers || []).length;
+    const free = (acc.slots || 0) - used;
+    const unlock = d.lockdown
+      ? el('div', { class: 'signal-facts' }, el('span', {}, 'O servidor está trancado em modo de emergência. Você pode destrancá-lo mesmo sem assinatura.'), el('button', { class: 'btn ok small', type: 'button', onclick: doUnlock }, 'Desbloquear servidor'))
+      : null;
+    let card;
+    if (acc.active && !acc.owner) {
+      card = el('div', { class: 'signal-card attention' },
         el('h2', {}, free > 0 ? 'Este servidor ainda não está protegido' : 'Suas vagas estão todas em uso'),
         el('p', {}, free > 0
-          ? `Você liberou a vaga deste servidor. Sua assinatura ainda tem ${free} vaga(s) livre(s): use uma aqui para ligar a proteção de novo.`
-          : `Sua assinatura protege até ${acc.slots} servidores e todos já estão em uso. Libere a vaga de outro servidor abaixo ou compre um servidor adicional.`),
+          ? `Sua assinatura tem ${free} vaga(s) livre(s). Use uma aqui para ligar a proteção.`
+          : `Sua assinatura protege até ${acc.slots} servidores e todos já estão em uso. Libere a vaga de outro servidor na sua Assinatura ou compre um servidor adicional.`),
         el('div', { class: 'signal-facts' },
           free > 0
             ? el('button', { class: 'btn', type: 'button', onclick: assignSlot }, 'Proteger este servidor')
             : el('a', { class: 'btn', href: '/loja#adicional' }, 'Comprar servidor adicional'),
-          el('span', {}, slotsLine)),
-        d.lockdown ? el('div', { class: 'signal-facts' }, el('span', {}, 'O servidor está trancado em modo de emergência.'), el('button', { class: 'btn ok small', type: 'button', onclick: doUnlock }, 'Desbloquear servidor')) : null);
+          el('a', { class: 'btn ghost', href: '#/assinatura' }, 'Abrir minha assinatura'),
+          el('span', {}, `${used} de ${acc.slots} vagas em uso`)),
+        unlock);
+    } else {
+      card = el('div', { class: 'signal-card alert' },
+        el('h2', {}, lic.expiresAt || acc.expiresAt ? 'Assinatura expirada' : 'Este servidor não tem assinatura'),
+        el('p', {}, 'Sem assinatura o VANTIS fica parado aqui: sem anti-raid, sem bloqueio automático, sem backups e sem configuração. Compre um plano na Loja ou ative uma key na sua Assinatura.'),
+        el('div', { class: 'signal-facts' },
+          el('a', { class: 'btn', href: '/loja' }, 'Ver planos na Loja'),
+          el('a', { class: 'btn ghost', href: '#/assinatura' }, 'Ativar uma key')),
+        unlock);
+    }
+    return [pageHead(d.guild.name, 'O VANTIS ainda não protege este servidor.'), card];
+  }
+
+  async function openAccount() {
+    clearTimeout(S.poll);
+    S.data = null; S.guildId = null; S.ownerView = false; S.accountView = true;
+    try {
+      S.me = await api('GET', '/api/me');
+    } catch (e) {
+      toast(e.message, 'error');
+      return;
+    }
+    renderAccount();
+  }
+
+  function renderAccount() {
+    mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, viewAccount()), footer()));
+  }
+
+  /** Assinatura da conta (menu do perfil): plano, key, vagas, ativar key. */
+  function viewAccount() {
+    const acc = S.me.account || {};
+    const sales = S.me.sales || {};
+    const used = (acc.servers || []).length;
+    const slotsLine = `${used} de ${acc.slots} vagas em uso`;
+
+    let statusCard;
+    if (acc.owner) {
+      statusCard = el('div', { class: 'signal-card' }, el('h2', {}, 'Você é dono do bot'), el('p', {}, 'Seus servidores funcionam sem assinatura.'));
+    } else if (acc.active) {
+      statusCard = el('div', { class: 'signal-card' },
+        el('h2', {}, `Assinatura ativa · ${acc.label}`),
+        el('p', {}, `Válida até ${fmtDay(acc.expiresAt)} (${daysLeft(acc.expiresAt)} dia(s) restantes). Protege até ${acc.slots} servidores em que você é dono ou administrador: ${slotsLine}.`),
+        el('div', { class: 'signal-facts' },
+          el('a', { class: 'btn ghost small', href: '/loja' }, 'Renovar na Loja'),
+          el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')));
     } else {
       statusCard = el('div', { class: 'signal-card alert' },
-        el('h2', {}, lic.expiresAt || acc.expiresAt ? 'Assinatura expirada' : 'Este servidor não tem assinatura'),
-        el('p', {}, 'Sem assinatura o VANTIS fica parado aqui: sem anti-raid, sem bloqueio automático, sem backups e sem painel. Ative uma key abaixo ou compre um plano.'),
-        d.lockdown ? el('div', { class: 'signal-facts' }, el('span', {}, 'O servidor está trancado em modo de emergência. Você pode destrancá-lo mesmo sem assinatura.'), el('button', { class: 'btn ok small', type: 'button', onclick: doUnlock }, 'Desbloquear servidor')) : null);
+        el('h2', {}, acc.expiresAt ? 'Assinatura expirada' : 'Você ainda não tem assinatura'),
+        el('p', {}, 'Com a assinatura, o VANTIS protege até 3 servidores em que você é dono ou administrador. Compre na Loja ou ative uma key abaixo.'),
+        el('div', { class: 'signal-facts' }, el('a', { class: 'btn', href: '/loja' }, 'Ver planos na Loja')));
     }
 
-    // Lista das vagas da conta (para liberar e trocar de servidor).
-    const slotsCard = acc.active && !acc.owner
-      ? el('section', { class: 'set-card' },
-          el('div', { class: 'set-desc' }, el('h2', {}, 'Suas vagas'), el('p', {}, `O plano protege ${acc.baseSlots} servidores${(acc.extras || []).length ? ` + ${(acc.extras || []).length} adicional(is)` : ''}. Seus servidores entram sozinhos; libere uma vaga para trocar de servidor.`)),
-          el('div', { class: 'set-body wide' },
-            (acc.serverList || []).length
-              ? el('ul', { class: 'trust-list' }, acc.serverList.map((g) => el('li', {},
-                  el('div', { class: 'grow' }, el('b', {}, g.name), el('small', {}, g.id === S.guildId ? 'este servidor' : g.id)),
-                  el('button', { class: 'btn ghost small', type: 'button', onclick: () => releaseSlot(g.id) }, 'Liberar vaga'))))
-              : el('p', { class: 'hint' }, 'Nenhum servidor usa vaga ainda.'),
-            el('p', { class: 'hint mt-16' }, `${slotsLine}. `, el('a', { href: '/loja#adicional' }, 'Comprar servidor adicional'))))
-      : null;
-
-    // A key paga da conta: uma só, que vale para todos os servidores dela (até o limite de vagas).
     const keyCard = acc.active && !acc.owner && acc.keyCode
       ? el('section', { class: 'set-card' },
-          el('div', { class: 'set-desc' }, el('h2', {}, 'Sua key'), el('p', {}, `Esta é a key paga da sua conta. Ela vale para até ${acc.slots} servidores em que você é dono ou administrador, que entram sozinhos nas vagas. Renovar soma tempo nesta mesma key.`)),
+          el('div', { class: 'set-desc' }, el('h2', {}, 'Sua key'), el('p', {}, 'A key paga da sua conta. Renovar soma tempo nesta mesma key.')),
           el('div', { class: 'set-body wide' },
             el('div', { class: 'key-box' }, acc.keyCode),
             el('div', { class: 'signal-facts mt-16' },
-              el('button', { class: 'btn ghost small', type: 'button', onclick: async (e) => {
+              el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
                 try { await navigator.clipboard.writeText(acc.keyCode); toast('Key copiada.'); } catch { toast('Não deu para copiar. Selecione a key e copie.', 'error'); }
-              } }, 'Copiar key'),
-              el('span', {}, `${acc.label} · válida até ${fmtDay(acc.expiresAt)} · ${slotsLine}`)),
+              } }, 'Copiar key')),
             el('p', { class: 'hint' }, 'Não compartilhe sua key: ela é da sua conta e não funciona em outra.')))
       : null;
 
+    const slotsCard = acc.active && !acc.owner
+      ? el('section', { class: 'set-card' },
+          el('div', { class: 'set-desc' }, el('h2', {}, 'Suas vagas'), el('p', {}, `O plano protege ${acc.baseSlots} servidores${(acc.extras || []).length ? ` + ${acc.extras.length} adicional(is)` : ''}. Seus servidores entram sozinhos; libere uma vaga para trocar de servidor.`)),
+          el('div', { class: 'set-body wide' },
+            (acc.serverList || []).length
+              ? el('ul', { class: 'trust-list' }, acc.serverList.map((g) => el('li', {},
+                  el('div', { class: 'grow' }, el('b', {}, g.name), el('small', {}, g.id)),
+                  el('a', { class: 'btn ghost small', href: `#/g/${g.id}/overview` }, 'Abrir'),
+                  el('button', { class: 'btn ghost small', type: 'button', onclick: () => releaseSlot(g.id, g.name) }, 'Liberar vaga'))))
+              : el('p', { class: 'hint' }, 'Nenhum servidor usa vaga ainda. Abra um servidor em que você é administrador e ele entra sozinho.'),
+            el('p', { class: 'hint mt-16' }, `${slotsLine}. `, el('a', { href: '/loja#adicional' }, 'Comprar servidor adicional'))))
+      : null;
+
+    const pending = sessionStorage.getItem('vs_pending_key') || '';
+    const input = el('input', { id: 'key-code', class: 'mono', placeholder: 'VNTS-XXXX-XXXX-XXXX', value: pending, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Key' });
+    const btn = el('button', { class: 'btn', type: 'submit' }, 'Ativar key');
     const redeem = el('form', { class: 'create-row', onsubmit: async (e) => {
       e.preventDefault();
       btn.disabled = true; btn.textContent = 'Ativando…';
       try {
-        await api('POST', `/api/guilds/${S.guildId}/license`, { code: input.value });
+        const r = await api('POST', '/api/account/redeem', { code: input.value });
         sessionStorage.removeItem('vs_pending_key');
+        S.me.account = r.account;
         toast('Key ativada na sua conta. Seus servidores já entram sozinhos nas vagas.');
-        S.data = null;
-        S.tab = 'overview';
-        location.hash = `#/g/${S.guildId}/overview`;
-        await openGuild(S.guildId, 'overview');
+        renderAccount();
       } catch (err) { toast(err.message, 'error'); btn.disabled = false; btn.textContent = 'Ativar key'; }
     } }, input, btn);
+    const redeemCard = acc.owner ? null : el('section', { class: 'set-card' },
+      el('div', { class: 'set-desc' }, el('h2', {}, acc.keyCode ? 'Renovar com uma key' : 'Ativar key'), el('p', {}, acc.keyCode
+        ? 'Recebeu uma key de renovação ou de servidor adicional? Cole aqui: o tempo soma na sua key, você continua com uma só.'
+        : 'Cole a key que você recebeu (VNTS-XXXX-XXXX-XXXX). Ela vira a key da sua conta e seus servidores entram sozinhos nas vagas.')),
+      el('div', { class: 'set-body wide' }, redeem,
+        el('p', { class: 'hint' }, 'Ao ativar uma key você concorda com os ', el('a', { href: '/termos', target: '_blank', rel: 'noopener' }, 'Termos de uso'), '.')));
 
     const freeAvailable = sales.freeKeyEnabled && Date.now() >= (sales.freeKeyAvailableAt || 0);
-    const freeCard = sales.freeKeyEnabled
+    const freeCard = sales.freeKeyEnabled && !acc.owner && !(acc.active && acc.plan !== 'free')
       ? el('section', { class: 'set-card' },
           el('div', { class: 'set-desc' }, el('h2', {}, 'Key grátis de 24h'), el('p', {}, 'Passe por um link rápido com anúncio e receba uma key pessoal válida por 24h. Uma por conta a cada 24h.')),
           el('div', { class: 'set-body wide' },
@@ -575,50 +672,22 @@
                   try { const r = await api('POST', '/api/freekey/start'); location.href = r.url; }
                   catch (err) { toast(err.message, 'error'); e.currentTarget.disabled = false; }
                 } }, 'Pegar key grátis')
-              : el('p', { class: 'hint' }, `Você já pegou uma key grátis. A próxima fica disponível em ${fmtDay(sales.freeKeyAvailableAt)}.`),
-            el('p', { class: 'hint' }, 'Depois do anúncio você volta para cá com a key pronta para ativar.')))
+              : el('p', { class: 'hint' }, `Você já pegou uma key grátis. A próxima fica disponível em ${fmtDay(sales.freeKeyAvailableAt)}.`)))
       : null;
 
-    const prices = sales.prices || {};
-    const plans = el('section', { class: 'set-card' },
-      el('div', { class: 'set-desc' }, el('h2', {}, 'Planos'), el('p', {}, 'Cada plano protege até 3 servidores da sua conta. Precisa de mais? Cada servidor adicional custa menos que um plano. O tempo soma ao que ainda resta.')),
-      el('div', { class: 'set-body wide' },
-        el('div', { class: 'stats plans' },
-          el('div', { class: 'stat' }, el('b', {}, prices.monthly || '—'), el('span', {}, 'Mensal · 30 dias')),
-          el('div', { class: 'stat' }, el('b', {}, prices.semiannual || '—'), el('span', {}, 'Semestral · 180 dias')),
-          el('div', { class: 'stat' }, el('b', {}, prices.annual || '—'), el('span', {}, 'Anual · 365 dias'))),
-        el('a', { class: 'btn mt-16', href: '/loja' }, 'Ver planos e comprar'),
-        sales.buyInfo || sales.buyDiscordUrl
-          ? el('div', { class: 'recs mt-16' },
-              el('h4', {}, 'Como comprar'),
-              sales.buyInfo ? el('div', { class: 'muted' }, sales.buyInfo) : null,
-              sales.buyDiscordUrl ? el('a', { class: 'btn ghost mt-16', href: sales.buyDiscordUrl, target: '_blank', rel: 'noopener' }, 'Falar no Discord') : null)
-          : null));
-
-    const history = (lic.history || []).length
+    const history = (acc.history || []).length
       ? el('section', { class: 'set-card' },
-          el('div', { class: 'set-desc' }, el('h2', {}, 'Histórico'), el('p', {}, 'Ativações e alterações da assinatura deste servidor.')),
+          el('div', { class: 'set-desc' }, el('h2', {}, 'Histórico'), el('p', {}, 'Ativações e alterações da sua assinatura.')),
           el('div', { class: 'set-body wide' },
-            el('ul', { class: 'trust-list' }, lic.history.map((h) =>
+            el('ul', { class: 'trust-list' }, acc.history.map((h) =>
               el('li', {}, el('div', { class: 'grow' },
                 el('b', {}, h.plan === 'cancel' ? 'Assinatura encerrada' : `${PLAN_LABEL[h.plan] || h.plan} · +${h.days} dia(s)`),
-                el('small', {}, `${fmtDay(h.at)}${h.code ? ` · ${h.code}` : ''}`)))))))
+                el('small', {}, fmtDay(h.at))))))))
       : null;
 
     return [
       pageHead('Assinatura', 'A assinatura é da sua conta e protege até 3 servidores em que você é dono ou administrador. Servidores a mais entram como adicionais.'),
-      statusCard,
-      keyCard,
-      slotsCard,
-      lic.owner ? null : el('section', { class: 'set-card' },
-        el('div', { class: 'set-desc' }, el('h2', {}, acc.keyCode ? 'Renovar' : 'Ativar key'), el('p', {}, acc.keyCode
-          ? 'Comprou mais tempo ou um servidor adicional e recebeu uma key? Cole aqui: o tempo soma na sua key, você continua com uma só.'
-          : 'Cole a key que você recebeu (VNTS-XXXX-XXXX-XXXX). Ela vira a key da sua conta e seus servidores entram sozinhos nas vagas.')),
-        el('div', { class: 'set-body wide' }, redeem,
-          el('p', { class: 'hint' }, 'Ao ativar uma key você concorda com os ', el('a', { href: '/termos', target: '_blank', rel: 'noopener' }, 'Termos de uso'), '. As vendas são definitivas: não há reembolso.'))),
-      lic.owner ? null : freeCard,
-      lic.owner ? null : plans,
-      history,
+      statusCard, keyCard, slotsCard, redeemCard, freeCard, history,
     ];
   }
 
@@ -628,42 +697,40 @@
     try {
       await api('POST', `/api/guilds/${S.guildId}/license/assign`);
       toast('Servidor protegido. Ele agora usa uma vaga da sua assinatura.');
+      const id = S.guildId;
       S.data = null;
-      await openGuild(S.guildId, 'overview');
-      location.hash = `#/g/${S.guildId}/overview`;
+      await openGuild(id, 'overview');
     } catch (err) { toast(err.message, 'error'); if (b) b.disabled = false; }
   }
 
-  async function releaseSlot(guildId) {
-    const here = guildId === S.guildId;
+  async function releaseSlot(guildId, name) {
     const ok = await confirmBox({
       title: 'Liberar esta vaga?',
-      text: here ? 'A proteção **deste servidor** para na hora, e a vaga fica livre para outro servidor.' : 'A proteção daquele servidor para na hora, e a vaga fica livre para outro.',
+      text: `A proteção de **${name || 'aquele servidor'}** para na hora, e a vaga fica livre para outro servidor. Ele só volta a ser protegido se você clicar em **Proteger este servidor** nele.`,
       ok: 'Liberar vaga',
     });
     if (!ok) return;
     try {
-      await api('POST', `/api/guilds/${S.guildId}/license/release`, { guildId });
+      const r = await api('POST', '/api/account/release', { guildId });
+      S.me.account = r.account;
       toast('Vaga liberada.');
-      S.data = null;
-      await openGuild(S.guildId, 'license');
+      renderAccount();
     } catch (e) { toast(e.message, 'error'); }
   }
 
   async function cancelPlan() {
-    const lic = S.data.license;
-    const account = lic.via === 'account';
+    const acc = S.me.account;
     const ok = await confirmBox({
-      title: account ? 'Cancelar a assinatura da sua conta?' : 'Cancelar o plano?',
-      text: `O plano **${lic.label}** termina **agora**, mesmo com tempo restante (até ${fmtDay(lic.expiresAt)}). ${account ? 'A proteção para na hora em **todos os servidores** em que você é dono ou administrador' : 'A proteção deste servidor para na hora'} e o tempo que sobrou é perdido. **Não há reembolso.** Para voltar, é preciso ativar uma nova key.`,
+      title: 'Cancelar a assinatura da sua conta?',
+      text: `O plano **${acc.label}** termina **agora**, mesmo com tempo restante (até ${fmtDay(acc.expiresAt)}). A proteção para na hora em **todos os servidores** da sua conta e o tempo que sobrou é perdido. Para voltar, é preciso uma nova key.`,
       ok: 'Cancelar plano',
     });
     if (!ok) return;
     try {
-      await api('POST', `/api/guilds/${S.guildId}/license/cancel`);
-      toast('Plano cancelado. A proteção deste servidor foi desligada.');
-      S.data = null;
-      await openGuild(S.guildId, 'license');
+      const r = await api('POST', '/api/account/cancel');
+      S.me.account = r.account;
+      toast('Assinatura cancelada.');
+      renderAccount();
     } catch (e) { toast(e.message, 'error'); }
   }
 
@@ -673,7 +740,7 @@
 
   // ---------------------------------------------------------------- aba Pagamento
   async function openOwner() {
-    S.data = null; S.guildId = null;
+    S.data = null; S.guildId = null; S.accountView = false;
     mount(loading('Carregando pagamento…'));
     try {
       S.owner = await api('GET', '/api/owner');
@@ -755,7 +822,7 @@
           } }, 'Encerrar') : null));
     }));
 
-    return [topbar(), el('main', { class: 'page', id: 'main' },
+    return shell(topbar(), el('main', { class: 'page', id: 'main' },
       pageHead('Pagamento', 'Gere keys para vender, acompanhe as assinaturas dos servidores e configure preços, venda e key grátis.'),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e a quantidade. "Plano personalizado" e "Servidor adicional" usam o campo de dias.')), el('div', { class: 'set-body wide' }, gen, out)),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Keys'), el('p', {}, 'Todas as keys geradas. Keys não usadas podem ser canceladas.')), el('div', { class: 'set-body wide' }, keysTable())),
@@ -763,7 +830,7 @@
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Vendas da loja'), el('p', {}, o.storeEnabled ? 'Pedidos feitos na loja (Mercado Pago).' : 'A loja ainda não tem o Mercado Pago configurado (MP_ACCESS_TOKEN no Render).')), el('div', { class: 'set-body wide' }, ordersTable())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Servidores'), el('p', {}, 'Todos os servidores em que o bot está, com a situação da assinatura.')), el('div', { class: 'set-body wide' }, guildRows)),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Venda e key grátis'), el('p', {}, 'Preços, convite do servidor de vendas e a key grátis de 24h, como os clientes veem.')), el('div', { class: 'set-body wide' }, settingsForm))),
-      footer()];
+      footer());
   }
 
   function subscribersList() {
@@ -1075,10 +1142,11 @@
     const act = location.hash.match(/^#\/ativar\/([\w-]+)/);
     if (act) {
       sessionStorage.setItem('vs_pending_key', decodeURIComponent(act[1]));
-      history.replaceState(null, '', '#/');
+      history.replaceState(null, '', '#/assinatura');
     }
+    if (location.hash.startsWith('#/assinatura')) return openAccount();
     if ((location.hash.startsWith('#/pagamento') || location.hash.startsWith('#/dono')) && S.me.isOwner) { S.ownerView = true; return openOwner(); }
-    S.ownerView = false;
+    S.ownerView = false; S.accountView = false;
     if (m) return openGuild(m[1], m[2] || 'overview');
     clearTimeout(S.poll);
     S.data = null; S.guildId = null;

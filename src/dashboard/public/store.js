@@ -179,9 +179,9 @@
         box.className = 'signal-card order-box';
         box.replaceChildren(
           el('h2', {}, `Pagamento aprovado · Plano ${order.planName}`),
-          el('p', {}, order.activated ? 'O plano já está ativo na sua conta e protege sozinho até 3 servidores em que você é dono ou administrador. Sua key fica na aba Assinatura do painel e também foi enviada por DM.' : 'Ative a key abaixo no painel, na aba Assinatura.'),
+          el('p', {}, order.activated ? 'O plano já está ativo na sua conta e protege sozinho até 3 servidores em que você é dono ou administrador. Sua key fica no Hub (seu perfil → Assinatura) e também foi enviada por DM.' : 'Ative a key abaixo no Hub: seu perfil → Assinatura.'),
           el('div', { class: 'key-box' }, order.keyCode),
-          el('a', { class: 'btn', href: '/' }, 'Ir para o painel'));
+          el('a', { class: 'btn', href: '/#/assinatura' }, 'Ver minha assinatura'));
         return;
       }
       if (order.status === 'failed') {

@@ -12,7 +12,7 @@ const { BOT_NAME, truncate } = require('./util');
  *  - Campos:     fatos curtos em linhas de 3 (inline), listas em campos de largura total
  *  - Rodapé:     referência (ID de incidente, backup) + horário
  */
-const RED = 0xc02a38;
+const RED = 0x8a0f1d; // vermelho escuro
 const BRAND = 'VANTIS SECURITY';
 let botIcon = null;
 

@@ -104,7 +104,15 @@
       await fetch('/logout', { method: 'POST', headers: { 'X-Requested-With': 'vantis-dashboard' } }).catch(() => {});
       location.href = '/login?next=/loja&trocar=1';
     });
-    box.replaceChildren(el('span', { class: 'store-user-name' }, `Conectado como @${me.user.username}`), out);
+    // Foto do Discord; se o link falhar, usa o avatar padrão.
+    const avatar = el('img', { class: 'store-avatar', src: me.user.avatarUrl || '', alt: '', 'aria-hidden': 'true' });
+    const fallback = `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(me.user.id) >> 22n) % 6n)}.png`;
+    if (!me.user.avatarUrl) avatar.src = fallback;
+    avatar.addEventListener('error', () => { if (avatar.src !== fallback) avatar.src = fallback; }, { once: true });
+    box.replaceChildren(
+      el('span', { class: 'store-user-id' }, avatar,
+        el('span', { class: 'store-user-name' }, el('small', {}, 'Conectado como'), `@${me.user.username}`)),
+      out);
   }
 
   function planColumn(p, info, me) {

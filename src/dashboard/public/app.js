@@ -1110,16 +1110,18 @@
     const o = S.owner;
     const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Plano personalizado'], ['extra', 'Servidor adicional']].map(([v, t]) => el('option', { value: v }, t)));
     const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '30', disabled: true });
-    const daysHint = el('small', { class: 'field-hint' }, 'O plano já define os dias');
     plan.addEventListener('change', () => {
+      // "Dias" só aparece quando o plano não define a duração sozinho.
       const free = plan.value === 'custom' || plan.value === 'extra';
       days.disabled = !free;
-      daysHint.textContent = free ? 'Quantos dias a key vale' : 'O plano já define os dias';
+      daysField.hidden = !free;
       if (!free) days.value = { monthly: 30, semiannual: 180, annual: 365 }[plan.value];
     });
     const qty = el('input', { id: 'k-qty', type: 'number', min: '1', max: '100', value: '1' });
     const note = el('input', { id: 'k-note', maxlength: '100', placeholder: 'Ex.: comprador, Pix de 14,90' });
     const field = (id, label, ctl, hint) => el('div', { class: 'field' }, el('label', { for: id }, label), ctl, hint || null);
+    const daysField = field('k-days', 'Dias', days);
+    daysField.hidden = true;
     const out = el('div', {});
     const gen = el('form', { class: 'owner-gen', onsubmit: async (e) => {
       e.preventDefault();
@@ -1131,42 +1133,52 @@
       } catch (err) { toast(err.message, 'error'); }
     } },
       field('k-plan', 'Plano', plan),
-      field('k-days', 'Dias', days, daysHint),
+      daysField,
       field('k-qty', 'Quantidade', qty),
       field('k-note', 'Anotação (opcional)', note),
       el('button', { class: 'btn gen-btn', type: 'submit' }, 'Gerar keys'));
 
     const s = o.settings;
-    const fFree = el('input', { type: 'checkbox', checked: s.freeKeyEnabled });
-    const fMin = el('input', { id: 's-min', type: 'number', min: '0', max: '600', value: s.freeKeyMinSeconds });
-    const pM = el('input', { id: 's-pm', value: s.prices.monthly });
-    const pS = el('input', { id: 's-ps', value: s.prices.semiannual });
-    const pA = el('input', { id: 's-pa', value: s.prices.annual });
-    const xM = el('input', { id: 's-xm', value: s.extraPrices?.monthly || '' });
-    const xS = el('input', { id: 's-xs', value: s.extraPrices?.semiannual || '' });
-    const xA = el('input', { id: 's-xa', value: s.extraPrices?.annual || '' });
-    const buy = el('textarea', { id: 's-buy', maxlength: '500', rows: '3' }, s.buyInfo);
-    const buyUrl = el('input', { id: 's-buyurl', value: s.buyDiscordUrl || '', placeholder: 'https://discord.gg/seu-convite' });
-    const settingsForm = el('form', { onsubmit: async (e) => {
+    // Preço como texto "R$ 14,90": o campo mostra só o número, com R$ fixo dentro.
+    const money = (id, value, label) => {
+      const input = el('input', { id, value: String(value || '').replace(/^\s*R\$\s*/i, ''), inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off' });
+      return { input, node: el('div', { class: 'field' }, el('label', { for: id }, label), el('label', { class: 'affix-field', for: id }, el('span', { class: 'affix' }, 'R$'), input)) };
+    };
+    const asPrice = (inp) => (inp.value.trim() ? `R$ ${inp.value.trim()}` : '');
+    const pM = money('s-pm', s.prices.monthly, 'Mensal');
+    const pS = money('s-ps', s.prices.semiannual, 'Semestral');
+    const pA = money('s-pa', s.prices.annual, 'Anual');
+    const xM = money('s-xm', s.extraPrices?.monthly, '30 dias');
+    const xS = money('s-xs', s.extraPrices?.semiannual, '180 dias');
+    const xA = money('s-xa', s.extraPrices?.annual, '365 dias');
+    const fFree = el('input', { type: 'checkbox', id: 's-free', checked: s.freeKeyEnabled });
+    const fMin = el('input', { id: 's-min', type: 'number', min: '0', max: '600', value: s.freeKeyMinSeconds, inputmode: 'numeric' });
+    const group = (title, text, ...body) => el('fieldset', { class: 'form-group' },
+      el('legend', {}, title), text ? el('p', { class: 'form-group-text' }, text) : null, ...body);
+    const settingsForm = el('form', { class: 'owner-settings', onsubmit: async (e) => {
       e.preventDefault();
+      const btn = e.currentTarget.querySelector('button[type=submit]');
+      btn.disabled = true;
       try {
-        await api('PATCH', '/api/owner/settings', { freeKeyEnabled: fFree.checked, freeKeyMinSeconds: Number(fMin.value), prices: { monthly: pM.value, semiannual: pS.value, annual: pA.value }, extraPrices: { monthly: xM.value, semiannual: xS.value, annual: xA.value }, buyInfo: buy.value, buyDiscordUrl: buyUrl.value });
+        await api('PATCH', '/api/owner/settings', {
+          freeKeyEnabled: fFree.checked, freeKeyMinSeconds: Number(fMin.value),
+          prices: { monthly: asPrice(pM.input), semiannual: asPrice(pS.input), annual: asPrice(pA.input) },
+          extraPrices: { monthly: asPrice(xM.input), semiannual: asPrice(xS.input), annual: asPrice(xA.input) },
+        });
         toast('Configurações de venda salvas.');
       } catch (err) { toast(err.message, 'error'); }
+      btn.disabled = false;
     } },
-      el('label', { class: 'check-row' }, fFree, el('span', {}, el('strong', {}, 'Key grátis de 24h ativada'), el('small', {}, 'Mostra o botão "Pegar key grátis" no painel dos clientes.'))),
-      el('label', { for: 's-min' }, 'Tempo mínimo no anúncio (segundos)'), fMin,
-      el('label', { for: 's-pm' }, 'Preço mensal'), pM,
-      el('label', { for: 's-ps' }, 'Preço semestral'), pS,
-      el('label', { for: 's-pa' }, 'Preço anual'), pA,
-      el('label', { for: 's-xm' }, 'Servidor adicional: 30 dias'), xM,
-      el('label', { for: 's-xs' }, 'Servidor adicional: 180 dias'), xS,
-      el('label', { for: 's-xa' }, 'Servidor adicional: 365 dias'), xA,
-      el('div', { class: 'hint' }, 'Cada plano protege 3 servidores. O servidor adicional libera mais uma vaga pelo período comprado.'),
-      el('label', { for: 's-buyurl' }, 'Convite do servidor de vendas (botão "Comprar pelo Discord")'), buyUrl,
-      el('div', { class: 'hint' }, 'Use um convite que não expira (Configurações do convite → Expira em: Nunca).'),
-      el('label', { for: 's-buy' }, 'Como comprar (aparece para os clientes)'), buy,
-      el('div', { class: 'form-actions' }, el('button', { class: 'btn', type: 'submit' }, 'Salvar')));
+      group('Preços dos planos', 'Cada plano protege até 3 servidores.', el('div', { class: 'field-row three' }, pM.node, pS.node, pA.node)),
+      group('Servidor adicional', 'Uma vaga a mais na assinatura, pelo período escolhido.', el('div', { class: 'field-row three' }, xM.node, xS.node, xA.node)),
+      group('Key grátis de 24h', null,
+        el('div', { class: 'switch-row' },
+          el('div', {}, el('label', { for: 's-free', class: 'cfg-label' }, 'Mostrar o botão "Pegar key grátis"'), el('div', { class: 'hint' }, 'Aparece na Assinatura de quem ainda não tem plano.')),
+          el('label', { class: 'toggle' }, fFree, el('span', {}))),
+        el('div', { class: 'switch-row' },
+          el('div', {}, el('label', { for: 's-min', class: 'cfg-label' }, 'Tempo mínimo no anúncio'), el('div', { class: 'hint' }, 'Quem voltar antes disso não recebe a key.')),
+          el('label', { class: 'num-field', for: 's-min' }, fMin, el('span', { class: 'num-unit' }, 's')))),
+      el('div', { class: 'form-actions' }, el('button', { class: 'btn', type: 'submit' }, 'Salvar alterações')));
 
     const guildRows = el('ul', { class: 'sess-list' }, o.guilds.map((g) => {
       const daysIn = el('input', { type: 'number', min: '1', max: '3650', value: '30', 'aria-label': 'Dias', class: 'days-in' });
@@ -1187,12 +1199,12 @@
 
     return shell(topbar(), el('main', { class: 'page', id: 'main' },
       pageHead('Pagamento', 'Gere keys para vender, acompanhe as assinaturas dos servidores e configure preços, venda e key grátis.'),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e a quantidade. "Plano personalizado" e "Servidor adicional" usam o campo de dias.')), el('div', { class: 'set-body wide' }, gen, out)),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e quantas keys quer gerar.')), el('div', { class: 'set-body wide' }, gen, out)),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Keys'), el('p', {}, 'Todas as keys geradas. Keys não usadas podem ser canceladas.')), el('div', { class: 'set-body wide' }, keysTable())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Assinantes'), el('p', {}, 'Contas com assinatura. Cada uma cobre os servidores em que a pessoa é dona ou administradora.')), el('div', { class: 'set-body wide' }, subscribersList())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Vendas da loja'), el('p', {}, o.storeEnabled ? 'Pedidos feitos na loja (Mercado Pago).' : 'A loja ainda não tem o Mercado Pago configurado (MP_ACCESS_TOKEN no Render).')), el('div', { class: 'set-body wide' }, ordersTable())),
       el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Servidores'), el('p', {}, 'Todos os servidores em que o bot está, com a situação da assinatura.')), el('div', { class: 'set-body wide' }, guildRows)),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Venda e key grátis'), el('p', {}, 'Preços, convite do servidor de vendas e a key grátis de 24h, como os clientes veem.')), el('div', { class: 'set-body wide' }, settingsForm))),
+      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Preços e key grátis'), el('p', {}, 'Preços da loja e a key grátis de 24h, como os clientes veem.')), el('div', { class: 'set-body wide' }, settingsForm))),
       footer());
   }
 
@@ -1279,21 +1291,11 @@
         el('input', { type: 'checkbox', id, checked: Boolean(v), onchange: (e) => setDirty(spec.key, e.target.checked) }), el('span', {}));
     }
     if (spec.type === 'int') {
-      // Campo numérico com - e + e a unidade dentro do próprio campo.
+      // Número com a unidade dentro do próprio campo.
       const input = el('input', { type: 'number', id, min: spec.min, max: spec.max, step: '1', value: v, inputmode: 'numeric',
         oninput: (e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) setDirty(spec.key, n); } });
-      const step = (delta) => {
-        const cur = Number(input.value);
-        const n = Math.min(spec.max, Math.max(spec.min, (Number.isInteger(cur) ? cur : Number(v)) + delta));
-        input.value = n;
-        setDirty(spec.key, n);
-      };
       const unit = unitFor(spec.key);
-      return el('div', { class: 'num-field' },
-        el('button', { class: 'num-step', type: 'button', tabindex: '-1', 'aria-label': 'Diminuir', onclick: () => step(-1) }, '−'),
-        input,
-        unit ? el('span', { class: 'num-unit' }, unit) : null,
-        el('button', { class: 'num-step', type: 'button', tabindex: '-1', 'aria-label': 'Aumentar', onclick: () => step(1) }, '+'));
+      return el('label', { class: 'num-field', for: id }, input, unit ? el('span', { class: 'num-unit' }, unit) : null);
     }
     const select = (opts) => el('select', { id, onchange: (e) => setDirty(spec.key, e.target.value || null) }, opts);
     if (spec.type === 'choice') return select(spec.choices.map((c) => el('option', { value: c.value, selected: c.value === v }, c.name)));

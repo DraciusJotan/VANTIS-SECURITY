@@ -121,11 +121,7 @@
     const btn = el('button', { class: best ? 'btn' : 'btn ghost', type: 'button' }, 'Comprar');
     btn.addEventListener('click', async () => {
       if (!me) { location.href = '/login?next=/loja&trocar=1'; return; }
-      if (!info.enabled) {
-        if (info.buyDiscordUrl) location.href = info.buyDiscordUrl;
-        else toast('O pagamento online ainda não está disponível.', 'error');
-        return;
-      }
+      if (!info.enabled) { toast('O pagamento online está indisponível no momento. Tente de novo mais tarde.', 'error'); return; }
       btn.disabled = true; btn.textContent = 'Abrindo pagamento…';
       try {
         const r = await api('POST', '/api/store/checkout', { plan: p.id });
@@ -141,7 +137,7 @@
       el('p', { class: 'plan-price' }, p.label),
       p.id !== 'monthly' && perMonth ? el('p', { class: 'plan-sub' }, `equivale a ${perMonth} por mês`) : el('p', { class: 'plan-sub' }, 'renove quando quiser'),
       btn,
-      !info.enabled ? el('p', { class: 'plan-note' }, info.buyDiscordUrl ? 'Por enquanto a compra é feita pelo nosso Discord.' : 'Pagamento online em breve.') : null);
+      !info.enabled ? el('p', { class: 'plan-note' }, 'Pagamento online indisponível no momento.') : null);
   }
 
   /** Servidor adicional: +1 vaga na assinatura, pelo período escolhido. */
@@ -153,7 +149,7 @@
     btn.addEventListener('click', async () => {
       if (!me) { location.href = '/login?next=/loja&trocar=1'; return; }
       if (!hasPlan) { toast('Compre um plano primeiro: o servidor adicional aumenta as vagas do plano.', 'error'); return; }
-      if (!info.enabled) { if (info.buyDiscordUrl) location.href = info.buyDiscordUrl; else toast('O pagamento online ainda não está disponível.', 'error'); return; }
+      if (!info.enabled) { toast('O pagamento online está indisponível no momento. Tente de novo mais tarde.', 'error'); return; }
       btn.disabled = true; btn.textContent = 'Abrindo pagamento…';
       try {
         const r = await api('POST', '/api/store/checkout', { plan: sel.value });

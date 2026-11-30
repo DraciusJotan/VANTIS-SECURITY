@@ -175,8 +175,6 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return {
       prices: st.prices,
       extraPrices: st.extraPrices,
-      buyInfo: st.buyInfo,
-      buyDiscordUrl: st.buyDiscordUrl,
       freeKeyEnabled: Boolean(st.freeKeyEnabled),
       freeKeyAvailableAt: session ? licensing.freeKeyAvailableAt(session.user.id) : 0,
     };
@@ -779,7 +777,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       if (req.method === 'GET' && url.pathname === '/login') return login(res, url);
       if (url.pathname === '/webhooks/mercadopago') return mercadoPagoWebhook(req, res, url);
       if (req.method === 'GET' && url.pathname === '/api/store/plans') {
-        return json(res, 200, { enabled: store.enabled(), plans: store.plans(), buyDiscordUrl: licensing.settings().buyDiscordUrl || '', loggedIn: Boolean(getSession(req)) });
+        return json(res, 200, { enabled: store.enabled(), plans: store.plans(), loggedIn: Boolean(getSession(req)) });
       }
       if (req.method === 'GET' && url.pathname === '/callback') return await callback(req, res, url);
       if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, ready: client.isReady() });

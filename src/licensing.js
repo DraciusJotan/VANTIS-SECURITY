@@ -35,7 +35,7 @@ const DEFAULT_SETTINGS = {
   freeKeyMinSeconds: 20, // tempo mínimo entre clicar e chegar no /key/claim
   prices: { monthly: 'R$ 14,90', semiannual: 'R$ 79,90', annual: 'R$ 149,90' },
   extraPrices: { monthly: 'R$ 4,90', semiannual: 'R$ 24,90', annual: 'R$ 44,90' }, // por servidor adicional
-  buyInfo: 'Entre no nosso servidor do Discord e abra um atendimento: a gente manda o Pix e, assim que o pagamento cair, entrega sua key.', // como comprar
+  buyInfo: '', // (antigo: venda pelo Discord; não aparece mais para o cliente)
   buyDiscordUrl: '', // convite do servidor de vendas/atendimento (discord.gg/…)
 };
 

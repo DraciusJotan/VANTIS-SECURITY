@@ -46,19 +46,15 @@ function licenseRequiredEmbed(guild) {
       ui.field('Planos', `\`Mensal\` ${s.prices.monthly}\n\`Semestral\` ${s.prices.semiannual}\n\`Anual\` ${s.prices.annual}`, true),
       ui.field('Como ativar', `${dashboardUrl ? `Abra o [painel](${dashboardUrl}), escolha o servidor e ative sua key.` : 'Ative sua key no painel.'}${s.freeKeyEnabled ? '\nQuer testar? Pegue uma **key grátis de 24h** no painel.' : ''}`, true),
     );
-  if (s.buyInfo) e.addFields(ui.field('Como comprar', s.buyInfo));
   e.addFields(ui.field('Termos', `${dashboardUrl ? `Ao comprar ou ativar uma key, você concorda com os [Termos de uso](${dashboardUrl}/termos).` : 'Ao comprar ou ativar uma key, você concorda com os Termos de uso.'}\n-# Vendas definitivas: não há reembolso.`));
   return e;
 }
 
-/** Botões da mensagem de assinatura: comprar no Discord de vendas e abrir o painel. */
+/** Botões da mensagem de assinatura: comprar na loja e abrir o Hub. */
 function licenseButtons() {
-  const s = licensing.settings();
   const buttons = [];
-  // Loja com Mercado Pago ligada: compra pelo site. Senão, pelo Discord de vendas.
-  if (require('./store').enabled() && dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Comprar plano').setStyle(ButtonStyle.Link).setURL(`${dashboardUrl}/loja`));
-  else if (s.buyDiscordUrl) buttons.push(new ButtonBuilder().setLabel('Comprar pelo Discord').setStyle(ButtonStyle.Link).setURL(s.buyDiscordUrl));
-  if (dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Abrir painel').setStyle(ButtonStyle.Link).setURL(dashboardUrl));
+  if (dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Comprar plano').setStyle(ButtonStyle.Link).setURL(`${dashboardUrl}/loja`));
+  if (dashboardUrl) buttons.push(new ButtonBuilder().setLabel('Abrir Hub').setStyle(ButtonStyle.Link).setURL(dashboardUrl));
   return buttons.length ? [new ActionRowBuilder().addComponents(...buttons)] : [];
 }
 

@@ -39,7 +39,7 @@ function termsHtml() {
 </ul>
 
 <h2>3. Pagamento</h2>
-<p>A compra é feita na nossa loja (<a href="/loja">/loja</a>), pelo Mercado Pago, com Pix, cartão ou boleto. O plano é ativado na sua conta assim que o pagamento é confirmado, e a key também é enviada por mensagem no Discord. Compras feitas pelo nosso servidor de vendas no Discord seguem as mesmas regras.</p>
+<p>A compra é feita na nossa loja (<a href="/loja">/loja</a>), pelo Mercado Pago, com Pix, cartão ou boleto. O plano é ativado na sua conta assim que o pagamento é confirmado, e a key também é enviada por mensagem no Discord.</p>
 
 <h2>4. Sem reembolso</h2>
 <p><strong>Todas as vendas são definitivas. Não fazemos reembolso</strong>, nem troca por dinheiro ou crédito, em nenhuma situação. Isso inclui tempo de assinatura não usado, cancelamento do plano pelo próprio cliente, remoção do bot de um servidor, perda do cargo de administrador, exclusão ou banimento do servidor, desistência da compra e encerramento da assinatura por descumprimento destes termos.</p>

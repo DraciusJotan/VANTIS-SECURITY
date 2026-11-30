@@ -879,3 +879,52 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .gen-btn { white-space: nowrap; }
 .gate-mark-mobile { display: none; }
 @media (max-width: 960px) { .gate-mark-mobile { display: inline-flex; align-self: center; } .gate-story .gate-mark { display: none; } }
+
+/* ---------- campos mais limpos ---------- */
+.num-field { width: 124px; height: 40px; padding-right: 12px; cursor: text; gap: 6px; }
+.num-field input[type=number] { padding: 0 0 0 14px; text-align: left; font-size: 14.5px; font-weight: 600; }
+.num-unit { padding: 0; font-size: 12.5px; pointer-events: none; }
+.cfg-row { grid-template-columns: minmax(0, 1fr) 260px; padding: 14px 0; }
+.cfg-row .hint { font-size: 12.5px; color: rgba(205, 190, 187, 0.6); max-width: 60ch; }
+.cfg-ctl select { min-height: 40px; }
+
+/* campo com prefixo (R$) */
+.affix-field {
+  display: flex; align-items: center; height: 42px; padding: 0 12px 0 0; border-radius: 10px; cursor: text;
+  border: 1px solid rgba(255, 214, 210, 0.11); background: linear-gradient(180deg, rgba(14, 8, 9, 0.82), rgba(20, 12, 13, 0.74));
+  transition: border-color .15s, box-shadow .15s;
+}
+.affix-field:hover { border-color: rgba(255, 214, 210, 0.2); }
+.affix-field:focus-within { border-color: rgba(240, 88, 98, 0.75); box-shadow: 0 0 0 3px rgba(226, 59, 72, 0.18); }
+.affix { padding: 0 2px 0 14px; color: var(--dim); font-size: 13.5px; font-weight: 600; }
+.affix-field input { flex: 1; min-width: 0; min-height: 0 !important; height: 100%; border: 0 !important; background: none !important; box-shadow: none !important; padding: 0 0 0 6px !important; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* formulário de venda (painel do dono) */
+.owner-settings { display: flex; flex-direction: column; gap: 0; }
+.form-group { margin: 0; padding: 0 0 22px; border: 0; border-bottom: 1px solid var(--hair); }
+.form-group + .form-group { padding-top: 20px; }
+.form-group legend { float: left; width: 100%; margin: 0 0 2px; padding: 0; font-size: 14.5px; font-weight: 600; color: var(--ash); }
+.form-group-text { clear: both; margin: 0 0 12px; color: var(--dim); font-size: 13px; }
+.form-group legend + .switch-row, .form-group legend + .field { clear: both; margin-top: 10px; }
+.field-row { display: grid; gap: 12px; }
+.field-row.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.form-group .field + .field { margin-top: 14px; }
+.field > label { font-size: 12.5px; font-weight: 600; color: rgba(225, 210, 207, 0.85); }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 10px 0; }
+.switch-row + .switch-row { border-top: 1px solid var(--hair); }
+.owner-settings .form-actions { display: flex; justify-content: flex-end; padding-top: 18px; }
+.days-in { width: 90px !important; min-height: 34px !important; height: 34px; padding: 0 10px !important; }
+@media (max-width: 700px) { .field-row.three { grid-template-columns: 1fr; } .switch-row { flex-wrap: wrap; } }
+.owner-gen { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.owner-gen .field { flex: 0 0 auto; }
+.owner-gen .field:has(#k-plan) { flex-basis: 210px; }
+.owner-gen .field:has(#k-days), .owner-gen .field:has(#k-qty) { flex-basis: 100px; }
+.owner-gen .field:has(#k-note) { flex: 1 1 200px; }
+.owner-gen .field[hidden] { display: none; }
+.owner-gen .gen-btn { margin-top: 0; }
+#owner-keys td:first-child, #owner-keys .mono { white-space: nowrap; }
+.owner-gen .gen-btn { align-self: flex-end; }
+.owner-gen .field:has(#k-note) { flex: 1 1 140px; min-width: 140px; }
+.owner-gen .field:has(#k-plan) { flex-basis: 190px; }
+.owner-gen .field:has(#k-days), .owner-gen .field:has(#k-qty) { flex-basis: 88px; }
+.field-row .field + .field { margin-top: 0; }

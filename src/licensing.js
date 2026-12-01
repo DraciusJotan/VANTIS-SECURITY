@@ -28,6 +28,19 @@ const PLANS = {
 /** Vagas de servidor incluídas em toda assinatura. Mais que isso, só com servidor adicional. */
 const BASE_SLOTS = 3;
 
+/**
+ * Produtos vendidos separadamente, cada um com a sua assinatura (key, vagas, key grátis):
+ *   security  anti-raid, anti-nuke, backups (o VANTIS original)
+ *   mod       moderação completa (automod, comandos, anti-NSFW, logs...)
+ * Uma key "combo" ativa os dois de uma vez.
+ */
+const PRODUCTS = {
+  security: { id: 'security', name: 'VANTIS Security', short: 'Security' },
+  mod: { id: 'mod', name: 'VANTIS Mod', short: 'Mod' },
+};
+const KEY_PRODUCTS = ['security', 'mod', 'combo'];
+const productOf = (p) => (p === 'mod' ? 'mod' : 'security');
+
 /** Link com anúncio da key grátis. Fixo no código: o painel não consegue ver nem alterar. */
 const FREE_KEY_URL = 'https://work.ink/3cAn/vantis-key';
 const DEFAULT_SETTINGS = {
@@ -35,6 +48,10 @@ const DEFAULT_SETTINGS = {
   freeKeyMinSeconds: 20, // tempo mínimo entre clicar e chegar no /key/claim
   prices: { monthly: 'R$ 14,90', semiannual: 'R$ 79,90', annual: 'R$ 149,90' },
   extraPrices: { monthly: 'R$ 4,90', semiannual: 'R$ 24,90', annual: 'R$ 44,90' }, // por servidor adicional
+  modPrices: { monthly: 'R$ 14,90', semiannual: 'R$ 79,90', annual: 'R$ 149,90' }, // VANTIS Mod
+  modExtraPrices: { monthly: 'R$ 4,90', semiannual: 'R$ 24,90', annual: 'R$ 44,90' },
+  comboPrices: { monthly: 'R$ 24,90', semiannual: 'R$ 134,90', annual: 'R$ 249,90' }, // Security + Mod juntos
+  modLaunched: false, // o VANTIS Mod só aparece na loja e no Hub dos clientes depois que o dono lançar
   buyInfo: '', // (antigo: venda pelo Discord; não aparece mais para o cliente)
   buyDiscordUrl: '', // convite do servidor de vendas/atendimento (discord.gg/…)
 };
@@ -84,6 +101,9 @@ function globalState() {
     ...(g.settings || {}),
     prices: { ...DEFAULT_SETTINGS.prices, ...(g.settings?.prices || {}) },
     extraPrices: { ...DEFAULT_SETTINGS.extraPrices, ...(g.settings?.extraPrices || {}) },
+    modPrices: { ...DEFAULT_SETTINGS.modPrices, ...(g.settings?.modPrices || {}) },
+    modExtraPrices: { ...DEFAULT_SETTINGS.modExtraPrices, ...(g.settings?.modExtraPrices || {}) },
+    comboPrices: { ...DEFAULT_SETTINGS.comboPrices, ...(g.settings?.comboPrices || {}) },
   };
   delete g.settings.freeKeyUrl; // versões antigas guardavam o link aqui
   if (!g.settings.v || g.settings.v < 2) {
@@ -102,6 +122,7 @@ function updateSettings(partial) {
   const g = globalState();
   const s = g.settings;
   if (typeof partial.freeKeyEnabled === 'boolean') s.freeKeyEnabled = partial.freeKeyEnabled;
+  if (typeof partial.modLaunched === 'boolean') s.modLaunched = partial.modLaunched;
   if (partial.freeKeyMinSeconds !== undefined) {
     const n = Number(partial.freeKeyMinSeconds);
     if (!Number.isInteger(n) || n < 0 || n > 600) throw new Error('Tempo mínimo precisa ser entre 0 e 600 segundos');
@@ -115,11 +136,12 @@ function updateSettings(partial) {
       s.prices[k] = partial.prices[k].slice(0, 40);
     }
   }
-  if (partial.extraPrices && typeof partial.extraPrices === 'object') {
+  for (const group of ['extraPrices', 'modPrices', 'modExtraPrices', 'comboPrices']) {
+    if (!partial[group] || typeof partial[group] !== 'object') continue;
     for (const k of ['monthly', 'semiannual', 'annual']) {
-      if (typeof partial.extraPrices[k] !== 'string') continue;
-      if (!/\d/.test(partial.extraPrices[k])) throw new Error('O preço do servidor adicional precisa ter um valor, por exemplo "R$ 4,90".');
-      s.extraPrices[k] = partial.extraPrices[k].slice(0, 40);
+      if (typeof partial[group][k] !== 'string') continue;
+      if (!/\d/.test(partial[group][k])) throw new Error('Todo preço precisa ter um valor, por exemplo "R$ 14,90".');
+      s[group][k] = partial[group][k].slice(0, 40);
     }
   }
   if (typeof partial.buyInfo === 'string') s.buyInfo = partial.buyInfo.slice(0, 500);
@@ -146,9 +168,11 @@ function genCode() {
 
 const normalizeCode = (code) => String(code || '').trim().toUpperCase().replace(/\s+/g, '');
 
-/** Gera keys novas. `days` só é usado no plano "custom". */
-function createKeys({ plan, days, quantity = 1, note = '', createdBy, ownerId = null, allowFree = false }) {
+/** Gera keys novas. `days` só é usado no plano "custom" e no servidor adicional. `product`: security, mod ou combo. */
+function createKeys({ plan, days, quantity = 1, note = '', createdBy, ownerId = null, allowFree = false, product = 'security' }) {
   if (!PLANS[plan] || (plan === 'free' && !allowFree)) throw new Error('Plano inválido');
+  if (!KEY_PRODUCTS.includes(product)) throw new Error('Produto inválido');
+  if (product === 'combo' && (plan === 'extra' || plan === 'free')) throw new Error('O combo vale só para planos (mensal, semestral, anual ou personalizado).');
   const d = plan === 'custom' || plan === 'extra' ? Number(days) : PLANS[plan].days;
   if (!Number.isInteger(d) || d < 1 || d > 3650) throw new Error('Duração inválida (1 a 3650 dias)');
   const q = Math.max(1, Math.min(100, Math.floor(Number(quantity)) || 1));
@@ -160,7 +184,7 @@ function createKeys({ plan, days, quantity = 1, note = '', createdBy, ownerId = 
     do code = genCode();
     while (used.has(code));
     used.add(code);
-    const key = { code, plan, days: d, note: String(note || '').slice(0, 100), createdAt: Date.now(), createdBy: createdBy || null, ownerId, redeemedAt: null, redeemedGuild: null, redeemedBy: null, revoked: false };
+    const key = { code, product, plan, days: d, note: String(note || '').slice(0, 100), createdAt: Date.now(), createdBy: createdBy || null, ownerId, redeemedAt: null, redeemedGuild: null, redeemedBy: null, revoked: false };
     g.keys.unshift(key);
     out.push(key);
   }
@@ -218,10 +242,12 @@ function isOwnerGuild(guild) {
 // servidores em que essa pessoa é dona ou administradora.
 // (Licenças antigas por servidor continuam valendo até vencer.)
 // ---------------------------------------------------------------------------
-function userLicenses() {
+/** Licenças das contas de um produto (Security fica em userLicenses, por compatibilidade). */
+function userLicenses(product = 'security') {
   const g = globalState();
-  if (!g.userLicenses) g.userLicenses = {};
-  return g.userLicenses;
+  const field = productOf(product) === 'mod' ? 'modLicenses' : 'userLicenses';
+  if (!g[field]) g[field] = {};
+  return g[field];
 }
 const liveLic = (lic) => Boolean(lic && lic.expiresAt > Date.now());
 
@@ -247,9 +273,9 @@ const isAdminOf = (guild, uid) => {
  * Servidores do assinante entram SOZINHOS nas vagas livres (sem clicar em nada),
  * menos os que ele liberou de propósito.
  */
-function coveringSubscriber(guild) {
+function coveringSubscriber(guild, product = 'security') {
   if (!guild?.id) return null;
-  const all = Object.entries(userLicenses());
+  const all = Object.entries(userLicenses(product));
   for (const [uid, lic] of all) {
     if (coveredServers(lic).includes(guild.id) && isAdminOf(guild, uid)) return uid;
   }
@@ -272,22 +298,22 @@ function claimSlot(lic, guildId) {
 }
 
 /** Preenche as vagas livres da conta com os servidores (do bot) em que a pessoa é dona ou admin. */
-function fillSlots(userId, guilds) {
-  const lic = userLicenses()[userId];
+function fillSlots(userId, guilds, product = 'security') {
+  const lic = userLicenses(product)[userId];
   if (!liveLic(lic)) return;
   const list = [...guilds].sort((a, b) => (a.joinedTimestamp || 0) - (b.joinedTimestamp || 0));
   for (const guild of list) {
     if (coveredServers(lic).length >= capacity(lic)) break;
     if (coveredServers(lic).includes(guild.id) || (lic.released || []).includes(guild.id)) continue;
     if (isOwnerGuild(guild) || !isAdminOf(guild, userId)) continue;
-    if (coveringSubscriber(guild)) continue; // já protegido por outra pessoa
+    if (coveringSubscriber(guild, product)) continue; // já protegido por outra pessoa
     claimSlot(lic, guild.id);
   }
 }
 
 /** Usa uma vaga da conta para proteger este servidor. */
-function assignServer(userId, guild) {
-  const lic = userLicenses()[userId];
+function assignServer(userId, guild, product = 'security') {
+  const lic = userLicenses(product)[userId];
   if (!liveLic(lic)) throw new Error('Sua conta não tem plano ativo.');
   if (isOwnerGuild(guild)) throw new Error('Este servidor já é liberado pelo dono do bot; não gaste uma vaga.');
   if (!isAdminOf(guild, userId)) throw new Error('Você precisa ser dono ou administrador do servidor.');
@@ -302,8 +328,8 @@ function assignServer(userId, guild) {
 }
 
 /** Libera a vaga de um servidor (ele deixa de ser protegido por esta conta). */
-function releaseServer(userId, guildId) {
-  const lic = userLicenses()[userId];
+function releaseServer(userId, guildId, product = 'security') {
+  const lic = userLicenses(product)[userId];
   if (!lic?.servers?.includes(guildId)) return false;
   lic.servers = lic.servers.filter((id) => id !== guildId);
   // liberado de propósito: não volta sozinho para a vaga
@@ -312,13 +338,13 @@ function releaseServer(userId, guildId) {
   return true;
 }
 
-/** O bot pode funcionar neste servidor? Aceita o objeto do servidor ou só o ID. */
-function isActive(guildOrId) {
+/** O produto pode funcionar neste servidor? Aceita o objeto do servidor ou só o ID. */
+function isActive(guildOrId, product = 'security') {
   const guild = typeof guildOrId === 'object' ? guildOrId : null;
   const id = guild ? guild.id : guildOrId;
   if (guild && isOwnerGuild(guild)) return true;
-  if (liveLic(storage.getGuildState(id).license)) return true; // licença antiga do servidor
-  return Boolean(guild && coveringSubscriber(guild));
+  if (productOf(product) === 'security' && liveLic(storage.getGuildState(id).license)) return true; // licença antiga do servidor
+  return Boolean(guild && coveringSubscriber(guild, product));
 }
 
 function describe(lic) {
@@ -332,25 +358,27 @@ function describe(lic) {
 }
 
 /** Situação da assinatura de um servidor (para o painel e o bot). */
-function status(guild) {
+function status(guild, product = 'security') {
   if (isOwnerGuild(guild)) return { active: true, owner: true, via: 'owner', plan: 'owner', label: 'Servidor do dono do bot', expiresAt: null };
-  const sub = coveringSubscriber(guild);
+  const sub = coveringSubscriber(guild, product);
   if (sub) {
     // Outros admins do servidor veem que está coberto, mas nunca a key de quem pagou.
-    const d = describe(userLicenses()[sub]);
+    const d = describe(userLicenses(product)[sub]);
     return { active: true, owner: false, via: 'account', subscriberId: sub, ...d, history: d.history.map(({ code, ...h }) => h) };
   }
+  if (productOf(product) !== 'security') return { active: false, owner: false, via: null, ...describe(null) };
   const lic = storage.getGuildState(guild.id).license;
   if (liveLic(lic)) return { active: true, owner: false, via: 'server', ...describe(lic) };
   return { active: false, owner: false, via: null, ...describe(lic) };
 }
 
 /** Situação da assinatura da conta de uma pessoa. */
-function userStatus(userId) {
-  if (isBotOwner(userId)) return { active: true, owner: true, plan: 'owner', label: 'Dono do bot', expiresAt: null, history: [] };
-  const lic = userLicenses()[userId];
+function userStatus(userId, product = 'security') {
+  if (isBotOwner(userId)) return { product: productOf(product), active: true, owner: true, plan: 'owner', label: 'Dono do bot', expiresAt: null, history: [] };
+  const lic = userLicenses(product)[userId];
   const extrasLive = (lic?.extras || []).filter((x) => x.expiresAt > Date.now());
   return {
+    product: productOf(product),
     active: liveLic(lic),
     owner: false,
     ...describe(lic),
@@ -389,8 +417,8 @@ function applyDays(guildId, opts) {
   return st.license;
 }
 
-function applyUserDays(userId, opts) {
-  const all = userLicenses();
+function applyUserDays(userId, opts, product = 'security') {
+  const all = userLicenses(product);
   all[userId] = nextLicense(all[userId], opts);
   saveGlobal();
   return all[userId];
@@ -426,37 +454,45 @@ function redeemOnce(guild, rawCode, userId) {
   const key = g.keys.find((k) => k.code === code);
   if (!key || key.revoked) throw new Error('Key inválida ou cancelada.');
   if (key.redeemedAt) throw new Error('Essa key já foi usada.');
+  const keyProduct = key.product || 'security';
+  const targets = keyProduct === 'combo' ? ['security', 'mod'] : [keyProduct];
+  const label = keyProduct === 'combo' ? 'Security e Mod' : PRODUCTS[keyProduct].short;
   if (key.plan === 'free') {
     if (key.ownerId && key.ownerId !== userId) throw new Error('Essa key grátis é pessoal e pertence a outra conta.');
     if (Date.now() - key.createdAt > DAY) throw new Error('Essa key grátis venceu. Pegue outra.');
-    const mine = userLicenses()[userId];
-    if (liveLic(mine) && mine.plan !== 'free') throw Object.assign(new Error('Sua conta já tem plano pago ativo; a key grátis não é necessária.'), { noPenalty: true });
+    const mine = userLicenses(keyProduct)[userId];
+    if (liveLic(mine) && mine.plan !== 'free') throw Object.assign(new Error(`Sua conta já tem plano pago ativo do ${label}; a key grátis não é necessária.`), { noPenalty: true });
   }
-  if (key.plan === 'extra' && !liveLic(userLicenses()[userId])) {
-    throw Object.assign(new Error('Servidor adicional só pode ser ativado em conta com plano ativo. Ative um plano primeiro.'), { noPenalty: true });
+  if (key.plan === 'extra' && !liveLic(userLicenses(keyProduct)[userId])) {
+    throw Object.assign(new Error(`Servidor adicional só pode ser ativado em conta com plano ativo do ${label}. Ative um plano primeiro.`), { noPenalty: true });
   }
   key.redeemedAt = Date.now();
   key.redeemedGuild = guild?.id || null; // só para registro: a key vale para a conta
   key.redeemedBy = userId;
   saveGlobal();
-  const lic = key.plan === 'extra'
-    ? addExtraSlot(userId, key.days, userId, code)
-    : applyUserDays(userId, { plan: key.plan, days: key.days, byId: userId, code });
-  if (key.plan !== 'extra' && lic.keyCode !== code) key.mergedInto = lic.keyCode; // renovação: somou na key da conta
-  // Ativou dentro de um servidor: ele já ocupa a primeira vaga livre.
-  if (guild) {
-    try {
-      assignServer(userId, guild);
-    } catch {
-      /* sem vaga ou servidor do dono: a pessoa escolhe depois */
+  let first = null;
+  for (const product of targets) {
+    const lic = key.plan === 'extra'
+      ? addExtraSlot(userId, key.days, userId, code, product)
+      : applyUserDays(userId, { plan: key.plan, days: key.days, byId: userId, code }, product);
+    if (key.plan !== 'extra' && lic.keyCode !== code) key.mergedInto = lic.keyCode; // renovação: somou na key da conta
+    first ??= lic;
+    // Ativou dentro de um servidor: ele já ocupa a primeira vaga livre.
+    if (guild) {
+      try {
+        assignServer(userId, guild, product);
+      } catch {
+        /* sem vaga ou servidor do dono: a pessoa escolhe depois */
+      }
     }
   }
-  return lic;
+  saveGlobal();
+  return Object.assign(first, { activatedProduct: keyProduct });
 }
 
 /** +1 servidor adicional na conta por `days` dias. */
-function addExtraSlot(userId, days, byId, code = null) {
-  const lic = userLicenses()[userId];
+function addExtraSlot(userId, days, byId, code = null, product = 'security') {
+  const lic = userLicenses(product)[userId];
   if (!liveLic(lic)) throw new Error('A conta precisa ter plano ativo.');
   lic.extras = (lic.extras || []).filter((x) => x.expiresAt > Date.now());
   lic.extras.push({ expiresAt: Date.now() + Number(days) * DAY, boughtAt: Date.now() });
@@ -473,10 +509,10 @@ function grant(guildId, days, byId, plan = 'custom') {
 }
 
 /** Dono do bot: dá dias direto a uma conta (sem key). */
-function grantUser(userId, days, byId, plan = 'custom') {
+function grantUser(userId, days, byId, plan = 'custom', product = 'security') {
   const d = Number(days);
   if (!Number.isInteger(d) || d < 1 || d > 3650) throw new Error('Duração inválida (1 a 3650 dias)');
-  return applyUserDays(userId, { plan, days: d, byId });
+  return applyUserDays(userId, { plan, days: d, byId }, product);
 }
 
 function endLicense(lic, byId) {
@@ -495,8 +531,8 @@ function cancel(guildId, byId) {
 }
 
 /** Encerra agora a assinatura de uma conta (todos os servidores dela param). */
-function cancelUser(userId, byId) {
-  const lic = userLicenses()[userId];
+function cancelUser(userId, byId, product = 'security') {
+  const lic = userLicenses(product)[userId];
   if (!lic) return null;
   endLicense(lic, byId);
   saveGlobal();
@@ -504,27 +540,27 @@ function cancelUser(userId, byId) {
 }
 
 /** Assinantes (contas) para a aba Pagamento. */
-function subscribers() {
-  return Object.entries(userLicenses())
-    .map(([userId, lic]) => ({ userId, active: liveLic(lic), ...describe(lic), slots: capacity(lic), used: coveredServers(lic).length }))
+function subscribers(product = 'security') {
+  return Object.entries(userLicenses(product))
+    .map(([userId, lic]) => ({ userId, product: productOf(product), active: liveLic(lic), ...describe(lic), slots: capacity(lic), used: coveredServers(lic).length }))
     .sort((a, b) => Number(b.active) - Number(a.active) || (b.expiresAt || 0) - (a.expiresAt || 0));
 }
 
 /** Avisos de vencimento das contas: [{ userId, kind }] ('d3', 'd1', 'expired'). */
-function userDueNotices() {
+function userDueNotices(product = 'security') {
   const out = [];
-  for (const [userId, lic] of Object.entries(userLicenses())) {
+  for (const [userId, lic] of Object.entries(userLicenses(product))) {
     lic.notified = lic.notified || {};
     const left = lic.expiresAt - Date.now();
     if (left <= 0) {
-      if (!lic.notified.expired) out.push({ userId, kind: 'expired' });
+      if (!lic.notified.expired) out.push({ userId, kind: 'expired', product: productOf(product) });
       lic.notified.expired = true;
     } else if (lic.plan !== 'free') {
       if (left <= DAY && !lic.notified.d1) {
-        out.push({ userId, kind: 'd1' });
+        out.push({ userId, kind: 'd1', product: productOf(product) });
         lic.notified.d1 = lic.notified.d3 = true;
       } else if (left <= 3 * DAY && !lic.notified.d3) {
-        out.push({ userId, kind: 'd3' });
+        out.push({ userId, kind: 'd3', product: productOf(product) });
         lic.notified.d3 = true;
       }
     }
@@ -536,25 +572,27 @@ function userDueNotices() {
 // ---------------------------------------------------------------------------
 // Key grátis (link com anúncio)
 // ---------------------------------------------------------------------------
-function freeKeyAvailableAt(userId) {
-  const last = globalState().freeClaims[userId] || 0;
+const claimId = (userId, product) => (productOf(product) === 'mod' ? `mod:${userId}` : userId);
+
+function freeKeyAvailableAt(userId, product = 'security') {
+  const last = globalState().freeClaims[claimId(userId, product)] || 0;
   return last + DAY;
 }
 
 /** Gera a key grátis pessoal de 24h. Uma por conta a cada 24h. */
-function claimFreeKey(userId) {
+function claimFreeKey(userId, product = 'security') {
   const s = settings();
   if (!s.freeKeyEnabled) throw new Error('A key grátis está desativada no momento.');
   const g = globalState();
-  const next = freeKeyAvailableAt(userId);
+  const next = freeKeyAvailableAt(userId, product);
   if (Date.now() < next) {
     const h = Math.ceil((next - Date.now()) / 3_600_000);
-    throw new Error(`Você já pegou uma key grátis nas últimas 24h. Tente de novo em ${h}h.`);
+    throw new Error(`Você já pegou uma key grátis do ${PRODUCTS[productOf(product)].short} nas últimas 24h. Tente de novo em ${h}h.`);
   }
-  g.freeClaims[userId] = Date.now();
+  g.freeClaims[claimId(userId, product)] = Date.now();
   // limpa registros com mais de 2 dias
   for (const [id, at] of Object.entries(g.freeClaims)) if (Date.now() - at > 2 * DAY) delete g.freeClaims[id];
-  const [key] = createKeys({ plan: 'free', quantity: 1, createdBy: userId, ownerId: userId, note: 'Key grátis (link com anúncio)', allowFree: true });
+  const [key] = createKeys({ plan: 'free', quantity: 1, createdBy: userId, ownerId: userId, note: `Key grátis do ${PRODUCTS[productOf(product)].short} (link com anúncio)`, allowFree: true, product: productOf(product) });
   return key;
 }
 
@@ -588,6 +626,9 @@ function dueNotices(guild) {
 
 module.exports = {
   PLANS,
+  PRODUCTS,
+  KEY_PRODUCTS,
+  productOf,
   setOwners,
   isBotOwner,
   owners,

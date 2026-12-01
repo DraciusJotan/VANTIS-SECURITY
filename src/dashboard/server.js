@@ -152,9 +152,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   }
 
   /** Assinatura da conta + nomes dos servidores que usam vaga. */
-  const accountView = (userId) => {
-    licensing.fillSlots(userId, client.guilds.cache.values()); // servidores dele entram sozinhos nas vagas livres
-    const acc = licensing.userStatus(userId);
+  const accountView = (userId, product = 'security') => {
+    licensing.fillSlots(userId, client.guilds.cache.values(), product); // servidores dele entram sozinhos nas vagas livres
+    const acc = licensing.userStatus(userId, product);
     return { ...acc, serverList: (acc.servers || []).map((id) => ({ id, name: client.guilds.cache.get(id)?.name || 'Servidor (bot fora dele)' })) };
   };
 
@@ -175,8 +175,12 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return {
       prices: st.prices,
       extraPrices: st.extraPrices,
+      modPrices: st.modPrices,
+      modExtraPrices: st.modExtraPrices,
+      comboPrices: st.comboPrices,
       freeKeyEnabled: Boolean(st.freeKeyEnabled),
       freeKeyAvailableAt: session ? licensing.freeKeyAvailableAt(session.user.id) : 0,
+      modFreeKeyAvailableAt: session ? licensing.freeKeyAvailableAt(session.user.id, 'mod') : 0,
     };
   }
 
@@ -329,6 +333,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         inviteUrl: `https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot%20applications.commands&permissions=8`,
         isOwner: licensing.canManagePayments(session.user.id, session.user.username), // mostra a aba Pagamento
         account: accountView(session.user.id),
+        modAccount: accountView(session.user.id, 'mod'),
         sales: salesInfo(session),
         storeEnabled: store.enabled(),
       });
@@ -338,28 +343,30 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     if (parts[1] === 'account' && method === 'POST') {
       const by = session.user.id;
       const body = await readBody(req);
-      // POST /api/account/redeem {code}
+      const product = licensing.productOf(body.product);
+      const both = () => ({ account: accountView(by), modAccount: accountView(by, 'mod') });
+      // POST /api/account/redeem {code} — o produto vem da própria key
       if (parts[2] === 'redeem') {
         try {
-          licensing.redeem(null, body.code, by);
-          console.log(`[assinatura] ${session.user.username} ativou uma key pela aba Assinatura`);
-          return json(res, 200, { ok: true, account: accountView(by) });
+          const lic = licensing.redeem(null, body.code, by);
+          console.log(`[assinatura] ${session.user.username} ativou uma key (${lic.activatedProduct}) pela aba Assinatura`);
+          return json(res, 200, { ok: true, product: lic.activatedProduct, ...both() });
         } catch (e) {
           return fail(res, 400, e.message);
         }
       }
-      // POST /api/account/release {guildId}
+      // POST /api/account/release {guildId, product}
       if (parts[2] === 'release') {
-        if (!licensing.releaseServer(by, String(body.guildId || ''))) return fail(res, 400, 'Esse servidor não usa uma vaga da sua conta.');
-        return json(res, 200, { ok: true, account: accountView(by) });
+        if (!licensing.releaseServer(by, String(body.guildId || ''), product)) return fail(res, 400, 'Esse servidor não usa uma vaga da sua conta.');
+        return json(res, 200, { ok: true, ...both() });
       }
-      // POST /api/account/cancel — encerra a assinatura da conta agora (sem reembolso)
+      // POST /api/account/cancel {product} — encerra a assinatura daquele produto agora (sem reembolso)
       if (parts[2] === 'cancel') {
         if (licensing.isBotOwner(by)) return fail(res, 400, 'Você é dono do bot: não há plano para cancelar.');
-        if (!licensing.userStatus(by).active) return fail(res, 400, 'Sua conta não tem plano ativo.');
-        licensing.cancelUser(by, by);
-        console.log(`[assinatura] ${session.user.username} cancelou a assinatura da conta`);
-        return json(res, 200, { ok: true, account: accountView(by) });
+        if (!licensing.userStatus(by, product).active) return fail(res, 400, 'Sua conta não tem plano ativo desse produto.');
+        licensing.cancelUser(by, by, product);
+        console.log(`[assinatura] ${session.user.username} cancelou a assinatura (${product})`);
+        return json(res, 200, { ok: true, ...both() });
       }
       return fail(res, 404, 'Rota não encontrada');
     }
@@ -367,12 +374,14 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // POST /api/freekey/start — começa o passo do link com anúncio
     if (parts[1] === 'freekey' && parts[2] === 'start' && method === 'POST') {
       const st = licensing.settings();
+      const body = await readBody(req).catch(() => ({}));
+      const product = licensing.productOf(body.product);
       if (!st.freeKeyEnabled) return fail(res, 400, 'A key grátis está desativada no momento.');
-      const acc = licensing.userStatus(session.user.id);
-      if (acc.owner || (acc.active && acc.plan !== 'free')) return fail(res, 400, 'Sua conta já tem plano ativo; a key grátis não é necessária.');
-      const next = licensing.freeKeyAvailableAt(session.user.id);
-      if (Date.now() < next) return fail(res, 429, `Você já pegou uma key grátis. A próxima fica disponível em ${new Date(next).toLocaleString('pt-BR')}.`);
-      checkpoints.set(session.id, { at: Date.now() });
+      const acc = licensing.userStatus(session.user.id, product);
+      if (acc.owner || (acc.active && acc.plan !== 'free')) return fail(res, 400, 'Sua conta já tem plano ativo desse produto; a key grátis não é necessária.');
+      const next = licensing.freeKeyAvailableAt(session.user.id, product);
+      if (Date.now() < next) return fail(res, 429, `Você já pegou uma key grátis desse produto. A próxima fica disponível em ${new Date(next).toLocaleString('pt-BR')}.`);
+      checkpoints.set(session.id, { at: Date.now(), product });
       return json(res, 200, { url: licensing.freeKeyUrl() });
     }
 
@@ -552,14 +561,14 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         redeemedGuildName: k.redeemedGuild ? client.guilds.cache.get(k.redeemedGuild)?.name || null : null,
       }));
       return json(res, 200, { guilds, keys, freeStats: licensing.freeKeyStats(), settings: licensing.settings(), plans: licensing.PLANS, orders: store.allOrders(100), storeEnabled: store.enabled(),
-        subscribers: await Promise.all(licensing.subscribers().slice(0, 300).map(async (sub) => ({ ...sub, username: (await client.users.fetch(sub.userId).catch(() => null))?.username || null }))) });
+        subscribers: await Promise.all([...licensing.subscribers('security'), ...licensing.subscribers('mod')].slice(0, 400).map(async (sub) => ({ ...sub, username: (await client.users.fetch(sub.userId).catch(() => null))?.username || null }))) });
     }
 
     // POST /api/owner/keys — gera keys
     if (rest[0] === 'keys' && rest.length === 1 && method === 'POST') {
       try {
-        const keys = licensing.createKeys({ plan: body.plan, days: body.days, quantity: body.quantity, note: body.note, createdBy: session.user.id });
-        console.log(`[assinatura] ${session.user.username} gerou ${keys.length} key(s) ${body.plan}`);
+        const keys = licensing.createKeys({ plan: body.plan, days: body.days, quantity: body.quantity, note: body.note, createdBy: session.user.id, product: body.product || 'security' });
+        console.log(`[assinatura] ${session.user.username} gerou ${keys.length} key(s) ${body.product || 'security'} ${body.plan}`);
         return json(res, 200, { keys });
       } catch (e) {
         return fail(res, 400, e.message);
@@ -569,8 +578,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // POST /api/owner/users/:id/grant {days}  |  POST /api/owner/users/:id/cancel — assinatura de uma CONTA
     if (rest[0] === 'users' && SNOWFLAKE.test(rest[1] || '') && method === 'POST') {
       try {
-        if (rest[2] === 'grant') licensing.grantUser(rest[1], body.days, session.user.id);
-        else if (rest[2] === 'cancel') licensing.cancelUser(rest[1], session.user.id);
+        if (rest[2] === 'grant') licensing.grantUser(rest[1], body.days, session.user.id, 'custom', licensing.productOf(body.product));
+        else if (rest[2] === 'cancel') licensing.cancelUser(rest[1], session.user.id, licensing.productOf(body.product));
         else return fail(res, 404, 'Rota não encontrada');
         return json(res, 200, { ok: true });
       } catch (e) {
@@ -642,15 +651,15 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     checkpoints.delete(session.id);
     let key;
     try {
-      key = licensing.claimFreeKey(session.user.id);
+      key = licensing.claimFreeKey(session.user.id, cp.product || 'security');
     } catch (e) {
       return page(429, 'Não foi possível gerar a key', `<p class="sub">${esc(e.message)}</p><a class="btn block" href="/">Voltar ao painel</a>`);
     }
-    console.log(`[assinatura] ${session.user.username} pegou uma key grátis`);
+    console.log(`[assinatura] ${session.user.username} pegou uma key grátis (${cp.product || 'security'})`);
     return page(
       200,
-      'Sua key grátis de 24h',
-      `<p class="sub">Copie a key abaixo e ative no painel, na aba <strong>Assinatura</strong> do servidor. Ela vale 24h a partir de agora e é pessoal.</p>
+      `Sua key grátis de 24h do ${cp.product === 'mod' ? 'VANTIS Mod' : 'VANTIS Security'}`,
+      `<p class="sub">Copie a key abaixo e ative no Hub, em <strong>seu perfil → Assinatura</strong>. Ela vale 24h a partir de agora e é pessoal.</p>
 <div class="key-box">${esc(key.code)}</div>
 <a class="btn block" href="/#/ativar/${encodeURIComponent(key.code)}">Ativar na minha assinatura</a>
 <p class="privacy-hint">Uma key grátis por conta a cada 24h. Para não depender disso, assine um plano. Ao ativar, você concorda com os <a href="/termos">Termos de uso</a>.</p>`,
@@ -672,14 +681,15 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // GET /api/store/me — servidores da pessoa e histórico de compras
     if (rest[0] === 'me' && method === 'GET') {
       await refreshUser(session);
-      return json(res, 200, { user: session.user, account: accountView(session.user.id), guilds: await adminGuildsOf(session.user.id), orders: store.ordersOf(session.user.id) });
+      return json(res, 200, { user: session.user, account: accountView(session.user.id), modAccount: accountView(session.user.id, 'mod'), guilds: await adminGuildsOf(session.user.id), orders: store.ordersOf(session.user.id) });
     }
     // POST /api/store/checkout {plan, guildId?}
     if (rest[0] === 'checkout' && method === 'POST') {
       const body = await readBody(req);
       if (licensing.isBotOwner(session.user.id)) return fail(res, 400, 'Você é dono do bot: seus servidores já funcionam sem plano.');
-      if (String(body.plan || '').startsWith('extra_') && !licensing.userStatus(session.user.id).active) {
-        return fail(res, 400, 'Servidor adicional só pode ser comprado com um plano ativo. Compre um plano primeiro.');
+      const meta = store.planMeta(String(body.plan || ''));
+      if (meta?.extra && !licensing.userStatus(session.user.id, meta.product).active) {
+        return fail(res, 400, `Servidor adicional do ${meta.product === 'mod' ? 'Mod' : 'Security'} só pode ser comprado com um plano ativo desse produto. Compre um plano primeiro.`);
       }
       try {
         const out = await store.createCheckout({ user: session.user, plan: body.plan, baseUrl });
@@ -740,7 +750,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const user = await client.users.fetch(order.userId).catch(() => null);
     if (user) {
       const ui = require('../ui');
-      const extra = order.plan.startsWith('extra_');
+      const meta = store.planMeta(order.plan) || { product: 'security', extra: order.plan.startsWith('extra_') };
+      const extra = meta.extra;
+      const productName = { security: 'VANTIS Security', mod: 'VANTIS Mod', combo: 'VANTIS Security + Mod' }[meta.product];
       const embed = ui
         .base('Pagamento')
         .setTitle('Pagamento aprovado')
@@ -748,10 +760,13 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
           ? 'Ative a key abaixo no Hub, em **seu perfil → Assinatura**.'
           : extra
             ? 'Sua assinatura ganhou **mais uma vaga de servidor**. Ela entra sozinha no próximo servidor seu sem proteção.'
-            : 'O plano já está **ativo na sua conta** e protege até **3 servidores** em que você é dono ou administrador.')
+            : meta.product === 'combo'
+              ? 'O **Security** e o **Mod** já estão **ativos na sua conta**, cada um protegendo até **3 servidores**.'
+              : 'O plano já está **ativo na sua conta** e protege até **3 servidores** em que você é dono ou administrador.')
         .addFields(
           ...ui.row(
-            ui.field('Produto', extra ? store.PLAN_NAMES[order.plan] : `Plano ${store.PLAN_NAMES[order.plan]}`),
+            ui.field('Produto', `${productName}
+-# ${store.PLAN_NAMES[order.plan]}`),
             ui.field('Duração', `${order.days} dias`),
             ui.field('Valor', `R$ ${Number(order.amount).toFixed(2).replace('.', ',')}`),
           ),

@@ -22,15 +22,29 @@ const licensing = require('./licensing');
 
 const GLOBAL = '__global__';
 const MP_API = 'https://api.mercadopago.com';
-const PLAN_DAYS = { monthly: 30, semiannual: 180, annual: 365, extra_monthly: 30, extra_semiannual: 180, extra_annual: 365 };
-const PLAN_NAMES = {
-  monthly: 'Mensal',
-  semiannual: 'Semestral',
-  annual: 'Anual',
-  extra_monthly: 'Servidor adicional (30 dias)',
-  extra_semiannual: 'Servidor adicional (180 dias)',
-  extra_annual: 'Servidor adicional (365 dias)',
-};
+// Produtos da loja. Sem prefixo = VANTIS Security (os ids antigos continuam valendo);
+// mod_* = VANTIS Mod; combo_* = os dois juntos.
+const PERIODS = { monthly: 30, semiannual: 180, annual: 365 };
+const PERIOD_NAMES = { monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual' };
+const PREFIX = { security: '', mod: 'mod_', combo: 'combo_' };
+const PRODUCT_NAMES = { security: 'Security', mod: 'Mod', combo: 'Security + Mod' };
+const PLAN_DAYS = {};
+const PLAN_NAMES = {};
+const PLAN_META = {};
+for (const product of ['security', 'mod', 'combo']) {
+  for (const [period, days] of Object.entries(PERIODS)) {
+    const id = `${PREFIX[product]}${period}`;
+    PLAN_DAYS[id] = days;
+    PLAN_NAMES[id] = product === 'security' ? PERIOD_NAMES[period] : `${PRODUCT_NAMES[product]} ${PERIOD_NAMES[period]}`;
+    PLAN_META[id] = { product, period, extra: false };
+    if (product === 'combo') continue;
+    const xid = `${PREFIX[product]}extra_${period}`;
+    PLAN_DAYS[xid] = days;
+    PLAN_NAMES[xid] = `${product === 'mod' ? 'Mod: s' : 'S'}ervidor adicional (${days} dias)`;
+    PLAN_META[xid] = { product, period, extra: true };
+  }
+}
+const planMeta = (id) => PLAN_META[id] || null;
 
 const token = () => process.env.MP_ACCESS_TOKEN?.trim() || '';
 const enabled = () => Boolean(token());
@@ -54,12 +68,15 @@ function parsePrice(text) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function plans() {
+/** Planos à venda. Antes do lançamento do Mod, só o Security aparece (a não ser com includeHidden). */
+function plans({ includeHidden = false } = {}) {
   const s = licensing.settings();
-  return Object.keys(PLAN_DAYS).map((id) => {
-    const extra = id.startsWith('extra_');
-    const label = extra ? s.extraPrices[id.slice(6)] : s.prices[id];
-    return { id, extra, name: PLAN_NAMES[id], days: PLAN_DAYS[id], label, amount: parsePrice(label) };
+  const hidden = (product) => !includeHidden && !s.modLaunched && product !== 'security';
+  const group = { security: [s.prices, s.extraPrices], mod: [s.modPrices, s.modExtraPrices], combo: [s.comboPrices, {}] };
+  return Object.keys(PLAN_DAYS).filter((id) => !hidden(PLAN_META[id].product)).map((id) => {
+    const { product, period, extra } = PLAN_META[id];
+    const label = group[product][extra ? 1 : 0][period];
+    return { id, product, period, extra, name: PLAN_NAMES[id], days: PLAN_DAYS[id], label, amount: parsePrice(label) };
   });
 }
 
@@ -194,8 +211,8 @@ async function confirmPayment(paymentId) {
 /** Pedido pago e conferido: gera a key, entrega e marca como pago. */
 async function fulfill(order, paymentRef) {
   if (order.keyCode || order.status === 'approved') return publicOrder(order); // já entregue (aviso e retorno ao mesmo tempo)
-  const extra = order.plan.startsWith('extra_');
-  const [key] = licensing.createKeys({ plan: extra ? 'extra' : order.plan, days: order.days, quantity: 1, createdBy: 'loja', note: `Loja · pedido ${order.id} · @${order.username}` });
+  const meta = planMeta(order.plan) || { product: 'security', period: order.plan, extra: order.plan.startsWith('extra_') };
+  const [key] = licensing.createKeys({ plan: meta.extra ? 'extra' : meta.period, days: order.days, quantity: 1, createdBy: 'loja', product: meta.product, note: `Loja · pedido ${order.id} · @${order.username}` });
   order.paymentId = paymentRef;
   order.paidAt = Date.now();
   order.keyCode = key.code;
@@ -288,4 +305,4 @@ function allOrders(limit = 100) {
   return orders().slice(0, limit).map((o) => ({ ...publicOrder(o), username: o.username, paymentId: o.paymentId, note: o.note || null }));
 }
 
-module.exports = { enabled, plans, parsePrice, createCheckout, verifySignature, confirmPayment, confirmOrder, refresh, onApproved, ordersOf, getOrder, allOrders, PLAN_NAMES };
+module.exports = { planMeta, PLAN_META, enabled, plans, parsePrice, createCheckout, verifySignature, confirmPayment, confirmOrder, refresh, onApproved, ordersOf, getOrder, allOrders, PLAN_NAMES };

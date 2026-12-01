@@ -25,6 +25,9 @@ let driver = null;
 
 function normalizeState(raw = {}) {
   return {
+    // Mantém TODOS os campos salvos (assinaturas das contas, Mod, casos...): só normaliza os conhecidos abaixo.
+    // Antes, campos fora desta lista (ex.: userLicenses) sumiam a cada reinício.
+    ...raw,
     config: migrateConfig({ ...DEFAULT_CONFIG, ...(raw.config || {}) }),
     lockdown: raw.lockdown || null,
     incidents: raw.incidents || [],

@@ -346,7 +346,25 @@ async function main() {
     return;
   }
   startDashboardIfConfigured();
+  startKeepAlive();
   await login();
+}
+
+/**
+ * Hospedagem gratuita (Render) "dorme" o serviço depois de 15 min sem acesso pela internet, e o bot
+ * cai junto. O bot visita o próprio endereço público a cada 10 min para nunca chegar nesse limite.
+ * Desligue com KEEPALIVE=off (ex.: num plano pago, onde não precisa).
+ */
+function startKeepAlive() {
+  const base = (process.env.RENDER_EXTERNAL_URL || process.env.KEEPALIVE_URL || '').replace(/\/+$/, '');
+  if (!base || process.env.KEEPALIVE === 'off') return;
+  const ping = () =>
+    fetch(`${base}/health`, { headers: { 'User-Agent': 'vantis-keepalive' } })
+      .then((r) => { if (!r.ok) console.warn(`[keepalive] /health respondeu ${r.status}`); })
+      .catch((e) => console.warn(`[keepalive] falhou: ${e.message}`));
+  setInterval(ping, 10 * 60_000).unref();
+  setTimeout(ping, 60_000).unref();
+  console.log(`[keepalive] Pingando ${base}/health a cada 10 min para o serviço não dormir`);
 }
 
 function login() {

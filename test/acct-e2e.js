@@ -14,7 +14,7 @@ const { startDashboard } = req('dashboard/server');
 
 const U = {
   owner: { id: '681164190756503582', username: 'j9sncgoat' },
-  partner: { id: '342857260948652032', username: 'xgonh' },
+  partner: { id: '1571715928604020817', username: 'xgonh' },
   admin: { id: '100000000000000003', username: 'adminzinho' },
   member: { id: '100000000000000004', username: 'membro' },
   admin2: { id: '100000000000000005', username: 'chutador' },

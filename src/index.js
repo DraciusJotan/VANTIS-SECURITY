@@ -363,6 +363,18 @@ client.on(Events.GuildDelete, async (guild) => {
 });
 client.on(Events.Error, (e) => console.error('[cliente]', e));
 process.on('unhandledRejection', (e) => console.error('[promessa não tratada]', e));
+// Erro síncrono não capturado: registra a causa (senão o Node morre "sozinho", sem log) e reinicia limpo.
+process.on('uncaughtException', (e) => {
+  console.error('[erro não capturado] o processo vai reiniciar:', e);
+  if (shuttingDown) return;
+  shuttingDown = true;
+  Promise.resolve(typeof storage.flush === 'function' ? storage.flush() : null).finally(() => process.exit(1));
+});
+// A cada 5 min, deixa no log quanto de memória está em uso (o plano free do Render mata o processo perto de 512 MB).
+setInterval(() => {
+  const mb = Math.round(process.memoryUsage().rss / 1048576);
+  if (mb >= 380) console.warn(`[memória] uso em ${mb} MB — perto do limite de 512 MB do plano free`);
+}, 5 * 60_000).unref();
 
 // Desligamento limpo (o Render manda SIGTERM a cada deploy/reinício): grava o que estiver pendente.
 let shuttingDown = false;

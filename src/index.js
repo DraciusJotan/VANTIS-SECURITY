@@ -237,6 +237,12 @@ client.on(Events.GuildCreate, async (guild) => {
     await owner?.send({ embeds: [embed] }).catch(() => {});
   }
 
+  // Apresentação + guia do Mod por DM aos administradores (o Mod chega desligado).
+  const { dashboardUrl } = require('./commands');
+  require('./mod/intro').sendIntro(guild, dashboardUrl())
+    .then((n) => n && console.log(`[+] ${guild.name}: apresentação enviada a ${n} administrador(es)`))
+    .catch((e) => console.error(`[apresentação] ${guild.name}: ${e.message}`));
+
   // Primeiro backup imediatamente.
   backup
     .createBackup(guild, { auto: true })

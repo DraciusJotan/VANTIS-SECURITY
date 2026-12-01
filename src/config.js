@@ -87,7 +87,7 @@ const CONFIG_SPEC = {
       { opt: 'canal_logs', key: 'logChannelId', type: 'channel', label: 'Canal de logs/alertas', help: 'Onde o bot publica alertas e o histórico de ações. Recomendo um canal privado da staff.' },
       { opt: 'cargo_alerta', key: 'alertRoleId', type: 'role', label: 'Cargo mencionado nos alertas', help: 'Cargo marcado quando um ataque é detectado (ex.: @Staff). Sem ele, só o dono recebe DM.' },
       { opt: 'lockdown_automatico', key: 'autoLockdown', type: 'bool', label: 'Emergência automática ao detectar ataque', help: 'Ao detectar um ataque, o bot bloqueia o servidor sozinho, sem esperar um admin.' },
-      { opt: 'desbloqueio_auto_min', key: 'autoUnlockMin', type: 'int', min: 0, max: 10080, label: 'Desbloqueio automático (min, 0 = manual)', help: 'Depois de quantos minutos o bloqueio automático é desfeito. 0 = só um admin desbloqueia.' },
+      { opt: 'desbloqueio_auto_min', key: 'autoUnlockMin', dependsOn: { key: 'autoLockdown' }, type: 'int', min: 0, max: 10080, label: 'Desbloqueio automático (min, 0 = manual)', help: 'Depois de quantos minutos o bloqueio automático é desfeito. 0 = só um admin desbloqueia.' },
       { opt: 'bloquear_entradas', key: 'blockJoinsInLockdown', type: 'bool', label: 'Impedir entradas durante o bloqueio', help: 'Durante o bloqueio, pausa os convites e expulsa quem conseguir entrar.' },
       { opt: 'elevar_verificacao', key: 'raiseVerification', type: 'bool', label: 'Elevar nível de verificação no bloqueio', help: 'Durante o bloqueio, exige o nível máximo de verificação (telefone verificado).' },
     ],
@@ -132,7 +132,7 @@ const CONFIG_SPEC = {
     options: [
       { opt: 'bloquear_golpes', key: 'blockScamLinks', type: 'bool', label: 'Bloquear links de golpe', help: 'Apaga links que imitam Discord, Nitro ou Steam (ex.: "dlscord-nitro.gift"). Staff com Gerenciar mensagens é ignorada.' },
       { opt: 'bloquear_convites', key: 'blockInvites', type: 'bool', label: 'Bloquear convites de outros servidores', help: 'Apaga links discord.gg / discord.com/invite enviados por membros comuns. Convites do próprio servidor (URL personalizada) são permitidos.' },
-      { opt: 'castigo_golpe_min', key: 'linkTimeoutMin', type: 'int', min: 0, max: 40320, label: 'Castigo por link de golpe (min, 0 = não)', help: 'Quem manda link de golpe geralmente teve a conta invadida; o castigo impede que continue espalhando.' },
+      { opt: 'castigo_golpe_min', key: 'linkTimeoutMin', dependsOn: { key: 'blockScamLinks' }, type: 'int', min: 0, max: 40320, label: 'Castigo por link de golpe (min, 0 = não)', help: 'Quem manda link de golpe geralmente teve a conta invadida; o castigo impede que continue espalhando.' },
     ],
   },
   spam: {
@@ -152,7 +152,7 @@ const CONFIG_SPEC = {
     description: 'Frequência e quantidade de backups automáticos',
     options: [
       { opt: 'intervalo_horas', key: 'backupIntervalHours', type: 'int', min: 0, max: 720, label: 'Backup automático a cada (h, 0 = desligado)', help: 'De quantas em quantas horas o bot salva a estrutura sozinho. 0 = desligado.' },
-      { opt: 'maximo', key: 'maxBackups', type: 'int', min: 1, max: 50, label: 'Backups automáticos guardados', help: 'Quantos backups automáticos guardar. Os manuais nunca são apagados automaticamente.' },
+      { opt: 'maximo', key: 'maxBackups', dependsOn: { key: 'backupIntervalHours', gt: 0 }, type: 'int', min: 1, max: 50, label: 'Backups automáticos guardados', help: 'Quantos backups automáticos guardar. Os manuais nunca são apagados automaticamente.' },
     ],
   },
 };

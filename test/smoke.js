@@ -179,9 +179,24 @@ guild.members.me = makeMember('bot');
   assert.ok(newRules.permissionOverwrites.cache.get(GID).deny.has(P.SendMessages));
   console.log('restore OK —', JSON.stringify(res));
 
-  // 8. spam
-  const spammer = makeMember('spam1', { ageDays: 100 });
+  // 8a. risada coletiva NÃO é spam: 5 pessoas mandando "KKKKKKK" várias vezes
   const chan = guild.channels.cache.find((c) => c.name === 'chat');
+  const incBefore = state.incidents.length;
+  const laughers = ['ri1', 'ri2', 'ri3', 'ri4', 'ri5'].map((id) => makeMember(id, { ageDays: 300 }));
+  let laughDeleted = 0;
+  for (let round = 0; round < 4; round++) {
+    for (const m of laughers) {
+      await antiraid.onMessage({ id: `r${round}${m.id}`, guild, channelId: chan.id, channel: chan, author: m.user, member: m, content: round % 2 ? 'KKKKKKKKKKKK' : 'kkkkkkk 😂', system: false, webhookId: null,
+        mentions: { users: new Collection(), roles: new Collection(), everyone: false }, attachments: new Collection(), delete: async () => { laughDeleted++; } });
+    }
+  }
+  assert.equal(laughDeleted, 0, 'risada coletiva foi apagada');
+  assert.equal(state.incidents.length, incBefore, 'risada coletiva virou incidente');
+  assert.ok(!log.some((l) => l[0] === 'timeout' && String(l[1]).startsWith('ri')), 'alguém foi castigado por rir');
+  console.log('risada coletiva OK — 20 mensagens "KKKK" de 5 pessoas: nada apagado, ninguém castigado');
+
+  // 8b. spam
+  const spammer = makeMember('spam1', { ageDays: 100 });
   for (let i = 0; i < 7; i++) {
     await antiraid.onMessage({ id: 'm' + i, guild, channelId: chan.id, channel: chan, author: spammer.user, member: spammer, content: 'oi ' + i, system: false, webhookId: null,
       mentions: { users: new Collection(), roles: new Collection(), everyone: false }, attachments: new Collection(), delete: async () => {} });

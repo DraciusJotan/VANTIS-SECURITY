@@ -14,6 +14,7 @@ const { Collection, PermissionsBitField, PermissionFlagsBits: P } = require(requ
   assert.equal(L.isActive(guild), true, 'servidor em que o dono é administrador fica liberado');
   assert.equal(L.status(guild).owner, true);
   me.permissions = new PermissionsBitField(0n);
+  L.clearActiveCache(); // no Discord real, uma mudança de cargo vale em até 15s (cache curto)
   assert.equal(L.isActive(guild), false, 'só membro comum: não libera');
   assert.equal(L.isBotOwner('999', 'outro'), false);
   const st = L.settings();

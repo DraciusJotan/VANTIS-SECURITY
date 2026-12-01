@@ -82,10 +82,19 @@ let n = 0; const ok = (m) => console.log(`  ok ${String(++n).padStart(2, '0')}  
   assert.ok(actions.includes(`unban:${bad.id}`)); assert.equal(state.modTempBans.length, 0); ok('ao vencer, o bot desbane sozinho e registra o caso');
 
   console.log('Automod');
-  updateMod(state, { automodAction: 'delete_warn', badWords: ['palavrafeia'] });
   let deleted = 0;
   const msg = (content, member = badM) => ({ content, guild, member, author: member.user, channelId: '800', channel: { send: async () => ({ delete: async () => {} }), nsfw: false }, webhookId: null,
     mentions: { users: { size: 0 }, roles: { size: 0 }, everyone: false }, attachments: new Collection(), embeds: [], delete: async () => { deleted++; } });
+  // o Mod chega desligado: nada é apagado até alguém ligar
+  for (const t of ['porra', 'discord.gg/abc', 'ISSO É UM ABSURDO TOTAL GENTE', 'KKKKKKKKKKKKKKKK']) await automod.onMessage(msg(t));
+  assert.equal(deleted, 0); ok('servidor novo: o Mod chega desligado e não apaga nada');
+  const fresh = { mod: undefined };
+  const def = getMod(fresh);
+  assert.ok(!def.automodEnabled && !def.amCaps && !def.amFlood && !def.aiNsfw && !def.logMessages && def.warnKickAt === 0 && def.warnBanAt === 0 && def.warnTimeoutAt === 0);
+  ok('padrão: filtros, IA, logs e punição automática por warns desligados');
+  const old = { mod: { automodEnabled: true, amCaps: true, warnBanAt: 7 } }; // config da versão antiga
+  assert.equal(getMod(old).automodEnabled, false); assert.equal(old.mod.warnBanAt, 0); ok('config antiga (que vinha ligada) volta para o padrão desligado');
+  updateMod(state, { automodEnabled: true, amBadWords: true, badWordsAction: 'delete_warn', badWords: ['palavrafeia'], amCaps: true, capsAction: 'delete' });
   await automod.onMessage(msg('que PALAVRAFEIA isso'));
   assert.equal(deleted, 1); assert.equal(C.activeWarns(state, bad.id).length, 1); ok('palavra proibida: mensagem apagada e warn dado');
   await automod.onMessage(msg('oi, tudo bem com vocês?'));
@@ -97,6 +106,16 @@ let n = 0; const ok = (m) => console.log(`  ok ${String(++n).padStart(2, '0')}  
   assert.equal(deleted, 1); ok('canal ignorado não passa pelo automod');
   assert.throws(() => updateMod(state, { linkWhitelist: ['não é domínio'] }), /domínios/); ok('Hub recusa domínio inválido');
   assert.throws(() => updateMod(state, { capsPercent: 10 }), /entre 50 e 100/); ok('Hub recusa limite fora da faixa');
+  const before = deleted;
+  for (const t of ['KKKKKKKKKKKKKKKKKKKK', 'HAHAHAHAHAHAHAHAHA', 'KKKKKKK 😂😂😂', 'RSRSRSRSRSRSRS']) await automod.onMessage(msg(t));
+  assert.equal(deleted, before); ok('risadas em CAPS (KKKKK, HAHAHA) nunca contam como CAPS');
+  await automod.onMessage(msg('ISSO AQUI É UM ABSURDO COMPLETO, NINGUÉM AGUENTA MAIS'));
+  assert.equal(deleted, before + 1); ok('texto de verdade em CAPS é apagado');
+  assert.equal(C.activeWarns(state, bad.id).length, 1); ok('cada filtro usa a sua punição (CAPS só apagou, sem warn)');
+  const { applyPreset } = req('mod/config');
+  const ps = { mod: undefined }; applyPreset(ps, 'leve');
+  assert.ok(ps.mod.automodEnabled && ps.mod.amInvites && !ps.mod.amCaps && ps.mod.invitesAction === 'delete'); ok('pacote Leve liga só convites, palavrões e menções, sem punir');
+  assert.throws(() => applyPreset(ps, 'xpto'), /desconhecido/); ok('pacote inexistente é recusado');
 
   console.log(`\nMOD: ${n} VERIFICAÇÕES OK`);
   process.exit(0);

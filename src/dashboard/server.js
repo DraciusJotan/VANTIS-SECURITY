@@ -252,6 +252,40 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return out;
   }
 
+  // ------------------------------------------------------------------ catálogo de comandos
+  const PERM_NAMES = {
+    Administrator: 'Administrador', BanMembers: 'Banir membros', KickMembers: 'Expulsar membros', ModerateMembers: 'Castigar membros',
+    ManageMessages: 'Gerenciar mensagens', ManageChannels: 'Gerenciar canais', ManageNicknames: 'Gerenciar apelidos',
+    ManageRoles: 'Gerenciar cargos', MoveMembers: 'Mover membros',
+  };
+  const COMMAND_GROUPS = [
+    ['Punições', ['ban', 'tempban', 'softban', 'unban', 'kick', 'timeout', 'untimeout']],
+    ['Warns e casos', ['warn', 'warnings', 'delwarn', 'clearwarns', 'note', 'case', 'history', 'reason']],
+    ['Mensagens e canais', ['clear', 'purge', 'slowmode', 'lock', 'unlock', 'hide', 'unhide', 'announce']],
+    ['Membros', ['nick', 'role', 'voicekick', 'move']],
+    ['Informações', ['userinfo', 'serverinfo', 'avatar', 'roleinfo']],
+  ];
+  let catalogCache = null;
+  function commandCatalog() {
+    if (catalogCache) return catalogCache;
+    const { PermissionsBitField } = require('discord.js');
+    const permOf = (bits) => (bits ? new PermissionsBitField(BigInt(bits)).toArray().map((p) => PERM_NAMES[p] || p) : []);
+    const optView = (o) => ({ name: o.name, description: o.description, required: Boolean(o.required), choices: (o.choices || []).map((c) => c.name) });
+    const view = (c, product, group) => {
+      const subs = (c.options || []).filter((o) => o.type === 1);
+      const base = { product, group, perms: permOf(c.default_member_permissions) };
+      if (subs.length) return subs.map((sc) => ({ ...base, name: `${c.name} ${sc.name}`, description: sc.description, options: (sc.options || []).map(optView) }));
+      return [{ ...base, name: c.name, description: c.description, options: (c.options || []).map(optView) }];
+    };
+    const out = [];
+    for (const c of require('../commands').buildCommands().map((x) => x.toJSON())) out.push(...view(c, 'security', c.name === 'backup' ? 'Backups' : 'Proteção'));
+    const mod = require('../mod/commands').buildModCommands().map((x) => x.toJSON());
+    for (const [group, names] of COMMAND_GROUPS) for (const n of names) { const c = mod.find((x) => x.name === n); if (c) out.push(...view(c, 'mod', group)); }
+    for (const c of mod) if (!COMMAND_GROUPS.some(([, ns]) => ns.includes(c.name))) out.push(...view(c, 'mod', 'Outros'));
+    catalogCache = out;
+    return out;
+  }
+
   // ------------------------------------------------------------------ VANTIS Mod
   const modConfig = require('../mod/config');
   const modCases = require('../mod/cases');
@@ -297,6 +331,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         locked: false,
         mod,
         spec: modConfig.MOD_SPEC,
+        presets: Object.fromEntries(Object.entries(modConfig.PRESETS).map(([id, p]) => [id, { label: p.label, text: p.text }])),
         aiAvailable: modAi.available(),
         channels: channelList(guild),
         roles: roleList(guild),
@@ -321,6 +356,17 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
           storage.saveGuildState(guild.id);
           console.log(`[mod] ${session.user.username} alterou ${changed.join(', ')} em ${guild.name}`);
         }
+        return json(res, 200, { ok: true, changed: changed.length, mod: modConfig.getMod(state) });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+    // POST /api/guilds/:id/mod/preset {name} — aplica um pacote pronto (leve, equilibrado, rígido)
+    if (rest[0] === 'preset' && method === 'POST') {
+      try {
+        const changed = modConfig.applyPreset(state, String(body.name || ''));
+        storage.saveGuildState(guild.id);
+        console.log(`[mod] ${session.user.username} aplicou o pacote ${body.name} em ${guild.name}`);
         return json(res, 200, { ok: true, changed: changed.length, mod: modConfig.getMod(state) });
       } catch (e) {
         return fail(res, 400, e.message);
@@ -466,6 +512,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       }
       return fail(res, 404, 'Rota não encontrada');
     }
+
+    // GET /api/commands — todos os comandos do bot, para a página Comandos do Hub
+    if (parts[1] === 'commands' && method === 'GET') return json(res, 200, { commands: commandCatalog() });
 
     // POST /api/freekey/start — começa o passo do link com anúncio
     if (parts[1] === 'freekey' && parts[2] === 'start' && method === 'POST') {

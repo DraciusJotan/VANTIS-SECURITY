@@ -6,7 +6,7 @@ const { report, addIncident } = require('./incidents');
 const lockdown = require('./lockdown');
 const licensing = require('./licensing');
 const autorestore = require('./autorestore');
-const { BOT_NAME, COLORS, runPool, errMsg, truncate } = require('./util');
+const { BOT_NAME, COLORS, runPool, errMsg, truncate, isReactionMessage } = require('./util');
 const ui = require('./ui');
 
 /** Permissões que, concedidas de repente, indicam tomada de controle. */
@@ -1061,7 +1061,9 @@ async function onMessage(message) {
   const floodWin = config.spamWindowSec * 1000;
   const dupWin = Math.max(floodWin * 6, 30_000);
   const content = message.content.trim().toLowerCase();
-  const hash = content ? content.slice(0, 400) : null;
+  // Risadas e reações curtas ("kkkkk", "hahaha", emojis) repetidas por uma ou várias pessoas são conversa,
+  // não spam: não contam como "mensagem idêntica" nem como "mesma mensagem de várias contas".
+  const hash = content && !isReactionMessage(content) ? content.slice(0, 400) : null;
 
   const msgKey = `msg:${guild.id}:${who}`;
   const msgs = hit(msgKey, dupWin, { id: message.id, channelId: message.channelId, hash });

@@ -56,4 +56,18 @@ function errMsg(error) {
   return truncate(error?.message || String(error), 200);
 }
 
-module.exports = { BOT_NAME, COLORS, ts, runPool, backupId, incidentId, truncate, errMsg };
+/**
+ * Reação curta de chat: risada (kkkk, hahaha, rsrs, lol, kakaka), emojis, pontuação ou poucas letras.
+ * Várias pessoas mandando "KKKKKKK" ao mesmo tempo é conversa normal, não spam nem CAPS.
+ */
+const LAUGH_RE = /^(?:[kq]+|(?:k+a+)+k*|(?:h+[aeiu]+)+h*|(?:[aeiu]+h+)+|(?:r+s+)+|l+o+l+|l+m+f*a+o+|x+d+|k+e+k+|j+a+(?:j+a+)*|a+h+a+(?:h+a+)*)$/i;
+function isReactionMessage(text) {
+  const t = String(text || '').replace(/<a?:\w+:\d+>/g, '').replace(/\s+/g, '').trim();
+  if (!t) return true; // só emoji personalizado, espaço ou nada
+  const letters = t.replace(/[^\p{L}]/gu, '');
+  if (!letters) return true; // só emoji/pontuação
+  if (new Set(letters.toLowerCase()).size <= 2) return true; // "KKKKKKKK", "aaaaa", "hahaha" (h e a)
+  return LAUGH_RE.test(letters);
+}
+
+module.exports = { BOT_NAME, COLORS, ts, runPool, backupId, incidentId, truncate, errMsg, isReactionMessage };

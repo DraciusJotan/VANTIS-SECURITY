@@ -8,7 +8,7 @@ const { PermissionFlagsBits: P } = require('discord.js');
 const storage = require('../storage');
 const licensing = require('../licensing');
 const ui = require('../ui');
-const { truncate } = require('../util');
+const { truncate, isReactionMessage } = require('../util');
 const { getMod } = require('./config');
 const C = require('./cases');
 const ai = require('./ai');
@@ -47,49 +47,52 @@ const ZALGO_RE = /[̀-ͯ҃-҉᪰-᫿᷀-᷿⃐-⃿︠-︯]/g;
 const flood = new Map(); // guild:user -> [timestamps]
 const noticeCooldown = new Map();
 
-/** Primeira regra que a mensagem quebra: { rule, detail } ou null. */
+/** Primeira regra que a mensagem quebra: { rule, detail, action } ou null. Cada filtro tem a sua punição. */
 function checkRules(message, mod) {
   const text = message.content || '';
   const norm = normalize(text);
+  const reaction = isReactionMessage(text); // risada/emoji: nunca é CAPS nem conta no flood de texto
   if (mod.amBadWords) {
     const words = [...(mod.amBadWordsPreset ? PRESET : []), ...(mod.badWords || [])];
     const hit = words.find((w) => w && wordRegex(w).test(norm));
-    if (hit) return { rule: 'Palavra proibida', detail: hit };
+    if (hit) return { rule: 'Palavra proibida', detail: hit, action: mod.badWordsAction };
   }
   if (mod.amInvites) {
     for (const m of text.matchAll(INVITE_RE)) {
-      if (m[1] && m[1] !== message.guild.vanityURLCode) return { rule: 'Convite de outro servidor', detail: m[0] };
+      if (m[1] && m[1] !== message.guild.vanityURLCode) return { rule: 'Convite de outro servidor', detail: m[0], action: mod.invitesAction };
     }
   }
   if (mod.amLinks) {
     for (const m of text.matchAll(LINK_RE)) {
       const host = m[1].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '');
-      if (/(^|\.)discord(app)?\.(gg|com)$/.test(host) && INVITE_RE.test(m[0])) continue; // convites são outra regra
+      INVITE_RE.lastIndex = 0;
+      if (/(^|\.)discord(app)?\.(gg|com)$/.test(host) && INVITE_RE.test(m[0])) { INVITE_RE.lastIndex = 0; continue; } // convites são outra regra
       INVITE_RE.lastIndex = 0;
       const ok = (mod.linkWhitelist || []).some((d) => host === d || host.endsWith(`.${d}`));
-      if (!ok) return { rule: 'Link não permitido', detail: host };
+      if (!ok) return { rule: 'Link não permitido', detail: host, action: mod.linksAction };
     }
   }
   if (mod.amMentions) {
     const n = message.mentions.users.size + message.mentions.roles.size + (message.mentions.everyone ? 5 : 0);
-    if (n > mod.mentionMax) return { rule: 'Menções em massa', detail: `${n} menções` };
+    if (n > mod.mentionMax) return { rule: 'Menções em massa', detail: `${n} menções`, action: mod.mentionsAction };
   }
-  if (mod.amCaps) {
+  if (mod.amCaps && !reaction) {
     const letters = text.replace(/<[^>]+>|https?:\/\/\S+/g, '').replace(/[^\p{L}]/gu, '');
-    if (letters.length >= mod.capsMin) {
+    // precisa ser texto de verdade: tamanho mínimo e pelo menos 5 letras diferentes (ignora "AAAAAA", "KKKK")
+    if (letters.length >= mod.capsMin && new Set(letters.toLowerCase()).size >= 5) {
       const upper = letters.replace(/[^\p{Lu}]/gu, '').length;
-      if ((upper / letters.length) * 100 >= mod.capsPercent) return { rule: 'Excesso de maiúsculas', detail: `${Math.round((upper / letters.length) * 100)}% em CAPS` };
+      if ((upper / letters.length) * 100 >= mod.capsPercent) return { rule: 'Excesso de maiúsculas', detail: `${Math.round((upper / letters.length) * 100)}% em CAPS`, action: mod.capsAction };
     }
   }
   if (mod.amEmoji) {
     const n = (text.match(EMOJI_RE) || []).length;
-    if (n > mod.emojiMax) return { rule: 'Excesso de emojis', detail: `${n} emojis` };
+    if (n > mod.emojiMax) return { rule: 'Excesso de emojis', detail: `${n} emojis`, action: mod.emojiAction };
   }
   if (mod.amNewlines) {
     const n = text.split('\n').length;
-    if (n > mod.newlineMax) return { rule: 'Mensagem com linhas demais', detail: `${n} linhas` };
+    if (n > mod.newlineMax) return { rule: 'Mensagem com linhas demais', detail: `${n} linhas`, action: mod.newlinesAction };
   }
-  if (mod.amZalgo && (text.match(ZALGO_RE) || []).length >= 10) return { rule: 'Texto corrompido (zalgo)', detail: null };
+  if (mod.amZalgo && (text.match(ZALGO_RE) || []).length >= 10) return { rule: 'Texto corrompido (zalgo)', detail: null, action: mod.zalgoAction };
   if (mod.amFlood) {
     const k = `${message.guild.id}:${message.author.id}`;
     const now = Date.now();
@@ -97,7 +100,7 @@ function checkRules(message, mod) {
     list.push(now);
     flood.set(k, list);
     if (flood.size > 20000) flood.clear();
-    if (list.length >= mod.floodMessages) { flood.set(k, []); return { rule: 'Flood', detail: `${list.length} mensagens em ${mod.floodWindowSec}s` }; }
+    if (list.length >= mod.floodMessages) { flood.set(k, []); return { rule: 'Flood', detail: `${list.length} mensagens em ${mod.floodWindowSec}s`, action: mod.floodAction }; }
   }
   return null;
 }
@@ -123,8 +126,8 @@ function exempt(message, mod) {
   return (mod.amExemptRoleIds || []).some((id) => m.roles.cache.has(id));
 }
 
-/** Apaga, avisa e pune conforme a ação configurada. */
-async function act(message, { rule, detail }, action, mod) {
+/** Apaga, avisa e pune conforme a punição do filtro. */
+async function act(message, { rule, detail, action = 'delete' }, mod) {
   const guild = message.guild;
   await message.delete().catch(() => {});
   const reason = `Automod: ${rule}${detail ? ` (${truncate(detail, 80)})` : ''}`;
@@ -136,7 +139,7 @@ async function act(message, { rule, detail }, action, mod) {
 
   // aviso rápido no canal (some em 6s), no máximo um a cada 10s por pessoa
   const ck = `${guild.id}:${message.author.id}`;
-  if (Date.now() - (noticeCooldown.get(ck) || 0) > 10_000) {
+  if (mod.automodNotice !== false && Date.now() - (noticeCooldown.get(ck) || 0) > 10_000) {
     noticeCooldown.set(ck, Date.now());
     message.channel.send({ content: `<@${message.author.id}>, sua mensagem foi removida: **${rule}**.`, allowedMentions: { users: [message.author.id] } })
       .then((m) => setTimeout(() => m.delete().catch(() => {}), 6000)).catch(() => {});
@@ -147,7 +150,11 @@ async function act(message, { rule, detail }, action, mod) {
     await C.punish(guild, { kind: 'warn', member, user: message.author, modId: guild.client.user.id, reason, auto: true }).catch(() => {});
   } else if (action === 'delete_timeout' && member?.moderatable) {
     await C.punish(guild, { kind: 'timeout', member, user: message.author, modId: guild.client.user.id, reason, durationMs: mod.automodTimeoutMin * 6e4, auto: true }).catch(() => {});
-  } else if (mod.logChannelId) {
+  } else if (action === 'delete_kick' && member?.kickable) {
+    await C.punish(guild, { kind: 'kick', member, user: message.author, modId: guild.client.user.id, reason, auto: true }).catch(() => {});
+  } else if (action === 'delete_ban' && member?.bannable) {
+    await C.punish(guild, { kind: 'ban', member, user: message.author, modId: guild.client.user.id, reason, auto: true }).catch(() => {});
+  } else if (mod.logChannelId && mod.logMessages) {
     const ch = await guild.channels.fetch(mod.logChannelId).catch(() => null);
     if (ch?.isTextBased()) {
       const e = ui.base('Automod').setTitle('Mensagem apagada pelo automod')
@@ -166,7 +173,7 @@ async function onMessage(message) {
 
   if (mod.automodEnabled) {
     const hit = checkRules(message, mod);
-    if (hit) return act(message, hit, mod.automodAction, mod);
+    if (hit) return act(message, hit, mod);
   }
 
   // IA: imagens (NSFW/gore) e texto tóxico
@@ -176,13 +183,14 @@ async function onMessage(message) {
       const r = await ai.checkImage(url);
       if (!r) continue;
       const nsfwHere = r.minors || (mod.aiNsfw && r.nsfw && !message.channel?.nsfw);
-      if (nsfwHere) return act(message, { rule: r.minors ? 'Conteúdo sexual com menores' : 'Imagem com nudez (NSFW)', detail: null }, r.minors ? 'delete_timeout' : mod.aiAction, mod);
-      if (mod.aiGore && r.gore) return act(message, { rule: 'Imagem com violência gráfica (gore)', detail: null }, mod.aiAction, mod);
+      if (r.minors) return act(message, { rule: 'Conteúdo sexual com menores', action: 'delete_timeout' }, { ...mod, automodTimeoutMin: Math.max(mod.automodTimeoutMin, 1440) });
+      if (nsfwHere) return act(message, { rule: 'Imagem com nudez (NSFW)', action: mod.nsfwAction }, mod);
+      if (mod.aiGore && r.gore) return act(message, { rule: 'Imagem com violência gráfica (gore)', action: mod.goreAction }, mod);
     }
   }
   if (mod.aiText && message.content) {
     const why = await ai.checkText(message.content);
-    if (why) return act(message, { rule: `Texto tóxico: ${why}`, detail: null }, mod.aiAction, mod);
+    if (why) return act(message, { rule: `Texto tóxico: ${why}`, action: mod.toxicAction }, mod);
   }
 }
 

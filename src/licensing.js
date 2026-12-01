@@ -112,7 +112,11 @@ function globalState() {
   }
   return g;
 }
-const saveGlobal = () => storage.saveGuildState(GLOBAL);
+// Cache curto de "o produto está ativo neste servidor?" (chamado a cada mensagem). Qualquer
+// mudança em assinaturas passa por saveGlobal, que limpa o cache na hora.
+const activeCache = new Map(); // `${produto}:${guildId}` -> { at, v }
+const ACTIVE_TTL = 15_000;
+const saveGlobal = () => { activeCache.clear(); storage.saveGuildState(GLOBAL); };
 
 function settings() {
   return globalState().settings;
@@ -342,6 +346,16 @@ function releaseServer(userId, guildId, product = 'security') {
 function isActive(guildOrId, product = 'security') {
   const guild = typeof guildOrId === 'object' ? guildOrId : null;
   const id = guild ? guild.id : guildOrId;
+  const ck = `${product}:${id}:${guild ? 1 : 0}`;
+  const hit = activeCache.get(ck);
+  if (hit && Date.now() - hit.at < ACTIVE_TTL) return hit.v;
+  const v = computeActive(guild, id, product);
+  activeCache.set(ck, { at: Date.now(), v });
+  if (activeCache.size > 5000) activeCache.clear();
+  return v;
+}
+
+function computeActive(guild, id, product) {
   if (guild && isOwnerGuild(guild)) return true;
   if (productOf(product) === 'security' && liveLic(storage.getGuildState(id).license)) return true; // licença antiga do servidor
   return Boolean(guild && coveringSubscriber(guild, product));
@@ -411,6 +425,7 @@ function nextLicense(cur, { plan, days, byId, code = null }) {
 }
 
 function applyDays(guildId, opts) {
+  activeCache.clear();
   const st = storage.getGuildState(guildId);
   st.license = nextLicense(st.license, opts);
   storage.saveGuildState(guildId);
@@ -523,6 +538,7 @@ function endLicense(lic, byId) {
 
 /** Encerra agora a licença antiga de um servidor. */
 function cancel(guildId, byId) {
+  activeCache.clear();
   const st = storage.getGuildState(guildId);
   if (!st.license) return null;
   endLicense(st.license, byId);
@@ -667,6 +683,7 @@ function recoverLicensesFromKeys() {
 }
 
 module.exports = {
+  clearActiveCache: () => activeCache.clear(),
   PLANS,
   recoverLicensesFromKeys,
   PRODUCTS,

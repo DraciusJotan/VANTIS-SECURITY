@@ -2,64 +2,79 @@
 
 /**
  * Configuração do VANTIS Mod por servidor (fica em state.mod). Tudo é alterado pelo Hub.
- * Listas (palavras, cargos, canais, domínios) são arrays; limites são números; o resto é ligado/desligado.
+ *
+ * Regra de ouro: o Mod chega DESLIGADO. Nenhum filtro, punição automática ou log age
+ * até um administrador ligar no Hub (um por um, ou com um pacote pronto que ele escolher).
  */
+const MOD_VERSION = 2; // configs mais antigas (que vinham ligadas por padrão) voltam para o padrão desligado
+
 const MOD_DEFAULTS = {
-  enabled: true,
+  enabled: true, // chave geral: pausa tudo de uma vez (os módulos abaixo começam desligados)
 
   // Moderação (comandos e casos)
-  modLogChannelId: null, // onde cada caso (ban, warn...) é registrado
-  dmOnAction: true, // avisa o membro por DM quando é punido
-  warnExpireDays: 30, // warns mais velhos que isso não contam para punição automática (0 = nunca expiram)
-  warnTimeoutAt: 3, // ao chegar em N warns: castigo (0 = desligado)
+  modLogChannelId: null,
+  dmOnAction: false,
+  warnExpireDays: 30,
+  warnTimeoutAt: 0, // punição automática por acúmulo de warns: tudo desligado (0)
   warnTimeoutMin: 60,
-  warnKickAt: 5, // ao chegar em N warns: expulsão (0 = desligado)
-  warnBanAt: 7, // ao chegar em N warns: banimento (0 = desligado)
+  warnKickAt: 0,
+  warnBanAt: 0,
 
-  // Automod
-  automodEnabled: true,
-  automodAction: 'delete_warn', // delete | delete_warn | delete_timeout
-  automodTimeoutMin: 10,
-  amBadWords: true,
-  amBadWordsPreset: true, // lista pronta de palavrões e ofensas comuns (PT/EN)
+  // Automod: cada filtro tem a sua punição
+  automodEnabled: false,
+  automodNotice: true, // aviso rápido no canal quando uma mensagem é apagada
+  automodTimeoutMin: 10, // duração do castigo quando a punição escolhida é "castigar"
+  amBadWords: false,
+  amBadWordsPreset: false,
   badWords: [],
-  amLinks: false, // bloquear links que não estejam na lista de permitidos
+  badWordsAction: 'delete',
+  amInvites: false,
+  invitesAction: 'delete',
+  amLinks: false,
   linkWhitelist: ['youtube.com', 'youtu.be', 'tenor.com', 'giphy.com', 'discord.com', 'twitch.tv'],
-  amInvites: true,
-  amCaps: true,
-  capsPercent: 70,
-  capsMin: 12,
-  amEmoji: true,
-  emojiMax: 10,
-  amMentions: true,
+  linksAction: 'delete',
+  amMentions: false,
   mentionMax: 5,
-  amNewlines: true,
+  mentionsAction: 'delete',
+  amCaps: false,
+  capsPercent: 80,
+  capsMin: 15,
+  capsAction: 'delete',
+  amEmoji: false,
+  emojiMax: 12,
+  emojiAction: 'delete',
+  amNewlines: false,
   newlineMax: 15,
-  amZalgo: true,
-  amFlood: true,
-  floodMessages: 6,
+  newlinesAction: 'delete',
+  amZalgo: false,
+  zalgoAction: 'delete',
+  amFlood: false,
+  floodMessages: 8,
   floodWindowSec: 6,
+  floodAction: 'delete',
   amExemptRoleIds: [],
   amExemptChannelIds: [],
 
-  // IA (OpenAI Moderation): imagens e texto
-  aiNsfw: true, // nudez e conteúdo sexual em imagens
-  aiGore: true, // violência gráfica / gore em imagens
-  aiText: false, // texto tóxico (ódio, assédio, ameaças)
-  aiAction: 'delete_warn', // delete | delete_warn | delete_timeout
+  // IA (OpenAI Moderation)
+  aiNsfw: false,
+  nsfwAction: 'delete',
+  aiGore: false,
+  goreAction: 'delete',
+  aiText: false,
+  toxicAction: 'delete',
 
-  // Logs do servidor
+  // Logs
   logChannelId: null,
-  logMessages: true, // mensagens apagadas e editadas
-  logMembers: true, // entradas, saídas, banimentos
-  logRoles: true, // cargos e apelidos
-  logVoice: false, // entrar/sair/trocar de canal de voz
+  logMessages: false,
+  logMembers: false,
+  logRoles: false,
+  logVoice: false,
 
   // Entrada de membros
   verifyEnabled: false,
   verifyChannelId: null,
   verifyRoleId: null,
-  minAccountAgeDays: 0, // contas mais novas que isso são expulsas na entrada (anti-alt; 0 = desligado)
+  minAccountAgeDays: 0,
   autoRoleIds: [],
   welcomeEnabled: false,
   welcomeChannelId: null,
@@ -70,101 +85,175 @@ const MOD_DEFAULTS = {
 };
 
 const ACTIONS = [
-  { name: 'Só apagar', value: 'delete' },
+  { name: 'Só apagar a mensagem', value: 'delete' },
   { name: 'Apagar e dar warn', value: 'delete_warn' },
   { name: 'Apagar e castigar', value: 'delete_timeout' },
+  { name: 'Apagar e expulsar', value: 'delete_kick' },
+  { name: 'Apagar e banir', value: 'delete_ban' },
 ];
 
+// Dependências: a opção só fica disponível quando a outra estiver como indicado.
+//   { key }            a outra está ligada / preenchida
+//   { key, gt: 0 }     a outra é maior que 0
+//   { key, is: [...] } a outra tem um destes valores
+//   { any: [...] }     qualquer uma destas está ligada
+const on = (key) => ({ key });
+const act = (key, toggle, label) => ({ key, type: 'choice', choices: ACTIONS, label, help: 'O que acontece com quem quebrar esta regra.', dependsOn: on(toggle) });
+
 /**
- * Opções do Hub, por área. Cada item vira um campo e aponta para uma chave de MOD_DEFAULTS.
+ * Opções do Hub, por área. Cada item vira um campo. `help` explica em uma frase o que a opção faz.
  * Tipos: bool, int, choice, channel, role, roles, channels, words, domains, text.
  */
 const MOD_SPEC = {
   moderacao: {
     title: 'Moderação',
-    description: 'Casos, avisos por DM e punição automática por acúmulo de warns',
+    description: 'Registro dos casos (ban, kick, castigo, warn) e punições automáticas por acúmulo de warns.',
+    guide: 'Escolha um canal privado da staff para os casos. A punição automática por warns começa desligada: ligue só se quiser que o bot castigue, expulse ou bane sozinho quem juntar warns.',
     options: [
-      { key: 'modLogChannelId', type: 'channel', label: 'Canal dos casos de moderação', help: 'Cada ban, kick, castigo e warn vira um caso registrado aqui.' },
-      { key: 'dmOnAction', type: 'bool', label: 'Avisar o membro por DM', help: 'Quem for punido recebe uma DM com o motivo.' },
-      { key: 'warnExpireDays', type: 'int', min: 0, max: 365, label: 'Warns expiram depois de (dias, 0 = nunca)', help: 'Warns mais antigos que isso não contam para a punição automática.' },
-      { key: 'warnTimeoutAt', type: 'int', min: 0, max: 50, label: 'Castigar ao chegar em (warns, 0 = não)', help: 'Quantos warns ativos levam a um castigo automático.' },
-      { key: 'warnTimeoutMin', type: 'int', min: 1, max: 40320, label: 'Duração desse castigo (min)', help: 'Quanto tempo dura o castigo automático por warns.' },
-      { key: 'warnKickAt', type: 'int', min: 0, max: 50, label: 'Expulsar ao chegar em (warns, 0 = não)', help: 'Quantos warns ativos levam à expulsão automática.' },
-      { key: 'warnBanAt', type: 'int', min: 0, max: 50, label: 'Banir ao chegar em (warns, 0 = não)', help: 'Quantos warns ativos levam ao banimento automático.' },
+      { key: 'modLogChannelId', type: 'channel', label: 'Canal dos casos', help: 'Cada ban, kick, castigo e warn vira um caso numerado e é registrado aqui.' },
+      { key: 'dmOnAction', type: 'bool', label: 'Avisar o membro por DM', help: 'Quem for punido recebe uma mensagem privada com o motivo.' },
+      { key: 'warnExpireDays', type: 'int', min: 0, max: 365, label: 'Validade do warn (dias)', help: 'Warns mais velhos que isso deixam de contar. Use 0 para nunca expirar.' },
+      { key: 'warnTimeoutAt', type: 'int', min: 0, max: 50, label: 'Castigar automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam a um castigo automático. 0 = desligado.' },
+      { key: 'warnTimeoutMin', type: 'int', min: 1, max: 40320, label: 'Duração desse castigo (minutos)', help: 'Quanto tempo dura o castigo automático por warns.', dependsOn: { key: 'warnTimeoutAt', gt: 0 } },
+      { key: 'warnKickAt', type: 'int', min: 0, max: 50, label: 'Expulsar automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam à expulsão automática. 0 = desligado.' },
+      { key: 'warnBanAt', type: 'int', min: 0, max: 50, label: 'Banir automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam ao banimento automático. 0 = desligado.' },
     ],
   },
   automod: {
     title: 'Automod',
-    description: 'Filtros de mensagens: palavras, links, convites, caps, emojis, menções e flood',
+    description: 'Filtros que apagam mensagens problemáticas na hora. Cada filtro tem a sua própria punição.',
+    guide: 'Ligue o Automod e depois só os filtros que fazem sentido para o seu servidor. Comece com "Só apagar a mensagem" e endureça depois. Risadas e reações curtas (kkkk, hahaha, emojis) nunca contam como CAPS.',
     options: [
-      { key: 'automodEnabled', type: 'bool', label: 'Automod ligado', help: 'Liga ou desliga todos os filtros de mensagens abaixo.' },
-      { key: 'automodAction', type: 'choice', choices: ACTIONS, label: 'O que fazer com a mensagem', help: 'Ação quando um filtro pega uma mensagem.' },
-      { key: 'automodTimeoutMin', type: 'int', min: 1, max: 40320, label: 'Duração do castigo (min)', help: 'Usado quando a ação é "Apagar e castigar".' },
-      { key: 'amBadWords', type: 'bool', label: 'Filtro de palavras', help: 'Apaga mensagens com palavras proibidas.' },
-      { key: 'amBadWordsPreset', type: 'bool', label: 'Usar a lista pronta de palavrões e ofensas', help: 'Uma lista comum em português e inglês, além das suas palavras.' },
-      { key: 'badWords', type: 'words', label: 'Palavras proibidas', help: 'Uma por linha. Pega a palavra mesmo com acentos, maiúsculas ou letras repetidas.' },
-      { key: 'amInvites', type: 'bool', label: 'Bloquear convites de outros servidores', help: 'Apaga links discord.gg de outros servidores.' },
-      { key: 'amLinks', type: 'bool', label: 'Bloquear links', help: 'Apaga links que não estejam na lista de sites permitidos.' },
-      { key: 'linkWhitelist', type: 'domains', label: 'Sites permitidos', help: 'Um domínio por linha, ex.: youtube.com' },
-      { key: 'amCaps', type: 'bool', label: 'Excesso de maiúsculas', help: 'Apaga mensagens quase todas em CAPS.' },
-      { key: 'capsPercent', type: 'int', min: 50, max: 100, label: 'Porcentagem de maiúsculas', help: 'Acima disso a mensagem é considerada CAPS.' },
-      { key: 'amEmoji', type: 'bool', label: 'Excesso de emojis', help: 'Apaga mensagens com emojis demais.' },
-      { key: 'emojiMax', type: 'int', min: 3, max: 100, label: 'Máximo de emojis', help: 'Emojis permitidos numa mensagem.' },
-      { key: 'amMentions', type: 'bool', label: 'Menções em massa', help: 'Apaga mensagens que marcam gente demais.' },
-      { key: 'mentionMax', type: 'int', min: 2, max: 50, label: 'Máximo de menções', help: 'Menções permitidas numa mensagem.' },
-      { key: 'amNewlines', type: 'bool', label: 'Muitas linhas (paredão)', help: 'Apaga mensagens com quebras de linha demais.' },
-      { key: 'newlineMax', type: 'int', min: 5, max: 100, label: 'Máximo de linhas', help: 'Linhas permitidas numa mensagem.' },
-      { key: 'amZalgo', type: 'bool', label: 'Texto corrompido (zalgo)', help: 'Apaga textos com caracteres empilhados que poluem o chat.' },
-      { key: 'amFlood', type: 'bool', label: 'Flood', help: 'Apaga quem manda mensagens rápido demais.' },
-      { key: 'floodMessages', type: 'int', min: 3, max: 50, label: 'Mensagens', help: 'Quantas mensagens na janela abaixo contam como flood.' },
-      { key: 'floodWindowSec', type: 'int', min: 2, max: 60, label: 'Janela do flood (s)', help: 'Em quantos segundos as mensagens são contadas.' },
-      { key: 'amExemptRoleIds', type: 'roles', label: 'Cargos ignorados', help: 'Quem tem um destes cargos não passa pelo automod. A staff (Gerenciar mensagens ou Castigar membros) já é ignorada.' },
-      { key: 'amExemptChannelIds', type: 'channels', label: 'Canais ignorados', help: 'O automod não age nestes canais.' },
+      { key: 'automodEnabled', type: 'bool', label: 'Ligar o Automod', help: 'Chave geral dos filtros abaixo. Desligada, nenhum filtro age.' },
+      { key: 'automodNotice', type: 'bool', label: 'Avisar no canal quando apagar', help: 'Mostra por 6 segundos "sua mensagem foi removida" para quem quebrou a regra.', dependsOn: on('automodEnabled') },
+      { key: 'automodTimeoutMin', type: 'int', min: 1, max: 40320, label: 'Duração do castigo (minutos)', help: 'Usada pelos filtros cuja punição é "Apagar e castigar".', dependsOn: on('automodEnabled') },
+      { key: 'amBadWords', type: 'bool', label: 'Palavras proibidas', help: 'Apaga mensagens com palavras da lista, mesmo disfarçadas (p.u.t.a, PUUUTA).', dependsOn: on('automodEnabled') },
+      { key: 'amBadWordsPreset', type: 'bool', label: 'Incluir a lista pronta de palavrões e ofensas', help: 'Uma lista comum em português e inglês, somada às suas palavras.', dependsOn: on('amBadWords') },
+      { key: 'badWords', type: 'words', label: 'Suas palavras proibidas', help: 'Uma por linha.', dependsOn: on('amBadWords') },
+      act('badWordsAction', 'amBadWords', 'Punição: palavras proibidas'),
+      { key: 'amInvites', type: 'bool', label: 'Convites de outros servidores', help: 'Apaga links discord.gg que levam para outros servidores.', dependsOn: on('automodEnabled') },
+      act('invitesAction', 'amInvites', 'Punição: convites'),
+      { key: 'amLinks', type: 'bool', label: 'Links', help: 'Apaga links de sites que não estão na lista de permitidos.', dependsOn: on('automodEnabled') },
+      { key: 'linkWhitelist', type: 'domains', label: 'Sites permitidos', help: 'Um por linha, por exemplo youtube.com.', dependsOn: on('amLinks') },
+      act('linksAction', 'amLinks', 'Punição: links'),
+      { key: 'amMentions', type: 'bool', label: 'Menções em massa', help: 'Apaga mensagens que marcam pessoas ou cargos demais.', dependsOn: on('automodEnabled') },
+      { key: 'mentionMax', type: 'int', min: 2, max: 50, label: 'Máximo de menções por mensagem', help: 'Acima disso a mensagem é apagada.', dependsOn: on('amMentions') },
+      act('mentionsAction', 'amMentions', 'Punição: menções'),
+      { key: 'amCaps', type: 'bool', label: 'Excesso de maiúsculas', help: 'Apaga textos longos quase todos em CAPS. Risadas como KKKKK são ignoradas.', dependsOn: on('automodEnabled') },
+      { key: 'capsPercent', type: 'int', min: 50, max: 100, label: 'Porcentagem de maiúsculas', help: 'A partir de quanto % de letras maiúsculas conta como CAPS.', dependsOn: on('amCaps') },
+      { key: 'capsMin', type: 'int', min: 5, max: 200, label: 'Tamanho mínimo (letras)', help: 'Mensagens menores que isso nunca contam como CAPS.', dependsOn: on('amCaps') },
+      act('capsAction', 'amCaps', 'Punição: CAPS'),
+      { key: 'amEmoji', type: 'bool', label: 'Excesso de emojis', help: 'Apaga mensagens com emojis demais.', dependsOn: on('automodEnabled') },
+      { key: 'emojiMax', type: 'int', min: 3, max: 100, label: 'Máximo de emojis por mensagem', help: 'Acima disso a mensagem é apagada.', dependsOn: on('amEmoji') },
+      act('emojiAction', 'amEmoji', 'Punição: emojis'),
+      { key: 'amNewlines', type: 'bool', label: 'Paredão de linhas', help: 'Apaga mensagens com quebras de linha demais.', dependsOn: on('automodEnabled') },
+      { key: 'newlineMax', type: 'int', min: 5, max: 100, label: 'Máximo de linhas por mensagem', help: 'Acima disso a mensagem é apagada.', dependsOn: on('amNewlines') },
+      act('newlinesAction', 'amNewlines', 'Punição: paredão'),
+      { key: 'amZalgo', type: 'bool', label: 'Texto corrompido (zalgo)', help: 'Apaga textos com caracteres empilhados que poluem o chat.', dependsOn: on('automodEnabled') },
+      act('zalgoAction', 'amZalgo', 'Punição: zalgo'),
+      { key: 'amFlood', type: 'bool', label: 'Flood', help: 'Apaga mensagens de quem manda rápido demais. A pessoa precisa passar do limite sozinha.', dependsOn: on('automodEnabled') },
+      { key: 'floodMessages', type: 'int', min: 3, max: 50, label: 'Mensagens', help: 'Quantas mensagens de uma pessoa, dentro da janela abaixo, contam como flood.', dependsOn: on('amFlood') },
+      { key: 'floodWindowSec', type: 'int', min: 2, max: 60, label: 'Janela (segundos)', help: 'Em quantos segundos as mensagens são contadas.', dependsOn: on('amFlood') },
+      act('floodAction', 'amFlood', 'Punição: flood'),
+      { key: 'amExemptRoleIds', type: 'roles', label: 'Cargos que o Automod ignora', help: 'Quem tem um destes cargos nunca é filtrado. A staff (Gerenciar mensagens ou Castigar membros) já é ignorada.', dependsOn: on('automodEnabled') },
+      { key: 'amExemptChannelIds', type: 'channels', label: 'Canais que o Automod ignora', help: 'O Automod não age nestes canais.', dependsOn: on('automodEnabled') },
     ],
   },
   ia: {
     title: 'Anti-NSFW e anti-gore',
-    description: 'Inteligência artificial que analisa imagens e texto',
+    description: 'Inteligência artificial que olha as imagens e o texto e apaga o que for impróprio.',
+    guide: 'Ligue só o que quiser. Canais marcados como +18 podem ter nudez; conteúdo sexual envolvendo menores é sempre apagado e a conta é castigada, em qualquer canal.',
     options: [
-      { key: 'aiNsfw', type: 'bool', label: 'Bloquear nudez e conteúdo sexual', help: 'Analisa as imagens enviadas. Canais marcados como +18 são ignorados.' },
+      { key: 'aiNsfw', type: 'bool', label: 'Bloquear nudez e conteúdo sexual', help: 'Analisa as imagens enviadas fora dos canais +18.' },
+      { key: 'nsfwAction', type: 'choice', choices: ACTIONS, label: 'Punição: nudez', help: 'O que acontece com quem mandar.', dependsOn: on('aiNsfw') },
       { key: 'aiGore', type: 'bool', label: 'Bloquear gore e violência gráfica', help: 'Analisa as imagens enviadas em todos os canais.' },
-      { key: 'aiText', type: 'bool', label: 'Bloquear texto tóxico', help: 'Ódio, assédio, ameaças e incentivo à automutilação.' },
-      { key: 'aiAction', type: 'choice', choices: ACTIONS, label: 'O que fazer', help: 'Ação quando a IA encontra algo.' },
+      { key: 'goreAction', type: 'choice', choices: ACTIONS, label: 'Punição: gore', help: 'O que acontece com quem mandar.', dependsOn: on('aiGore') },
+      { key: 'aiText', type: 'bool', label: 'Bloquear texto tóxico', help: 'Ódio, assédio, ameaças e incentivo à automutilação, mesmo sem palavrão.' },
+      { key: 'toxicAction', type: 'choice', choices: ACTIONS, label: 'Punição: texto tóxico', help: 'O que acontece com quem mandar.', dependsOn: on('aiText') },
     ],
   },
   logs: {
     title: 'Logs',
-    description: 'Registro do que acontece no servidor',
+    description: 'Registro do que acontece no servidor, num canal da staff.',
+    guide: 'Escolha o canal primeiro; depois ligue o que quer registrar.',
     options: [
-      { key: 'logChannelId', type: 'channel', label: 'Canal de logs', help: 'Onde os registros abaixo são publicados.' },
-      { key: 'logMessages', type: 'bool', label: 'Mensagens apagadas e editadas', help: 'Mostra o conteúdo antes e depois.' },
-      { key: 'logMembers', type: 'bool', label: 'Entradas, saídas e banimentos', help: 'Inclui a idade da conta de quem entra.' },
-      { key: 'logRoles', type: 'bool', label: 'Cargos e apelidos', help: 'Cargos dados ou tirados e trocas de apelido.' },
-      { key: 'logVoice', type: 'bool', label: 'Canais de voz', help: 'Quem entrou, saiu ou trocou de canal de voz.' },
+      { key: 'logChannelId', type: 'channel', label: 'Canal de logs', help: 'Onde os registros são publicados. Use um canal que só a staff vê.' },
+      { key: 'logMessages', type: 'bool', label: 'Mensagens apagadas e editadas', help: 'Mostra o conteúdo antes e depois.', dependsOn: on('logChannelId') },
+      { key: 'logMembers', type: 'bool', label: 'Entradas, saídas e banimentos', help: 'Inclui a idade da conta de quem entra.', dependsOn: on('logChannelId') },
+      { key: 'logRoles', type: 'bool', label: 'Cargos e apelidos', help: 'Cargos dados ou tirados e trocas de apelido.', dependsOn: on('logChannelId') },
+      { key: 'logVoice', type: 'bool', label: 'Canais de voz', help: 'Quem entrou, saiu ou trocou de canal de voz.', dependsOn: on('logChannelId') },
     ],
   },
   entrada: {
     title: 'Entrada de membros',
-    description: 'Verificação, anti-alt, cargos automáticos e boas-vindas',
+    description: 'Verificação por botão, bloqueio de contas novas, cargos automáticos e mensagens de boas-vindas e saída.',
+    guide: 'Para a verificação: crie um cargo "Verificado", deixe os canais visíveis só para ele, escolha o canal e o cargo aqui e clique em "Publicar mensagem de verificação".',
     options: [
       { key: 'verifyEnabled', type: 'bool', label: 'Verificação por botão', help: 'Novos membros clicam em "Verificar" para ganhar o cargo abaixo.' },
-      { key: 'verifyChannelId', type: 'channel', label: 'Canal da verificação', help: 'Onde fica a mensagem com o botão.' },
-      { key: 'verifyRoleId', type: 'role', label: 'Cargo de verificado', help: 'Cargo dado ao clicar em Verificar. Tire a permissão de ver os canais do @everyone para quem não tem ele.' },
-      { key: 'minAccountAgeDays', type: 'int', min: 0, max: 365, label: 'Idade mínima da conta (dias, 0 = não)', help: 'Contas mais novas são expulsas ao entrar (contas fake e alts).' },
+      { key: 'verifyChannelId', type: 'channel', label: 'Canal da verificação', help: 'Onde fica a mensagem com o botão.', dependsOn: on('verifyEnabled') },
+      { key: 'verifyRoleId', type: 'role', label: 'Cargo de verificado', help: 'Cargo dado ao clicar em Verificar.', dependsOn: on('verifyEnabled') },
+      { key: 'minAccountAgeDays', type: 'int', min: 0, max: 365, label: 'Idade mínima da conta (dias)', help: 'Contas mais novas são expulsas ao entrar (contas fake e alts). 0 = desligado.' },
       { key: 'autoRoleIds', type: 'roles', label: 'Cargos automáticos', help: 'Dados a todo membro que entra.' },
-      { key: 'welcomeEnabled', type: 'bool', label: 'Mensagem de boas-vindas', help: 'Use {user}, {username}, {server} e {count}.' },
-      { key: 'welcomeChannelId', type: 'channel', label: 'Canal de boas-vindas', help: 'Onde a mensagem de boas-vindas aparece.' },
-      { key: 'welcomeMessage', type: 'text', max: 500, label: 'Texto de boas-vindas', help: '{user} marca a pessoa; {count} é o número de membros.' },
+      { key: 'welcomeEnabled', type: 'bool', label: 'Mensagem de boas-vindas', help: 'Manda uma mensagem quando alguém entra.' },
+      { key: 'welcomeChannelId', type: 'channel', label: 'Canal de boas-vindas', help: 'Onde a mensagem aparece.', dependsOn: on('welcomeEnabled') },
+      { key: 'welcomeMessage', type: 'text', max: 500, label: 'Texto de boas-vindas', help: '{user} marca a pessoa, {username} é o nome, {server} o servidor e {count} o número de membros.', dependsOn: on('welcomeEnabled') },
       { key: 'leaveEnabled', type: 'bool', label: 'Mensagem de saída', help: 'Avisa quando alguém sai.' },
-      { key: 'leaveChannelId', type: 'channel', label: 'Canal de saída', help: 'Onde a mensagem de saída aparece.' },
-      { key: 'leaveMessage', type: 'text', max: 500, label: 'Texto de saída', help: 'Use {username} e {server}.' },
+      { key: 'leaveChannelId', type: 'channel', label: 'Canal de saída', help: 'Onde o aviso aparece.', dependsOn: on('leaveEnabled') },
+      { key: 'leaveMessage', type: 'text', max: 500, label: 'Texto de saída', help: 'Use {username} e {server}.', dependsOn: on('leaveEnabled') },
     ],
   },
 };
 
+/** Pacotes prontos: só aplicados quando o administrador escolhe um no Hub. */
+const PRESETS = {
+  leve: {
+    label: 'Leve',
+    text: 'Só apaga convites e palavrões da lista pronta. Ninguém é punido.',
+    values: { automodEnabled: true, amInvites: true, invitesAction: 'delete', amBadWords: true, amBadWordsPreset: true, badWordsAction: 'delete', amMentions: true, mentionMax: 8, mentionsAction: 'delete' },
+  },
+  equilibrado: {
+    label: 'Equilibrado',
+    text: 'Leve + flood, CAPS e zalgo, com warn para convites e menções em massa. Castiga quem juntar 3 warns.',
+    values: {
+      automodEnabled: true, amInvites: true, invitesAction: 'delete_warn', amBadWords: true, amBadWordsPreset: true, badWordsAction: 'delete',
+      amMentions: true, mentionMax: 6, mentionsAction: 'delete_warn', amFlood: true, floodMessages: 8, floodWindowSec: 6, floodAction: 'delete',
+      amCaps: true, capsPercent: 80, capsMin: 20, capsAction: 'delete', amZalgo: true, zalgoAction: 'delete',
+      warnTimeoutAt: 3, warnTimeoutMin: 30, dmOnAction: true,
+    },
+  },
+  rigido: {
+    label: 'Rígido',
+    text: 'Todos os filtros com warn, castigo com 3 warns e expulsão com 5. Para servidores grandes e abertos.',
+    values: {
+      automodEnabled: true, amInvites: true, invitesAction: 'delete_warn', amBadWords: true, amBadWordsPreset: true, badWordsAction: 'delete_warn',
+      amMentions: true, mentionMax: 5, mentionsAction: 'delete_timeout', amFlood: true, floodMessages: 6, floodWindowSec: 6, floodAction: 'delete_warn',
+      amCaps: true, capsPercent: 75, capsMin: 15, capsAction: 'delete', amEmoji: true, emojiMax: 12, emojiAction: 'delete', amNewlines: true, newlineMax: 15,
+      newlinesAction: 'delete', amZalgo: true, zalgoAction: 'delete_warn', warnTimeoutAt: 3, warnTimeoutMin: 60, warnKickAt: 5, dmOnAction: true,
+    },
+  },
+};
+
+const ALL_SPECS = () => Object.values(MOD_SPEC).flatMap((g) => g.options);
+
+const merged = new WeakSet(); // configs já completadas com os padrões (evita refazer a cada mensagem)
+
 function getMod(state) {
-  state.mod = { ...MOD_DEFAULTS, ...(state.mod || {}) };
+  if (state.mod && merged.has(state.mod)) return state.mod;
+  // Versões antigas vinham com quase tudo ligado: volta tudo para o padrão desligado, uma vez.
+  if (state.mod && (state.mod.v || 0) < MOD_VERSION) state.mod = { v: MOD_VERSION };
+  state.mod = { ...MOD_DEFAULTS, ...(state.mod || {}), v: MOD_VERSION };
+  merged.add(state.mod);
   return state.mod;
+}
+
+/** A opção está disponível (as opções de que ela depende estão ligadas)? */
+function depOk(dep, mod) {
+  if (!dep) return true;
+  if (dep.any) return dep.any.some((k) => Boolean(mod[k]));
+  const v = mod[dep.key];
+  if (dep.gt !== undefined) return Number(v) > dep.gt;
+  if (dep.is) return dep.is.includes(v);
+  return Array.isArray(v) ? v.length > 0 : Boolean(v);
 }
 
 const SNOW = /^\d{17,20}$/;
@@ -173,7 +262,7 @@ const DOMAIN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i;
 /** Valida e aplica uma alteração vinda do Hub. Devolve as chaves alteradas. */
 function updateMod(state, partial) {
   const mod = getMod(state);
-  const specs = Object.values(MOD_SPEC).flatMap((g) => g.options);
+  const specs = ALL_SPECS();
   const changed = [];
   for (const [key, raw] of Object.entries(partial || {})) {
     const spec = specs.find((s) => s.key === key);
@@ -202,7 +291,15 @@ function updateMod(state, partial) {
     }
     if (JSON.stringify(mod[key]) !== JSON.stringify(v)) { mod[key] = v; changed.push(key); }
   }
+  if (changed.length) mod.configured = true;
   return changed;
 }
 
-module.exports = { MOD_DEFAULTS, MOD_SPEC, ACTIONS, getMod, updateMod };
+/** Aplica um pacote pronto por cima da configuração atual. */
+function applyPreset(state, name) {
+  const preset = PRESETS[name];
+  if (!preset) throw new Error('Pacote desconhecido.');
+  return updateMod(state, preset.values);
+}
+
+module.exports = { MOD_VERSION, MOD_DEFAULTS, MOD_SPEC, ACTIONS, PRESETS, getMod, updateMod, applyPreset, depOk };

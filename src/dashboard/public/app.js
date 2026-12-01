@@ -98,6 +98,120 @@
 
   function mount(...nodes) {
     root.replaceChildren(...nodes.flat().filter(Boolean));
+    afterMount(root);
+  }
+
+  // ---------------------------------------------------------------- movimento
+  // Tudo respeita "reduzir movimento" do sistema: sem animação, o estado final aparece direto.
+  const motionOK = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /** Conta um número de 0 até o valor (ease-out). */
+  function countUp(node, to, { suffix = '', prefix = '', dur = 900, delay = 0 } = {}) {
+    if (!motionOK() || !to) { node.textContent = `${prefix}${to}${suffix}`; return; }
+    node.textContent = `${prefix}0${suffix}`;
+    const run = (start) => {
+      const step = (now) => {
+        const t = Math.min(1, (now - start) / dur);
+        node.textContent = `${prefix}${Math.round(to * (1 - Math.pow(1 - t, 3)))}${suffix}`;
+        if (t < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    setTimeout(() => requestAnimationFrame(run), delay);
+  }
+
+  /** Revela elementos uma vez, quando entram na tela, em cascata. */
+  const revealIO = 'IntersectionObserver' in window
+    ? new IntersectionObserver((entries, obs) => {
+        for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); obs.unobserve(e.target); }
+      }, { rootMargin: '0px 0px -6% 0px' })
+    : null;
+  const REVEAL = 'main .summary, main .stats, main .act-card, main .signal-card, main .practice-card, main .module, main .set-card, main .inc-list > *, main .sess-list > *, main .hero, main .module-area > h2, main .picker-head';
+
+  function afterMount(scope) {
+    if (!motionOK()) return;
+    if (S.skipReveal) { S.skipReveal = false; return; }
+    // números com data-count contam do zero
+    scope.querySelectorAll('[data-count]').forEach((n, i) => {
+      countUp(n, Number(n.dataset.count), { suffix: n.dataset.suffix || '', prefix: n.dataset.prefix || '', delay: 120 + i * 60 });
+    });
+    // cascata de entrada (por grupo de irmãos, até 8 passos)
+    if (revealIO) {
+      const seen = new Map();
+      scope.querySelectorAll(REVEAL).forEach((node) => {
+        const parent = node.parentElement;
+        const i = seen.get(parent) || 0;
+        seen.set(parent, i + 1);
+        node.classList.add('reveal');
+        node.style.setProperty('--d', `${Math.min(i, 8) * 55}ms`);
+        revealIO.observe(node);
+      });
+    }
+  }
+
+  /** Campo de "rede" com uma varredura de radar que acende os nós ao passar. */
+  function radarField(cls = 'radar') {
+    const canvas = el('canvas', { class: cls, 'aria-hidden': 'true' });
+    const ctx = canvas.getContext('2d');
+    let W = 0; let H = 0; let nodes = []; let edges = []; let raf = 0; let sweep = 0.15; let last = 0;
+    let seed = 20261130;
+    const rnd = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+    function build() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = canvas.clientWidth; H = canvas.clientHeight;
+      if (!W || !H) return;
+      canvas.width = W * dpr; canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      seed = 20261130;
+      const n = Math.max(22, Math.min(70, Math.round((W * H) / 12000)));
+      nodes = Array.from({ length: n }, () => ({ x: rnd() * W, y: rnd() * H, p: rnd() * 6.28 }));
+      edges = [];
+      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+        const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
+        if (d < 150) edges.push([i, j, d]);
+      }
+    }
+    function draw(sx, t = 0) {
+      ctx.clearRect(0, 0, W, H);
+      const band = 160;
+      const glow = (x) => (sx < 0 ? 0 : Math.max(0, 1 - Math.abs(x - sx) / band));
+      for (const [i, j, d] of edges) {
+        const a = nodes[i]; const b = nodes[j];
+        const g = Math.max(glow(a.x), glow(b.x));
+        ctx.strokeStyle = `rgba(${g > 0.02 ? '232,64,74' : '150,110,108'}, ${(1 - d / 150) * 0.12 + g * 0.5})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+      for (const nd of nodes) {
+        const g = glow(nd.x);
+        const twinkle = 0.35 + 0.25 * Math.sin(t / 900 + nd.p);
+        ctx.beginPath(); ctx.arc(nd.x, nd.y, g > 0.3 ? 2.6 : 1.7, 0, 7);
+        ctx.fillStyle = g > 0.1 ? `rgba(255,138,145,${0.5 + g * 0.5})` : `rgba(160,120,118,${twinkle})`;
+        ctx.fill();
+      }
+      if (sx >= 0) {
+        const grad = ctx.createLinearGradient(sx - band, 0, sx + band, 0);
+        grad.addColorStop(0, 'rgba(232,64,74,0)');
+        grad.addColorStop(0.5, 'rgba(232,64,74,0.10)');
+        grad.addColorStop(1, 'rgba(232,64,74,0)');
+        ctx.fillStyle = grad; ctx.fillRect(sx - band, 0, band * 2, H);
+        ctx.strokeStyle = 'rgba(255,138,145,0.35)';
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, H); ctx.stroke();
+      }
+    }
+    function frame(t) {
+      if (!document.contains(canvas)) { cancelAnimationFrame(raf); return; }
+      if (document.hidden) { raf = requestAnimationFrame(frame); return; }
+      if (!W) build();
+      const dt = last ? Math.min(t - last, 60) : 16; last = t;
+      sweep = (sweep + dt * 0.00012) % 1.6; // 0..1 varre, 1..1.6 pausa
+      draw(sweep <= 1 ? sweep * W : -999, t);
+      raf = requestAnimationFrame(frame);
+    }
+    const onResize = () => { if (!document.contains(canvas)) { window.removeEventListener('resize', onResize); return; } W = 0; };
+    window.addEventListener('resize', onResize);
+    requestAnimationFrame(() => { build(); if (motionOK()) raf = requestAnimationFrame(frame); else draw(W * 0.62); });
+    return canvas;
   }
 
   const LOGO = () => el('img', { class: 'brand-mark', src: '/vantis.webp', alt: '', 'aria-hidden': 'true' });
@@ -375,7 +489,11 @@
       el('span', {}, 'beyond the invisible network.'));
   }
 
-  const loading = (text) => el('main', { class: 'page' }, el('div', { class: 'loading' }, el('div', {}, el('div', { class: 'spinner' }), el('p', {}, text))));
+  const loading = (text) => el('main', { class: 'page skeleton-page', 'aria-busy': 'true' },
+    el('p', { class: 'sr-only', role: 'status' }, text),
+    el('div', { class: 'sk sk-title' }), el('div', { class: 'sk sk-line' }),
+    el('div', { class: 'sk-grid' }, el('div', { class: 'sk sk-card' }), el('div', { class: 'sk sk-card' }), el('div', { class: 'sk sk-card' })),
+    el('div', { class: 'sk sk-block' }));
 
   // ---------------------------------------------------------------- entrada
   function viewGate() {
@@ -410,7 +528,7 @@
         el('div', {}, el('b', {}, title), el('p', {}, text)))));
 
     return el('main', { class: 'gate gate-v2' },
-      networkBackdrop(),
+      radarField('radar gate-radar'),
       el('section', { class: 'gate-story' },
         el('a', { class: 'gate-mark', href: '/loja', 'aria-label': 'VANTIS SECURITY' }, LOGO(), el('span', {}, 'VANTIS'), el('small', {}, 'Security')),
         el('h1', { class: 'gate-title' }, 'Seu servidor do Discord, vigiado a cada segundo.'),
@@ -441,12 +559,17 @@
   // ---------------------------------------------------------------- servidores
   function viewPicker() {
     const { guilds, inviteUrl } = S.me;
-    const cards = guilds.map((g) =>
-      el('button', { class: 'practice-card', type: 'button', onclick: () => (location.hash = `#/g/${g.id}/overview`) },
+    const cards = guilds.map((g) => {
+      const status = g.lockdown ? 'alert' : g.license?.active ? 'ok' : 'off';
+      return el('button', { class: `practice-card server-card st-${status}`, type: 'button', onclick: () => (location.hash = `#/g/${g.id}/overview`) },
+        el('span', { class: 'server-glow', 'aria-hidden': 'true' }),
         el('div', { class: 'card-top' }, guildIco(g),
-          el('div', {}, el('h2', {}, g.name), el('p', {}, `${g.memberCount ?? '?'} membros`))),
-        el('p', {}, g.lockdown ? el('span', { class: 'sig alert' }, 'Modo de emergência ativo') : null, ' ', licenseBadge(g.license)),
-        el('span', { class: 'go' }, 'Abrir painel')));
+          el('div', { class: 'server-id' }, el('h2', {}, g.name), el('p', {}, `${g.memberCount ?? '?'} membros`))),
+        el('div', { class: 'server-status' },
+          el('span', { class: `dot ${status}`, 'aria-hidden': 'true' }),
+          g.lockdown ? el('span', { class: 'sig alert' }, 'Modo de emergência ativo') : licenseBadge(g.license)),
+        el('span', { class: 'go' }, 'Abrir painel', icon('right', 'ico tiny')));
+    });
     cards.push(el('a', { class: 'practice-card add', href: inviteUrl, target: '_blank', rel: 'noopener' },
       el('h2', {}, '+ Adicionar a outro servidor'),
       el('p', {}, 'Convide o bot para mais um servidor. Ele aparece aqui assim que entrar.'),
@@ -492,6 +615,7 @@
       : el('p', { class: 'sum-quiet' }, 'Nenhum alerta grave nos seus servidores nos últimos 7 dias.');
 
     const box = el('section', { class: 'summary', 'aria-label': 'Resumo da sua conta' },
+      radarField('radar sum-radar'),
       el('div', { class: 'sum-id' },
         avatarImg(u, 'sum-avatar'),
         el('div', {}, el('h1', {}, `Olá, ${first}`), el('p', {}, `@${u.username}`)),
@@ -499,7 +623,7 @@
       el('div', { class: 'sum-metrics' },
         el('div', { class: 'sum-metric' }, el('span', { class: 'sum-k' }, 'Plano'), el('b', {}, planValue), el('small', {}, planSub)),
         slots,
-        el('div', { class: 'sum-metric' }, el('span', { class: 'sum-k' }, 'Servidores protegidos'), el('b', {}, `${protectedCount} de ${guilds.length}`), el('small', {}, guilds.length ? 'em que o bot está e você é admin' : 'Convide o bot para começar'))),
+        el('div', { class: 'sum-metric' }, el('span', { class: 'sum-k' }, 'Servidores protegidos'), el('b', { 'data-count': protectedCount, 'data-suffix': ` de ${guilds.length}` }, `${protectedCount} de ${guilds.length}`), el('small', {}, guilds.length ? 'em que o bot está e você é admin' : 'Convide o bot para começar'))),
       el('div', { class: 'sum-feed' }, el('h2', {}, 'Alertas da semana'), alertList));
     // largura da barra de vagas sem estilo inline (CSP): aplicada depois de montar
     requestAnimationFrame(() => box.querySelectorAll('.meter-fill').forEach((f) => { f.style.width = `${f.dataset.pct}%`; }));
@@ -565,11 +689,13 @@
     svg.setAttribute('class', 'ring'); svg.setAttribute('viewBox', '0 0 120 120'); svg.setAttribute('aria-hidden', 'true');
     const C = 2 * Math.PI * 52;
     const mk = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text) n.textContent = text; return n; };
-    svg.append(
-      mk('circle', { class: 'ring-track', cx: 60, cy: 60, r: 52 }),
-      mk('circle', { class: 'ring-fill', cx: 60, cy: 60, r: 52, 'stroke-dasharray': C.toFixed(1), 'stroke-dashoffset': (C * (1 - done / total)).toFixed(1) }),
-      mk('text', { class: 'ring-pct', x: 60, y: 66 }, `${Math.round((done / total) * 100)}%`),
-      mk('text', { class: 'ring-sub', x: 60, y: 84 }, 'pronto'));
+    const pct = Math.round((done / total) * 100);
+    const target = (C * (1 - done / total)).toFixed(1);
+    const fill = mk('circle', { class: 'ring-fill', cx: 60, cy: 60, r: 52, 'stroke-dasharray': C.toFixed(1) });
+    fill.style.strokeDashoffset = motionOK() ? C.toFixed(1) : target;
+    const label = mk('text', { class: 'ring-pct', x: 60, y: 66 }, `${pct}%`);
+    svg.append(mk('circle', { class: 'ring-track', cx: 60, cy: 60, r: 52 }), fill, label, mk('text', { class: 'ring-sub', x: 60, y: 84 }, 'pronto'));
+    if (motionOK()) setTimeout(() => { fill.style.strokeDashoffset = target; countUp(label, pct, { suffix: '%', dur: 1100 }); }, 300);
     return svg;
   }
 
@@ -605,7 +731,7 @@
     }
 
     const hero = el('section', { class: `hero ${state}${l ? ' alert' : ''}` },
-      networkBackdrop(),
+      radarField('radar hero-radar'),
       el('div', { class: 'hero-grad', 'aria-hidden': 'true' }),
       el('div', { class: 'hero-inner' },
         el('div', { class: 'hero-copy' },
@@ -618,10 +744,10 @@
         el('div', { class: 'hero-ring' }, ring(done, checks.length), el('p', { class: 'hero-ring-sub' }, `${done} de ${checks.length} itens configurados`))));
 
     const stats = el('div', { class: 'stats' },
-      el('div', { class: 'stat' }, el('b', {}, d.backups.length), el('span', {}, d.backups[0] ? `backups · último ${ago(d.backups[0].createdAt)}` : 'backups · nenhum ainda')),
-      el('div', { class: `stat${crit ? ' alert' : ''}` }, el('b', {}, inc24.length), el('span', {}, crit ? `incidentes em 24h · ${crit} crítico(s)` : 'incidentes em 24h')),
-      el('a', { class: 'stat link', href: `#/g/${d.guild.id}/modules` }, el('b', {}, `${modulesOn(d.config)}/${MODULE_COUNT}`), el('span', {}, 'módulos ligados')),
-      el('div', { class: 'stat' }, el('b', {}, d.guild.memberCount ?? '—'), el('span', {}, 'membros no servidor')));
+      el('div', { class: 'stat' }, el('b', { 'data-count': d.backups.length }, d.backups.length), el('span', {}, d.backups[0] ? `backups · último ${ago(d.backups[0].createdAt)}` : 'backups · nenhum ainda')),
+      el('div', { class: `stat${crit ? ' alert' : ''}` }, el('b', { 'data-count': inc24.length }, inc24.length), el('span', {}, crit ? `incidentes em 24h · ${crit} crítico(s)` : 'incidentes em 24h')),
+      el('a', { class: 'stat link', href: `#/g/${d.guild.id}/modules` }, el('b', { 'data-count': modulesOn(d.config), 'data-suffix': `/${MODULE_COUNT}` }, `${modulesOn(d.config)}/${MODULE_COUNT}`), el('span', {}, 'módulos ligados')),
+      el('div', { class: 'stat' }, d.guild.memberCount ? el('b', { 'data-count': d.guild.memberCount }, d.guild.memberCount) : el('b', {}, '—'), el('span', {}, 'membros no servidor')));
 
     const pending = checks.filter(([ok]) => !ok);
     const signal = pending.length
@@ -693,7 +819,7 @@
             el('input', { type: 'checkbox', checked: on, 'aria-label': `${m.name}: ${on ? 'ligado' : 'desligado'}`, onchange: (e) => toggleModule(m, e.target.checked, e.target) }),
             el('span', {}))
         : null;
-      return el('article', { class: `module${live ? ' live' : ''}${m.master ? ' master' : ''}` },
+      return el('article', { class: `module${live ? ' live' : ''}${m.master ? ' master' : ''}${S.justToggled === m.key ? (on ? ' just-on' : ' just-off') : ''}` },
         el('div', { class: 'module-head' },
           el('span', { class: 'module-ico' }, icon(m.icon)),
           sw),
@@ -722,7 +848,10 @@
       const r = await api('PATCH', `/api/guilds/${S.guildId}/config`, { [m.key]: value });
       S.data.config = r.config;
       toast(`${m.name}: ${on ? 'ligado' : 'desligado'}.`);
+      S.justToggled = m.key;
+      S.skipReveal = true; // não refaz a cascata de entrada só por ligar um módulo
       renderGuild();
+      S.justToggled = null;
     } catch (e) {
       toast(e.message, 'error');
       if (ctl) { ctl.disabled = false; if (ctl.type === 'checkbox') ctl.checked = !on; }
@@ -752,7 +881,9 @@
         const h = ((r[k] || 0) / max) * (base - top);
         if (!h) continue;
         y -= h;
-        g.append(mk('rect', { class: `act-${k}`, x, y, width: bw, height: Math.max(h - 1, 1), rx: 3 }));
+        const seg = mk('rect', { class: `act-${k} act-seg`, x, y, width: bw, height: Math.max(h - 1, 1), rx: 3 });
+        seg.style.setProperty('--i', String(i));
+        g.append(seg);
       }
       if (i % 2 === (rows.length - 1) % 2) g.append(mk('text', { class: 'act-day', x: x + bw / 2, y: H - 6 }, `${dd}/${mm}`));
       svg.append(g);

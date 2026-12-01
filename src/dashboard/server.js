@@ -708,7 +708,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         ...k,
         redeemedGuildName: k.redeemedGuild ? client.guilds.cache.get(k.redeemedGuild)?.name || null : null,
       }));
-      return json(res, 200, { guilds, keys, freeStats: licensing.freeKeyStats(), settings: licensing.settings(), plans: licensing.PLANS, orders: store.allOrders(100), storeEnabled: store.enabled(),
+      return json(res, 200, { guilds, keys, freeStats: licensing.freeKeyStats(), settings: licensing.settings(), plans: licensing.PLANS, orders: store.allOrders(200), sales: store.salesStats(), storeEnabled: store.enabled(),
         subscribers: await Promise.all([...licensing.subscribers('security'), ...licensing.subscribers('mod')].slice(0, 400).map(async (sub) => ({ ...sub, username: (await client.users.fetch(sub.userId).catch(() => null))?.username || null }))) });
     }
 

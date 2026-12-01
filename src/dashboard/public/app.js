@@ -307,7 +307,8 @@
       S.me.isOwner
         ? el('nav', { class: 'hub-group owner', 'aria-label': 'Somente para o dono' },
             el('p', { class: 'hub-title' }, icon('lock', 'ico tiny'), el('span', { class: 'hub-label' }, 'Somente dono')),
-            item('pay', '#/pagamento', 'Pagamento', 'pay'))
+            item('pay', '#/pagamento', 'Pagamento', 'pay'),
+            S.ownerView ? el('div', { class: 'hub-sub' }, OWNER_TABS.map(([id, label]) => el('a', { class: `hub-subitem${S.ownerTab === id ? ' active' : ''}`, href: `#/pagamento/${id}`, 'aria-current': S.ownerTab === id ? 'page' : null }, label))) : null)
         : null,
       el('div', { class: 'hub-foot' }, hubAccount(), toggle));
   }
@@ -468,7 +469,7 @@
       if (S.section) crumbs.push(el('span', {}, (CONFIG_GROUPS.find(([id]) => id === S.section) || [])[1]));
     } else {
       crumbs.push(el('span', {}, S.ownerView ? 'Pagamento' : S.commandsView ? 'Comandos' : S.accountView ? 'Assinatura' : 'Servidores'));
-      if (S.ownerView) crumbs.push(el('span', { class: 'crumb-tag' }, 'somente dono'));
+      if (S.ownerView) { crumbs.push(el('span', { class: 'crumb-tag' }, 'somente dono')); const t = OWNER_TABS.find(([id]) => id === S.ownerTab); if (t) crumbs.push(el('span', {}, t[1])); }
     }
     const trail = el('nav', { class: 'crumbs', 'aria-label': 'Você está em' },
       crumbs.map((c, i) => [i ? el('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '/') : null, c]));
@@ -1693,10 +1694,30 @@
 
   const PLAN_LABEL = { free: 'Grátis (24h)', monthly: 'Mensal', semiannual: 'Semestral', annual: 'Anual', custom: 'Personalizado', extra: 'Servidor adicional' };
 
-  // ---------------------------------------------------------------- aba Pagamento
-  async function openOwner() {
+  // ---------------------------------------------------------------- aba Pagamento (somente dono do bot)
+  const OWNER_TABS = [
+    ['resumo', 'Resumo', 'pulse'],
+    ['vendas', 'Vendas', 'store'],
+    ['assinantes', 'Assinantes', 'users'],
+    ['keys', 'Keys', 'key'],
+    ['servidores', 'Servidores', 'servers'],
+    ['loja', 'Loja e preços', 'sliders'],
+  ];
+  const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const priceNum = (s) => { const n = parseFloat(String(s || '').replace(/[^\d,.]/g, '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+  const PRODUCT_TAG = { security: ['Security', ''], mod: ['Mod', 'mod'], combo: ['Combo', 'combo'], extra: ['Vaga extra', 'extra'] };
+  const prodTag = (p) => { const [t, c] = PRODUCT_TAG[p] || PRODUCT_TAG.security; return el('span', { class: `prod-tag ${c}` }, t); };
+  const shortDate = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '');
+
+  async function copyText(text, what = 'Copiado') {
+    try { await navigator.clipboard.writeText(text); toast(`${what}.`); } catch { toast('Não deu para copiar. Selecione e copie manualmente.', 'error'); }
+  }
+  const copyBtn = (text, label = 'Copiar') => el('button', { class: 'copy-btn', type: 'button', title: label, 'aria-label': `${label}: ${text}`, onclick: () => copyText(text, 'Key copiada') }, icon('link', 'ico tiny'), el('span', {}, label));
+
+  async function openOwner(tab) {
     S.data = null; S.guildId = null; S.accountView = false;
-    mount(loading('Carregando pagamento…'));
+    S.ownerTab = OWNER_TABS.some(([id]) => id === tab) ? tab : 'resumo';
+    if (!S.owner) mount(loading('Carregando pagamento…'));
     try {
       S.owner = await api('GET', '/api/owner');
     } catch (e) {
@@ -1706,191 +1727,429 @@
     }
     mount(viewOwner());
   }
+  const reloadOwner = () => openOwner(S.ownerTab);
+
+  /** Contadores que mudam de seção: assinaturas vencendo, keys livres, vendas a conferir. */
+  function ownerCounts() {
+    const o = S.owner;
+    const week = Date.now() + 7 * 86_400_000;
+    const subs = o.subscribers || [];
+    return {
+      active: subs.filter((s) => s.active),
+      expiring: subs.filter((s) => s.active && s.expiresAt && s.expiresAt <= week),
+      freeKeys: (o.keys || []).filter((k) => !k.redeemedAt && !k.revoked && k.plan !== 'free'),
+      attention: (o.orders || []).filter((x) => x.status === 'review' || x.status === 'pending'),
+      paidGuilds: (o.guilds || []).filter((g) => g.license.active && !g.license.owner),
+    };
+  }
 
   function viewOwner() {
+    const c = ownerCounts();
+    const badge = { assinantes: c.expiring.length, vendas: (S.owner.orders || []).filter((x) => x.status === 'review').length };
+    const tabs = el('nav', { class: 'owner-tabs', 'aria-label': 'Seções do pagamento' }, OWNER_TABS.map(([id, label, ico]) => el('a', {
+      class: `owner-tab${S.ownerTab === id ? ' active' : ''}`, href: `#/pagamento/${id}`, 'aria-current': S.ownerTab === id ? 'page' : null,
+    }, icon(ico, 'ico tiny'), el('span', {}, label), badge[id] ? el('span', { class: 'owner-tab-n' }, String(badge[id])) : null)));
+    const views = { resumo: ownerSummary, vendas: ownerSales, assinantes: ownerSubscribers, keys: ownerKeys, servidores: ownerGuilds, loja: ownerStore };
+    return shell(topbar(), el('main', { class: 'page owner-page', id: 'main' },
+      el('header', { class: 'owner-head' },
+        el('div', {},
+          el('p', { class: 'owner-kicker' }, icon('lock', 'ico tiny'), 'Somente o dono do bot vê esta área'),
+          el('h1', {}, 'Pagamento'),
+          el('p', { class: 'owner-lead' }, 'Vendas, assinaturas, keys e preços do VANTIS num só lugar.')),
+        el('div', { class: 'owner-status' },
+          statusChip(S.owner.storeEnabled, 'Mercado Pago conectado', 'Mercado Pago desligado'),
+          statusChip(S.owner.settings.modLaunched, 'Mod à venda', 'Mod oculto'),
+          statusChip(S.owner.settings.freeKeyEnabled, 'Key grátis ligada', 'Key grátis desligada'))),
+      tabs,
+      el('div', { class: 'owner-view' }, views[S.ownerTab]())), footer());
+  }
+  const statusChip = (on, yes, no) => el('span', { class: `status-chip ${on ? 'on' : 'off'}` }, el('i', { 'aria-hidden': 'true' }), on ? yes : no);
+
+  const panel = (title, text, body, extra) => el('section', { class: 'o-panel' },
+    el('div', { class: 'o-panel-head' }, el('div', {}, el('h2', {}, title), text ? el('p', {}, text) : null), extra || null), body);
+
+  // ---------- Resumo
+  function ownerSummary() {
     const o = S.owner;
+    const s = o.sales || { revenue: 0, revenue30: 0, revenuePrev30: 0, paid: 0, paid30: 0, pending: 0, review: 0, failed: 0, customers: 0, ticket: 0, byProduct: {}, daily: [] };
+    const c = ownerCounts();
+    const delta = s.revenuePrev30 ? Math.round(((s.revenue30 - s.revenuePrev30) / s.revenuePrev30) * 100) : null;
+    const secActive = c.active.filter((x) => x.product !== 'mod').length;
+    const modActive = c.active.length - secActive;
+    const kpi = (label, value, sub, cls = '') => el('div', { class: `kpi ${cls}` }, el('span', { class: 'kpi-label' }, label), el('b', { class: 'kpi-value' }, value), el('span', { class: 'kpi-sub' }, sub));
+    const kpis = el('div', { class: 'kpis' },
+      kpi('Receita total', brl(s.revenue), `${s.paid} venda(s) paga(s) · ${s.customers} cliente(s)`, 'lead'),
+      kpi('Últimos 30 dias', brl(s.revenue30), delta == null ? `${s.paid30} venda(s)` : `${delta >= 0 ? '+' : ''}${delta}% sobre os 30 dias anteriores`, delta == null ? '' : delta >= 0 ? 'up' : 'down'),
+      kpi('Assinaturas ativas', String(c.active.length), `${secActive} Security · ${modActive} Mod`),
+      kpi('Ticket médio', brl(s.ticket), `${c.freeKeys.length} key(s) pronta(s) para vender`));
+
+    const att = [];
+    if (!o.storeEnabled) att.push(['alert', 'A loja não recebe pagamentos', 'Configure MP_ACCESS_TOKEN no Render para o checkout funcionar.', '#/pagamento/loja']);
+    if (s.review) att.push(['alert', `${s.review} venda(s) com valor para revisar`, 'O valor pago não bateu com o preço. Confira no Mercado Pago.', '#/pagamento/vendas']);
+    if (c.expiring.length) att.push(['attention', `${c.expiring.length} assinatura(s) vencem em até 7 dias`, 'Bom momento para lembrar o cliente de renovar.', '#/pagamento/assinantes']);
+    if (s.pending) att.push(['idle', `${s.pending} pagamento(s) aguardando`, 'O cliente abriu o checkout e ainda não pagou.', '#/pagamento/vendas']);
+    const attention = panel('Precisa da sua atenção', null,
+      att.length
+        ? el('ul', { class: 'att-list' }, att.map(([k, t, d, href]) => el('li', { class: `att ${k}` }, el('i', { 'aria-hidden': 'true' }), el('div', {}, el('b', {}, t), el('span', {}, d)), el('a', { class: 'btn ghost small', href }, 'Ver'))))
+        : el('div', { class: 'all-good' }, el('b', {}, 'Tudo em ordem'), el('span', {}, 'Nenhuma venda para revisar e nenhuma assinatura perto de vencer.')));
+
+    const recent = (o.orders || []).slice(0, 6);
+    return [kpis,
+      el('div', { class: 'o-grid two-one' }, revenueChart(s), productSplit(s)),
+      el('div', { class: 'o-grid' }, attention,
+        panel('Últimas vendas', null,
+          recent.length ? el('ul', { class: 'mini-list' }, recent.map((x) => el('li', {},
+            el('span', { class: 'mini-avatar', 'aria-hidden': 'true' }, (x.username || '?').slice(0, 2).toUpperCase()),
+            el('div', { class: 'mini-main' }, el('b', {}, x.username ? `@${x.username}` : 'Cliente'), el('span', {}, `${x.planName} · ${ago(x.createdAt)}`)),
+            el('div', { class: 'mini-end' }, el('b', {}, brl(x.amount)), orderSig(x.status)))))
+            : el('div', { class: 'empty' }, 'Nenhuma venda ainda.'),
+          el('a', { class: 'btn ghost small', href: '#/pagamento/vendas' }, 'Ver todas')))];
+  }
+
+  function revenueChart(s) {
+    const rows = s.daily || [];
+    const ns = 'http://www.w3.org/2000/svg';
+    const mk = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text != null) n.textContent = text; return n; };
+    const W = 720, H = 190, top = 12, base = 160, gap = 5;
+    const bw = (W - gap * (rows.length - 1)) / Math.max(rows.length, 1);
+    const max = Math.max(1, ...rows.map((r) => r.amount));
+    const svg = mk('svg', { class: 'rev-chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Receita por dia nos últimos 30 dias: ${brl(s.revenue30)} no total` });
+    [0.5, 1].forEach((f) => svg.append(mk('line', { class: 'rev-grid', x1: 0, x2: W, y1: base - (base - top) * f, y2: base - (base - top) * f })));
+    svg.append(mk('line', { class: 'rev-base', x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5 }));
+    rows.forEach((r, i) => {
+      const x = i * (bw + gap);
+      const h = (r.amount / max) * (base - top);
+      const g = mk('g', {});
+      g.append(mk('title', {}, `${shortDate(r.day)}: ${brl(r.amount)} em ${r.count} venda(s)`));
+      g.append(mk('rect', { class: 'rev-slot', x, y: top, width: bw, height: base - top, rx: 3 }));
+      if (h) { const bar = mk('rect', { class: 'rev-bar', x, y: base - h, width: bw, height: h, rx: 3 }); bar.style.setProperty('--i', String(i)); g.append(bar); }
+      if (i % 5 === (rows.length - 1) % 5) {
+        const last = i === rows.length - 1;
+        const t = mk('text', { class: 'rev-day', x: last ? x + bw : x + bw / 2, y: H - 8 }, last ? 'hoje' : shortDate(r.day));
+        if (last) t.style.textAnchor = 'end';
+        g.append(t);
+      }
+      svg.append(g);
+    });
+    return panel('Receita nos últimos 30 dias', `${brl(s.revenue30)} em ${s.paid30} venda(s). Passe o mouse num dia para ver o detalhe.`, svg,
+      el('span', { class: 'rev-max' }, `pico ${brl(max === 1 && !rows.some((r) => r.amount) ? 0 : max)}`));
+  }
+
+  function productSplit(s) {
+    const p = s.byProduct || {};
+    const parts = [['security', 'Security'], ['mod', 'Mod'], ['combo', 'Combo'], ['extra', 'Vagas extras']].map(([k, label]) => [k, label, p[k] || 0]);
+    const total = parts.reduce((t, [, , v]) => t + v, 0);
+    const bar = el('div', { class: 'split-bar', role: 'img', 'aria-label': 'Divisão da receita por produto' },
+      total ? parts.filter(([, , v]) => v).map(([k, label, v]) => { const seg = el('span', { class: `seg ${k}`, title: `${label}: ${brl(v)}` }); seg.style.width = `${(v / total) * 100}%`; return seg; }) : el('span', { class: 'seg none' }));
+    return panel('Receita por produto', 'De onde vem o dinheiro, desde a primeira venda.',
+      el('div', {}, bar, el('ul', { class: 'split-legend' }, parts.map(([k, label, v]) => el('li', {},
+        el('span', { class: `sw ${k}` }), el('span', { class: 'grow' }, label), el('b', {}, brl(v)), el('small', {}, total ? `${Math.round((v / total) * 100)}%` : '0%'))))));
+  }
+
+  // ---------- filtros reutilizáveis (chips + busca)
+  function filterBar({ chips, current, onChip, query, onQuery, placeholder }) {
+    const input = el('input', { class: 'o-search', type: 'search', placeholder, 'aria-label': placeholder, value: query || '', autocomplete: 'off' });
+    input.addEventListener('input', () => onQuery(input.value));
+    return el('div', { class: 'o-filters' },
+      el('div', { class: 'chips', role: 'tablist' }, chips.map(([id, label, n]) => el('button', {
+        class: 'chip', type: 'button', role: 'tab', 'aria-selected': String(current === id), onclick: () => onChip(id),
+      }, label, n != null ? el('span', { class: 'chip-n' }, String(n)) : null))),
+      el('label', { class: 'o-search-wrap' }, icon('search', 'ico tiny'), input));
+  }
+
+  // ---------- Vendas
+  const ORDER_ST = { approved: ['Pago', 'ok'], pending: ['Aguardando', 'attention'], failed: ['Recusado', 'alert'], review: ['Revisar valor', 'alert'] };
+  const orderSig = (st) => { const [t, c] = ORDER_ST[st] || [st, 'idle']; return el('span', { class: `sig ${c}` }, t); };
+
+  function ownerSales() {
+    const list = S.owner.orders || [];
+    const s = S.owner.sales || {};
+    S.salesF = S.salesF || { st: 'all', q: '' };
+    const body = el('div', {});
+    const paint = () => {
+      const q = fold(S.salesF.q.trim());
+      const shown = list.filter((x) => (S.salesF.st === 'all' || x.status === S.salesF.st) && (!q || fold(`${x.username || ''} ${x.planName} ${x.keyCode || ''} ${x.paymentId || ''}`).includes(q)));
+      body.replaceChildren(shown.length
+        ? el('div', { class: 'o-table' }, el('table', {},
+            el('thead', {}, el('tr', {}, ['Cliente', 'Plano', 'Valor', 'Situação', 'Key', 'Data'].map((t) => el('th', {}, t)))),
+            el('tbody', {}, shown.map((x) => el('tr', {},
+              el('td', {}, el('div', { class: 'who' }, el('span', { class: 'mini-avatar', 'aria-hidden': 'true' }, (x.username || '?').slice(0, 2).toUpperCase()), el('span', {}, x.username ? `@${x.username}` : '—'))),
+              el('td', {}, el('div', { class: 'plan-cell' }, el('span', {}, x.planName), prodTag(x.extra ? 'extra' : x.product))),
+              el('td', { class: 'num' }, brl(x.amount)),
+              el('td', {}, orderSig(x.status)),
+              el('td', {}, x.keyCode ? el('div', { class: 'key-cell' }, el('code', {}, x.keyCode), copyBtn(x.keyCode, 'Copiar')) : el('span', { class: 'muted' }, '—')),
+              el('td', { class: 'nowrap muted' }, fmtDate(x.createdAt)))))))
+        : el('div', { class: 'empty' }, list.length ? 'Nenhuma venda com esse filtro.' : 'Nenhuma venda ainda. Quando alguém comprar na loja, aparece aqui.'));
+    };
+    const count = (st) => list.filter((x) => x.status === st).length;
+    const bar = () => filterBar({
+      chips: [['all', 'Todas', list.length], ['approved', 'Pagas', count('approved')], ['pending', 'Aguardando', count('pending')], ['review', 'Revisar', count('review')], ['failed', 'Recusadas', count('failed')]],
+      current: S.salesF.st, onChip: (id) => { S.salesF.st = id; const nb = bar(); barBox.replaceWith(nb); barBox = nb; paint(); },
+      query: S.salesF.q, onQuery: (v) => { S.salesF.q = v; paint(); }, placeholder: 'Buscar por cliente, plano ou key',
+    });
+    let barBox = bar();
+    paint();
+    const mini = (label, value) => el('div', { class: 'mini-stat' }, el('span', {}, label), el('b', {}, value));
+    return [el('div', { class: 'mini-stats' },
+      mini('Receita total', brl(s.revenue)), mini('Vendas pagas', String(s.paid || 0)), mini('Ticket médio', brl(s.ticket)), mini('Clientes', String(s.customers || 0))),
+    panel('Histórico de vendas', S.owner.storeEnabled ? 'Pedidos feitos na loja pelo Mercado Pago. Pagos geram a key e ativam a conta sozinhos.' : 'A loja ainda não tem o Mercado Pago configurado (MP_ACCESS_TOKEN no Render).',
+      el('div', {}, barBox, body))];
+  }
+
+  // ---------- Assinantes
+  function ownerSubscribers() {
+    const subs = S.owner.subscribers || [];
+    const week = Date.now() + 7 * 86_400_000;
+    S.subsF = S.subsF || { f: 'active', q: '' };
+    const match = (x) => ({ all: true, active: x.active, expiring: x.active && x.expiresAt && x.expiresAt <= week, expired: !x.active, security: x.product !== 'mod', mod: x.product === 'mod' })[S.subsF.f];
+    const body = el('div', {});
+    const paint = () => {
+      const q = fold(S.subsF.q.trim());
+      const shown = subs.filter((x) => match(x) && (!q || fold(`${x.username || ''} ${x.userId}`).includes(q)));
+      body.replaceChildren(shown.length ? el('ul', { class: 'sub-list' }, shown.map(subRow)) : el('div', { class: 'empty' }, subs.length ? 'Ninguém com esse filtro.' : 'Nenhuma conta assinante ainda.'));
+    };
+    let barBox;
+    const bar = () => filterBar({
+      chips: [['active', 'Ativas', subs.filter((x) => x.active).length], ['expiring', 'Vencendo em 7 dias', subs.filter((x) => x.active && x.expiresAt && x.expiresAt <= week).length], ['expired', 'Expiradas', subs.filter((x) => !x.active).length], ['security', 'Security'], ['mod', 'Mod'], ['all', 'Todas', subs.length]],
+      current: S.subsF.f, onChip: (id) => { S.subsF.f = id; const nb = bar(); barBox.replaceWith(nb); barBox = nb; paint(); },
+      query: S.subsF.q, onQuery: (v) => { S.subsF.q = v; paint(); }, placeholder: 'Buscar por nome ou ID',
+    });
+    barBox = bar();
+    paint();
+    return panel('Assinantes', 'Cada conta usa a assinatura em até 3 servidores (mais as vagas extras compradas). A barra mostra quanto tempo ainda resta.', el('div', {}, barBox, body));
+  }
+
+  function subRow(x) {
+    const total = x.since && x.expiresAt ? x.expiresAt - x.since : 30 * 86_400_000;
+    const left = x.expiresAt ? Math.max(0, x.expiresAt - Date.now()) : 0;
+    const pct = Math.max(0, Math.min(100, (left / total) * 100));
+    const days = Math.ceil(left / 86_400_000);
+    const tone = !x.active ? 'off' : days <= 3 ? 'alert' : days <= 7 ? 'attention' : 'ok';
+    const meter = el('div', { class: `time-meter ${tone}` }, el('span', {}));
+    meter.firstChild.style.width = `${pct}%`;
+    return el('li', { class: 'sub-row' },
+      el('span', { class: 'mini-avatar lg', 'aria-hidden': 'true' }, (x.username || '?').slice(0, 2).toUpperCase()),
+      el('div', { class: 'sub-main' },
+        el('div', { class: 'sub-top' }, el('b', {}, x.username ? `@${x.username}` : x.userId), prodTag(x.product === 'mod' ? 'mod' : 'security'), el('span', { class: 'muted' }, x.label)),
+        el('span', { class: 'mono muted small' }, x.userId)),
+      el('div', { class: 'sub-time' },
+        el('span', { class: `sub-days ${tone}` }, x.active ? (days <= 1 ? 'vence hoje' : `${days} dias restantes`) : 'expirada'),
+        meter,
+        el('small', { class: 'muted' }, x.expiresAt ? `${x.active ? 'até' : 'desde'} ${new Date(x.expiresAt).toLocaleDateString('pt-BR')}` : '')),
+      el('div', { class: 'sub-slots' }, el('b', {}, x.active ? `${x.used}/${x.slots}` : '—'), el('small', { class: 'muted' }, 'servidores')),
+      el('div', { class: 'row-actions' },
+        x.active ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+          if (!(await confirmBox({ title: 'Encerrar assinatura da conta?', text: `A ${x.product === 'mod' ? 'moderação' : 'proteção'} para em **todos os servidores** de ${x.username ? `@${x.username}` : 'essa conta'}.`, ok: 'Encerrar' }))) return;
+          try { await api('POST', `/api/owner/users/${x.userId}/cancel`, { product: x.product }); toast('Assinatura encerrada.'); await reloadOwner(); } catch (e) { toast(e.message, 'error'); }
+        } }, 'Encerrar') : null));
+  }
+
+  // ---------- Keys
+  function ownerKeys() {
     const product = el('select', { id: 'k-product' }, [['security', 'VANTIS Security'], ['mod', 'VANTIS Mod'], ['combo', 'Combo (os dois)']].map(([v, t]) => el('option', { value: v }, t)));
+    const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Personalizado'], ['extra', 'Servidor adicional']].map(([v, t]) => el('option', { value: v }, t)));
+    const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '30', disabled: true });
+    const qty = el('input', { id: 'k-qty', type: 'number', min: '1', max: '100', value: '1' });
+    const note = el('input', { id: 'k-note', maxlength: '100', placeholder: 'Ex.: comprador, Pix de 14,90' });
+    const field = (id, label, ctl) => el('div', { class: 'field' }, el('label', { for: id }, label), ctl);
+    const daysField = field('k-days', 'Dias', days);
+    daysField.hidden = true;
+    const summary = el('p', { class: 'gen-summary' });
+    const paintSummary = () => {
+      const n = Math.max(1, Number(qty.value) || 1);
+      summary.replaceChildren('Vai gerar ', el('b', {}, `${n} key${n > 1 ? 's' : ''}`), ' de ', el('b', {}, product.options[product.selectedIndex].text),
+        ' · ', el('b', {}, plan.value === 'extra' ? `vaga extra de ${days.value} dias` : `${days.value} dias`), '.');
+    };
     product.addEventListener('change', () => {
-      // o combo vale só para planos
       [...plan.options].forEach((op) => { op.disabled = product.value === 'combo' && op.value === 'extra'; });
       if (product.value === 'combo' && plan.value === 'extra') { plan.value = 'monthly'; plan.dispatchEvent(new Event('change')); }
+      paintSummary();
     });
-    const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Plano personalizado'], ['extra', 'Servidor adicional']].map(([v, t]) => el('option', { value: v }, t)));
-    const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '30', disabled: true });
     plan.addEventListener('change', () => {
-      // "Dias" só aparece quando o plano não define a duração sozinho.
       const free = plan.value === 'custom' || plan.value === 'extra';
       days.disabled = !free;
       daysField.hidden = !free;
       if (!free) days.value = { monthly: 30, semiannual: 180, annual: 365 }[plan.value];
+      paintSummary();
     });
-    const qty = el('input', { id: 'k-qty', type: 'number', min: '1', max: '100', value: '1' });
-    const note = el('input', { id: 'k-note', maxlength: '100', placeholder: 'Ex.: comprador, Pix de 14,90' });
-    const field = (id, label, ctl, hint) => el('div', { class: 'field' }, el('label', { for: id }, label), ctl, hint || null);
-    const daysField = field('k-days', 'Dias', days);
-    daysField.hidden = true;
+    qty.addEventListener('input', paintSummary);
+    days.addEventListener('input', paintSummary);
+    paintSummary();
     const out = el('div', {});
-    const gen = el('form', { class: 'owner-gen', onsubmit: async (e) => {
+    const gen = el('form', { class: 'gen-form', onsubmit: async (e) => {
       e.preventDefault();
+      const btn = e.currentTarget.querySelector('button[type=submit]');
+      btn.disabled = true;
       try {
         const r = await api('POST', '/api/owner/keys', { product: product.value, plan: plan.value, days: Number(days.value), quantity: Number(qty.value), note: note.value });
-        out.replaceChildren(el('div', { class: 'key-box' }, r.keys.map((k) => k.code).join('\n')), el('p', { class: 'hint' }, 'Copie e envie ao comprador. A key ativa na conta de quem usar (até 3 servidores).'));
+        const codes = r.keys.map((k) => k.code).join('\n');
+        out.replaceChildren(el('div', { class: 'gen-out' },
+          el('div', { class: 'gen-out-head' }, el('b', {}, `${r.keys.length} key(s) gerada(s)`), el('button', { class: 'btn small', type: 'button', onclick: () => copyText(codes, 'Keys copiadas') }, 'Copiar todas')),
+          el('pre', { class: 'key-box' }, codes),
+          el('p', { class: 'hint' }, 'Envie ao comprador. A key ativa na conta de quem usar, em até 3 servidores.')));
         S.owner = await api('GET', '/api/owner');
-        document.getElementById('owner-keys').replaceWith(keysTable());
+        keysBox.replaceWith(keysBox = keysList());
       } catch (err) { toast(err.message, 'error'); }
+      btn.disabled = false;
     } },
-      field('k-plan', 'Plano', plan),
-      daysField,
-      field('k-product', 'Produto', product),
-      field('k-qty', 'Quantidade', qty),
-      field('k-note', 'Anotação (opcional)', note),
-      el('button', { class: 'btn gen-btn', type: 'submit' }, 'Gerar keys'));
+      el('div', { class: 'gen-grid' }, field('k-product', 'Produto', product), field('k-plan', 'Plano', plan), daysField, field('k-qty', 'Quantidade', qty), el('div', { class: 'field span2' }, el('label', { for: 'k-note' }, 'Anotação (opcional)'), note)),
+      el('div', { class: 'gen-foot' }, summary, el('button', { class: 'btn', type: 'submit' }, icon('key', 'ico tiny'), 'Gerar keys')));
+    let keysBox = keysList();
+    return [panel('Gerar keys', 'Para vender fora da loja (Pix direto, parceiros, sorteios). Cada key vale uma assinatura.', el('div', {}, gen, out)), keysBox];
+  }
 
-    const s = o.settings;
-    // Preço como texto "R$ 14,90": o campo mostra só o número, com R$ fixo dentro.
-    const money = (id, value, label) => {
-      const input = el('input', { id, value: String(value || '').replace(/^\s*R\$\s*/i, ''), inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off' });
-      return { input, node: el('div', { class: 'field' }, el('label', { for: id }, label), el('label', { class: 'affix-field', for: id }, el('span', { class: 'affix' }, 'R$'), input)) };
+  function keysList() {
+    const keys = (S.owner.keys || []).filter((k) => k.plan !== 'free');
+    S.keysF = S.keysF || { f: 'available', q: '' };
+    const stOf = (k) => (k.revoked ? 'revoked' : k.redeemedAt ? 'used' : 'available');
+    const body = el('div', {});
+    const paint = () => {
+      const q = fold(S.keysF.q.trim());
+      const shown = keys.filter((k) => (S.keysF.f === 'all' || stOf(k) === S.keysF.f) && (!q || fold(`${k.code} ${k.note || ''} ${k.redeemedGuildName || ''}`).includes(q)));
+      body.replaceChildren(shown.length
+        ? el('div', { class: 'o-table' }, el('table', {},
+            el('thead', {}, el('tr', {}, ['Key', 'Produto e plano', 'Situação', 'Anotação', 'Criada', ''].map((t) => el('th', {}, t)))),
+            el('tbody', {}, shown.map((k) => el('tr', {},
+              el('td', {}, el('div', { class: 'key-cell' }, el('code', {}, k.code), stOf(k) === 'available' ? copyBtn(k.code) : null)),
+              el('td', {}, el('div', { class: 'plan-cell' }, prodTag(k.plan === 'extra' ? 'extra' : k.product), el('span', {}, `${PLAN_LABEL[k.plan] || k.plan} · ${k.days}d`))),
+              el('td', {}, stOf(k) === 'available' ? el('span', { class: 'sig ok' }, 'Disponível') : stOf(k) === 'used' ? el('span', { class: 'sig idle', title: k.redeemedGuildName || '' }, 'Usada') : el('span', { class: 'sig alert' }, 'Cancelada')),
+              el('td', { class: 'muted' }, k.note || '—'),
+              el('td', { class: 'nowrap muted' }, new Date(k.createdAt).toLocaleDateString('pt-BR')),
+              el('td', { class: 'end' }, stOf(k) === 'available' ? el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+                if (!(await confirmBox({ title: 'Cancelar key?', text: `A key **${k.code}** deixa de funcionar.`, ok: 'Cancelar key' }))) return;
+                try { await api('DELETE', `/api/owner/keys/${encodeURIComponent(k.code)}`); toast('Key cancelada.'); await reloadOwner(); } catch (e) { toast(e.message, 'error'); }
+              } }, 'Cancelar') : null))))))
+        : el('div', { class: 'empty' }, keys.length ? 'Nenhuma key com esse filtro.' : 'Nenhuma key gerada ainda.'));
     };
-    const asPrice = (inp) => (inp.value.trim() ? `R$ ${inp.value.trim()}` : '');
-    const pM = money('s-pm', s.prices.monthly, 'Mensal');
-    const pS = money('s-ps', s.prices.semiannual, 'Semestral');
-    const pA = money('s-pa', s.prices.annual, 'Anual');
-    const xM = money('s-xm', s.extraPrices?.monthly, '30 dias');
-    const xS = money('s-xs', s.extraPrices?.semiannual, '180 dias');
-    const xA = money('s-xa', s.extraPrices?.annual, '365 dias');
-    const mM = money('s-mm', s.modPrices?.monthly, 'Mensal');
-    const mS = money('s-ms', s.modPrices?.semiannual, 'Semestral');
-    const mA = money('s-ma', s.modPrices?.annual, 'Anual');
-    const mxM = money('s-mxm', s.modExtraPrices?.monthly, '30 dias');
-    const mxS = money('s-mxs', s.modExtraPrices?.semiannual, '180 dias');
-    const mxA = money('s-mxa', s.modExtraPrices?.annual, '365 dias');
-    const cM = money('s-cm', s.comboPrices?.monthly, 'Mensal');
-    const cS = money('s-cs', s.comboPrices?.semiannual, 'Semestral');
-    const cA = money('s-ca', s.comboPrices?.annual, 'Anual');
+    let barBox;
+    const n = (f) => keys.filter((k) => stOf(k) === f).length;
+    const bar = () => filterBar({
+      chips: [['available', 'Disponíveis', n('available')], ['used', 'Usadas', n('used')], ['revoked', 'Canceladas', n('revoked')], ['all', 'Todas', keys.length]],
+      current: S.keysF.f, onChip: (id) => { S.keysF.f = id; const nb = bar(); barBox.replaceWith(nb); barBox = nb; paint(); },
+      query: S.keysF.q, onQuery: (v) => { S.keysF.q = v; paint(); }, placeholder: 'Buscar key ou anotação',
+    });
+    barBox = bar();
+    paint();
+    const free = S.owner.freeStats || {};
+    return panel('Keys geradas', `Keys pagas criadas por você ou pela loja. Grátis de 24h: ${free.last24h || 0} hoje, ${free.redeemed || 0} usadas no total.`, el('div', {}, barBox, body));
+  }
+
+  // ---------- Servidores
+  function ownerGuilds() {
+    const guilds = S.owner.guilds || [];
+    S.guildsF = S.guildsF || { f: 'all', q: '' };
+    const kind = (g) => (g.license.owner ? 'owner' : g.license.active ? 'paid' : 'none');
+    const body = el('div', {});
+    const paint = () => {
+      const q = fold(S.guildsF.q.trim());
+      const shown = guilds.filter((g) => (S.guildsF.f === 'all' || kind(g) === S.guildsF.f) && (!q || fold(`${g.name} ${g.id}`).includes(q)));
+      body.replaceChildren(shown.length ? el('ul', { class: 'sub-list' }, shown.map((g) => el('li', { class: 'sub-row guild' },
+        guildIco(g),
+        el('div', { class: 'sub-main' }, el('div', { class: 'sub-top' }, el('b', {}, g.name), licenseBadge(g.license)), el('span', { class: 'mono muted small' }, g.id)),
+        el('div', { class: 'sub-slots' }, el('b', {}, Number(g.memberCount || 0).toLocaleString('pt-BR')), el('small', { class: 'muted' }, 'membros')),
+        el('div', { class: 'row-actions' },
+          g.license.active && !g.license.owner ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+            if (!(await confirmBox({ title: 'Encerrar assinatura?', text: `A proteção de **${g.name}** para agora.`, ok: 'Encerrar' }))) return;
+            try { await api('POST', `/api/owner/guilds/${g.id}/cancel`); toast('Assinatura encerrada.'); await reloadOwner(); } catch (e) { toast(e.message, 'error'); }
+          } }, 'Encerrar') : null)))) : el('div', { class: 'empty' }, 'Nenhum servidor com esse filtro.'));
+    };
+    let barBox;
+    const n = (f) => guilds.filter((g) => kind(g) === f).length;
+    const bar = () => filterBar({
+      chips: [['all', 'Todos', guilds.length], ['paid', 'Com assinatura', n('paid')], ['none', 'Sem assinatura', n('none')], ['owner', 'Seus', n('owner')]],
+      current: S.guildsF.f, onChip: (id) => { S.guildsF.f = id; const nb = bar(); barBox.replaceWith(nb); barBox = nb; paint(); },
+      query: S.guildsF.q, onQuery: (v) => { S.guildsF.q = v; paint(); }, placeholder: 'Buscar servidor por nome ou ID',
+    });
+    barBox = bar();
+    paint();
+    const members = guilds.reduce((t, g) => t + (g.memberCount || 0), 0);
+    const mini = (label, value) => el('div', { class: 'mini-stat' }, el('span', {}, label), el('b', {}, value));
+    return [el('div', { class: 'mini-stats' }, mini('Servidores com o bot', String(guilds.length)), mini('Com assinatura', String(n('paid'))), mini('Sem assinatura', String(n('none'))), mini('Membros alcançados', members.toLocaleString('pt-BR'))),
+      panel('Servidores', 'Todos os servidores em que o bot está e a situação da assinatura de cada um.', el('div', {}, barBox, body))];
+  }
+
+  // ---------- Loja e preços
+  function ownerStore() {
+    const s = S.owner.settings;
+    const PERIODS = [['monthly', 'Mensal', '30 dias'], ['semiannual', 'Semestral', '180 dias'], ['annual', 'Anual', '365 dias']];
+    const ROWS = [
+      ['prices', 'Security', 'Plano com 3 servidores', ''],
+      ['extraPrices', 'Security · vaga extra', 'Um servidor a mais', ''],
+      ['modPrices', 'Mod', 'Plano com 3 servidores', 'mod'],
+      ['modExtraPrices', 'Mod · vaga extra', 'Um servidor a mais', 'mod'],
+      ['comboPrices', 'Combo', 'Security + Mod juntos', 'combo'],
+    ];
+    const inputs = {};
+    const cell = (group, period, label) => {
+      const input = el('input', { value: String(s[group]?.[period] || '').replace(/^\s*R\$\s*/i, ''), inputmode: 'decimal', placeholder: '0,00', autocomplete: 'off', 'aria-label': label });
+      (inputs[group] = inputs[group] || {})[period] = input;
+      input.addEventListener('input', paintSavings);
+      return el('td', {}, el('label', { class: 'affix-field' }, el('span', { class: 'affix' }, 'R$'), input));
+    };
+    const savings = el('div', { class: 'savings' });
+    function paintSavings() {
+      if (!inputs.comboPrices) return;
+      savings.replaceChildren(...PERIODS.map(([p, label]) => {
+        const sep = priceNum(inputs.prices[p].value) + priceNum(inputs.modPrices[p].value);
+        const combo = priceNum(inputs.comboPrices[p].value);
+        const off = sep && combo ? Math.round((1 - combo / sep) * 100) : null;
+        return el('div', { class: `saving ${off != null && off <= 0 ? 'bad' : ''}` }, el('span', {}, label),
+          el('b', {}, off == null ? '—' : off > 0 ? `${off}% mais barato` : 'Combo não compensa'),
+          el('small', {}, sep ? `separado ${brl(sep)} · combo ${brl(combo)}` : 'preencha os preços'));
+      }));
+    }
+    const table = el('div', { class: 'o-table prices' }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Produto'), PERIODS.map(([, l, d]) => el('th', {}, l, el('small', {}, d))))),
+      el('tbody', {}, ROWS.map(([g, name, sub, tag]) => el('tr', {},
+        el('th', { scope: 'row' }, el('div', { class: 'price-name' }, el('b', {}, name, tag ? el('span', { class: `dot-tag ${tag}` }) : null), el('small', {}, sub))),
+        PERIODS.map(([p, l]) => cell(g, p, `${name}, ${l}`)))))));
+    paintSavings();
+
     const fLaunch = el('input', { type: 'checkbox', id: 's-launch', checked: Boolean(s.modLaunched) });
     const fFree = el('input', { type: 'checkbox', id: 's-free', checked: s.freeKeyEnabled });
     const fMin = el('input', { id: 's-min', type: 'number', min: '0', max: '600', value: s.freeKeyMinSeconds, inputmode: 'numeric' });
-    const group = (title, text, ...body) => el('fieldset', { class: 'form-group' },
-      el('legend', {}, title), text ? el('p', { class: 'form-group-text' }, text) : null, ...body);
-    const settingsForm = el('form', { class: 'owner-settings', onsubmit: async (e) => {
+    const minRow = el('div', { class: 'switch-row' },
+      el('div', {}, el('label', { for: 's-min', class: 'cfg-label' }, 'Tempo mínimo no anúncio'), el('div', { class: 'hint' }, 'Quem voltar antes disso não recebe a key.')),
+      el('label', { class: 'num-field', for: 's-min' }, fMin, el('span', { class: 'num-unit' }, 's')));
+    const syncFree = () => { minRow.classList.toggle('locked', !fFree.checked); fMin.disabled = !fFree.checked; };
+    fFree.addEventListener('change', syncFree);
+    syncFree();
+    const asPrice = (inp) => (inp.value.trim() ? `R$ ${inp.value.trim()}` : '');
+    const pack = (g) => Object.fromEntries(PERIODS.map(([p]) => [p, asPrice(inputs[g][p])]));
+    const free = S.owner.freeStats || {};
+    const form = el('form', { class: 'store-form', onsubmit: async (e) => {
       e.preventDefault();
       const btn = e.currentTarget.querySelector('button[type=submit]');
       btn.disabled = true;
       try {
         await api('PATCH', '/api/owner/settings', {
           freeKeyEnabled: fFree.checked, freeKeyMinSeconds: Number(fMin.value),
-          prices: { monthly: asPrice(pM.input), semiannual: asPrice(pS.input), annual: asPrice(pA.input) },
-          extraPrices: { monthly: asPrice(xM.input), semiannual: asPrice(xS.input), annual: asPrice(xA.input) },
-          modPrices: { monthly: asPrice(mM.input), semiannual: asPrice(mS.input), annual: asPrice(mA.input) },
-          modExtraPrices: { monthly: asPrice(mxM.input), semiannual: asPrice(mxS.input), annual: asPrice(mxA.input) },
-          comboPrices: { monthly: asPrice(cM.input), semiannual: asPrice(cS.input), annual: asPrice(cA.input) },
+          prices: pack('prices'), extraPrices: pack('extraPrices'), modPrices: pack('modPrices'), modExtraPrices: pack('modExtraPrices'), comboPrices: pack('comboPrices'),
           modLaunched: fLaunch.checked,
         });
         S.me.modLaunched = fLaunch.checked;
-        toast('Configurações de venda salvas.');
-      } catch (err) { toast(err.message, 'error'); }
-      btn.disabled = false;
+        toast('Loja e preços salvos.');
+        await reloadOwner();
+      } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
     } },
-      group('VANTIS Mod à venda', null,
-        el('div', { class: 'switch-row' },
+      panel('Tabela de preços', 'O que o cliente vê na loja. Deixe vazio para tirar o plano da venda.', el('div', {}, table,
+        el('h3', { class: 'sub-h' }, 'Desconto do combo'), savings)),
+      el('div', { class: 'o-grid' },
+        panel('VANTIS Mod', null, el('div', { class: 'switch-row' },
           el('div', {}, el('label', { for: 's-launch', class: 'cfg-label' }, 'Lançar o VANTIS Mod'), el('div', { class: 'hint' }, 'Ligado: o Mod e o combo aparecem na loja, no Hub e nos comandos de todos os servidores. Desligado: só você vê.')),
           el('label', { class: 'toggle' }, fLaunch, el('span', {})))),
-      group('Security: planos', 'Cada plano protege até 3 servidores.', el('div', { class: 'field-row three' }, pM.node, pS.node, pA.node)),
-      group('Security: servidor adicional', 'Uma vaga a mais na assinatura, pelo período escolhido.', el('div', { class: 'field-row three' }, xM.node, xS.node, xA.node)),
-      group('Mod: planos', 'Assinatura separada do Security, também com 3 servidores.', el('div', { class: 'field-row three' }, mM.node, mS.node, mA.node)),
-      group('Mod: servidor adicional', null, el('div', { class: 'field-row three' }, mxM.node, mxS.node, mxA.node)),
-      group('Combo Security + Mod', 'Ativa os dois de uma vez; mais barato que comprar separado.', el('div', { class: 'field-row three' }, cM.node, cS.node, cA.node)),
-      group('Key grátis de 24h', null,
-        el('div', { class: 'switch-row' },
-          el('div', {}, el('label', { for: 's-free', class: 'cfg-label' }, 'Mostrar o botão "Pegar key grátis"'), el('div', { class: 'hint' }, 'Aparece na Assinatura de quem ainda não tem plano.')),
-          el('label', { class: 'toggle' }, fFree, el('span', {}))),
-        el('div', { class: 'switch-row' },
-          el('div', {}, el('label', { for: 's-min', class: 'cfg-label' }, 'Tempo mínimo no anúncio'), el('div', { class: 'hint' }, 'Quem voltar antes disso não recebe a key.')),
-          el('label', { class: 'num-field', for: 's-min' }, fMin, el('span', { class: 'num-unit' }, 's')))),
-      el('div', { class: 'form-actions' }, el('button', { class: 'btn', type: 'submit' }, 'Salvar alterações')));
-
-    const guildRows = el('ul', { class: 'sess-list' }, o.guilds.map((g) => {
-      return el('li', { class: 'sess' },
-        guildIco(g),
-        el('div', {},
-          el('div', { class: 'sess-top' }, el('strong', {}, g.name), licenseBadge(g.license)),
-          el('div', { class: 'sess-meta' }, el('span', {}, `${g.memberCount} membros`), el('span', { class: 'mono' }, g.id))),
-        el('div', { class: 'row-actions' },
-          g.license.active && !g.license.owner ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
-            if (!(await confirmBox({ title: 'Encerrar assinatura?', text: `A proteção de **${g.name}** para agora.`, ok: 'Encerrar' }))) return;
-            try { await api('POST', `/api/owner/guilds/${g.id}/cancel`); toast('Assinatura encerrada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }
-          } }, 'Encerrar') : null));
-    }));
-
-    return shell(topbar(), el('main', { class: 'page', id: 'main' },
-      pageHead('Pagamento', 'Gere keys para vender, acompanhe as assinaturas dos servidores e configure preços, venda e key grátis.'),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Gerar keys'), el('p', {}, 'Escolha o plano e quantas keys quer gerar.')), el('div', { class: 'set-body wide' }, gen, out)),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Keys'), el('p', {}, 'Todas as keys geradas. Keys não usadas podem ser canceladas.')), el('div', { class: 'set-body wide' }, keysTable())),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Assinantes'), el('p', {}, 'Contas com assinatura. Cada uma cobre os servidores em que a pessoa é dona ou administradora.')), el('div', { class: 'set-body wide' }, subscribersList())),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Vendas da loja'), el('p', {}, o.storeEnabled ? 'Pedidos feitos na loja (Mercado Pago).' : 'A loja ainda não tem o Mercado Pago configurado (MP_ACCESS_TOKEN no Render).')), el('div', { class: 'set-body wide' }, ordersTable())),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Servidores'), el('p', {}, 'Todos os servidores em que o bot está, com a situação da assinatura.')), el('div', { class: 'set-body wide' }, guildRows)),
-      el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Preços e key grátis'), el('p', {}, 'Preços da loja e a key grátis de 24h, como os clientes veem.')), el('div', { class: 'set-body wide' }, settingsForm))),
-      footer());
+        panel('Key grátis de 24h', `${free.last24h || 0} pegas nas últimas 24h · ${free.redeemed || 0} usadas de ${free.total || 0} no total.`, el('div', {},
+          el('div', { class: 'switch-row' },
+            el('div', {}, el('label', { for: 's-free', class: 'cfg-label' }, 'Mostrar "Pegar key grátis"'), el('div', { class: 'hint' }, 'Aparece na Assinatura de quem ainda não tem plano.')),
+            el('label', { class: 'toggle' }, fFree, el('span', {}))),
+          minRow))),
+      el('div', { class: 'store-save' }, el('span', { class: 'muted' }, 'As mudanças valem na loja assim que você salvar.'), el('button', { class: 'btn', type: 'submit' }, 'Salvar loja e preços')));
+    return [el('div', { class: 'store-status' },
+      storeStatusCard(S.owner.storeEnabled, 'Checkout do Mercado Pago', S.owner.storeEnabled ? 'Recebendo Pix e cartão. A key é entregue sozinha após o pagamento.' : 'Desligado. Configure MP_ACCESS_TOKEN e MP_WEBHOOK_SECRET no Render.'),
+      storeStatusCard(s.modLaunched, 'VANTIS Mod', s.modLaunched ? 'À venda para todos.' : 'Oculto: só você vê o Mod e o combo.'),
+      storeStatusCard(s.freeKeyEnabled, 'Key grátis', s.freeKeyEnabled ? `Ligada · mínimo de ${s.freeKeyMinSeconds}s no anúncio.` : 'Desligada.')), form];
   }
-
-  function subscribersList() {
-    const subs = S.owner.subscribers || [];
-    if (!subs.length) return el('div', { class: 'empty' }, 'Nenhuma conta assinante ainda.');
-    return el('ul', { class: 'sess-list' }, subs.map((sub) => {
-      const daysIn = el('input', { type: 'number', min: '1', max: '3650', value: '30', 'aria-label': 'Dias', class: 'days-in' });
-      return el('li', { class: 'sess' },
-        el('span', { class: 'guild-ico', 'aria-hidden': 'true' }, (sub.username || '?').slice(0, 2).toUpperCase()),
-        el('div', {},
-          el('div', { class: 'sess-top' }, el('strong', {}, sub.username ? `@${sub.username}` : sub.userId),
-            el('span', { class: `prod-tag ${sub.product === 'mod' ? 'mod' : ''}` }, sub.product === 'mod' ? 'Mod' : 'Security'),
-            el('span', { class: `sig ${sub.active ? 'ok' : 'alert'}` }, sub.active ? `${sub.label} · até ${new Date(sub.expiresAt).toLocaleDateString('pt-BR')}` : 'Expirada'),
-            sub.active ? el('span', { class: 'pill-s idle' }, `${sub.used} de ${sub.slots} vagas`) : null),
-          el('div', { class: 'sess-meta' }, el('span', { class: 'mono' }, sub.userId))),
-        el('div', { class: 'row-actions' }, daysIn,
-          el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
-            try { await api('POST', `/api/owner/users/${sub.userId}/grant`, { days: Number(daysIn.value), product: sub.product }); toast(`+${daysIn.value} dia(s) para a conta.`); await openOwner(); } catch (e) { toast(e.message, 'error'); }
-          } }, 'Dar dias'),
-          sub.active ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
-            if (!(await confirmBox({ title: 'Encerrar assinatura da conta?', text: 'A proteção para em **todos os servidores** dessa conta.', ok: 'Encerrar' }))) return;
-            try { await api('POST', `/api/owner/users/${sub.userId}/cancel`, { product: sub.product }); toast('Assinatura encerrada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }
-          } }, 'Encerrar') : null));
-    }));
-  }
-
-  function ordersTable() {
-    const list = S.owner.orders || [];
-    if (!list.length) return el('div', { class: 'empty' }, 'Nenhuma venda ainda.');
-    const st = { approved: 'pago', pending: 'aguardando', failed: 'recusado', review: 'revisar valor' };
-    return el('div', { class: 'table-wrap' }, el('table', {},
-      el('thead', {}, el('tr', {}, ['Data', 'Cliente', 'Plano', 'Valor', 'Situação', 'Key'].map((t) => el('th', {}, t)))),
-      el('tbody', {}, list.map((o) => el('tr', {},
-        el('td', {}, new Date(o.createdAt).toLocaleString('pt-BR')),
-        el('td', {}, o.username ? `@${o.username}` : ''),
-        el('td', {}, o.planName),
-        el('td', {}, `R$ ${Number(o.amount).toFixed(2).replace('.', ',')}`),
-        el('td', {}, el('span', { class: `sig ${o.status === 'approved' ? 'ok' : o.status === 'pending' ? 'attention' : 'alert'}` }, st[o.status] || o.status)),
-        el('td', { class: 'mono' }, o.keyCode || '—'))))));
-  }
-
-  function keysTable() {
-    const keys = S.owner.keys;
-    const statusOf = (k) => (k.revoked ? 'cancelada' : k.redeemedAt ? `usada em ${k.redeemedGuildName || k.redeemedGuild}` : 'disponível');
-    return el('div', { class: 'table-wrap', id: 'owner-keys' },
-      keys.length
-        ? el('table', {},
-            el('thead', {}, el('tr', {}, ['Key', 'Plano', 'Situação', 'Criada', 'Anotação', ''].map((t) => el('th', {}, t)))),
-            el('tbody', {}, keys.map((k) => el('tr', {},
-              el('td', { class: 'mono' }, k.code),
-              el('td', {}, `${PLAN_LABEL[k.plan] || k.plan} · ${k.days}d`, ' ', el('span', { class: `prod-tag ${k.product === 'mod' ? 'mod' : k.product === 'combo' ? 'combo' : ''}` }, k.product === 'mod' ? 'Mod' : k.product === 'combo' ? 'Combo' : 'Security')),
-              el('td', {}, statusOf(k)),
-              el('td', {}, new Date(k.createdAt).toLocaleDateString('pt-BR')),
-              el('td', {}, k.note || ''),
-              el('td', {}, !k.redeemedAt && !k.revoked ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
-                try { await api('DELETE', `/api/owner/keys/${encodeURIComponent(k.code)}`); toast('Key cancelada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }
-              } }, 'Cancelar') : null)))))
-        : el('div', { class: 'empty' }, 'Nenhuma key gerada ainda.'));
-  }
+  const storeStatusCard = (on, title, text) => el('div', { class: `status-card ${on ? 'on' : 'off'}` }, el('i', { 'aria-hidden': 'true' }), el('div', {}, el('b', {}, title), el('span', {}, text)));
 
   // ---------------------------------------------------------------- configuração
   function unitFor(key) {
@@ -2171,7 +2430,7 @@
     if (location.hash.startsWith('#/assinatura')) return openAccount();
     if (location.hash.startsWith('#/comandos')) return openCommands();
     S.commandsView = false;
-    if ((location.hash.startsWith('#/pagamento') || location.hash.startsWith('#/dono')) && S.me.isOwner) { S.ownerView = true; return openOwner(); }
+    if ((location.hash.startsWith('#/pagamento') || location.hash.startsWith('#/dono')) && S.me.isOwner) { S.ownerView = true; return openOwner((location.hash.match(/^#\/pagamento\/(\w+)/) || [])[1]); }
     S.ownerView = false; S.accountView = false;
     if (m) return openGuild(m[1], m[2] || 'overview');
     clearTimeout(S.poll);

@@ -302,7 +302,38 @@ function getOrder(id, userId) {
 
 /** Para a aba Pagamento. */
 function allOrders(limit = 100) {
-  return orders().slice(0, limit).map((o) => ({ ...publicOrder(o), username: o.username, paymentId: o.paymentId, note: o.note || null }));
+  return orders().slice(0, limit).map((o) => ({ ...publicOrder(o), username: o.username, userId: o.userId, paymentId: o.paymentId, note: o.note || null,
+    product: PLAN_META[o.plan]?.product || 'security', extra: Boolean(PLAN_META[o.plan]?.extra) }));
 }
 
-module.exports = { planMeta, PLAN_META, enabled, plans, parsePrice, createCheckout, verifySignature, confirmPayment, confirmOrder, refresh, onApproved, ordersOf, getOrder, allOrders, PLAN_NAMES };
+/** Números das vendas para o resumo da aba Pagamento (todas as vendas, não só as 100 da lista). */
+function salesStats(now = Date.now()) {
+  const DAY = 86_400_000;
+  const startOfDay = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const today = startOfDay(now);
+  const daily = Array.from({ length: 30 }, (_, i) => ({ day: today - (29 - i) * DAY, amount: 0, count: 0 }));
+  const byProduct = { security: 0, mod: 0, combo: 0, extra: 0 };
+  const out = { revenue: 0, revenue30: 0, revenuePrev30: 0, paid: 0, paid30: 0, pending: 0, failed: 0, review: 0, customers: 0, byProduct, daily };
+  const buyers = new Set();
+  for (const o of orders()) {
+    if (o.status === 'pending') { out.pending++; continue; }
+    if (o.status === 'review') { out.review++; continue; }
+    if (o.status !== 'approved') { out.failed++; continue; }
+    const amount = Number(o.amount) || 0;
+    const at = o.paidAt || o.createdAt;
+    const meta = PLAN_META[o.plan] || { product: 'security', extra: false };
+    out.revenue += amount;
+    out.paid++;
+    if (o.userId) buyers.add(o.userId);
+    byProduct[meta.extra ? 'extra' : meta.product] += amount;
+    if (at >= now - 30 * DAY) { out.revenue30 += amount; out.paid30++; }
+    else if (at >= now - 60 * DAY) out.revenuePrev30 += amount;
+    const idx = Math.floor((startOfDay(at) - daily[0].day) / DAY);
+    if (idx >= 0 && idx < 30) { daily[idx].amount += amount; daily[idx].count++; }
+  }
+  out.customers = buyers.size;
+  out.ticket = out.paid ? out.revenue / out.paid : 0;
+  return out;
+}
+
+module.exports = { planMeta, PLAN_META, enabled, plans, parsePrice, createCheckout, verifySignature, confirmPayment, confirmOrder, refresh, onApproved, ordersOf, getOrder, allOrders, salesStats, PLAN_NAMES };

@@ -302,7 +302,9 @@
       el('nav', { class: 'hub-group', 'aria-label': 'Hub' },
         el('p', { class: 'hub-title hub-label' }, 'Hub'),
         item('servers', '#/', 'Servidores', 'servers'),
+        where === 'servers' ? serversSub() : null,
         item('commands', '#/comandos', 'Comandos', 'msg'),
+        where === 'commands' ? commandsSub() : null,
         item('store', '/loja', 'Loja', 'store')),
       S.me.isOwner
         ? el('nav', { class: 'hub-group owner', 'aria-label': 'Somente para o dono' },
@@ -311,6 +313,51 @@
             S.ownerView ? el('div', { class: 'hub-sub' }, OWNER_TABS.map(([id, label]) => el('a', { class: `hub-subitem${S.ownerTab === id ? ' active' : ''}`, href: `#/pagamento/${id}`, 'aria-current': S.ownerTab === id ? 'page' : null }, label))) : null)
         : null,
       el('div', { class: 'hub-foot' }, hubAccount(), toggle));
+  }
+
+  /** Subitens de "Servidores": cada servidor, com a situação no produto aberto. */
+  function serversSub() {
+    const guilds = S.me.guilds || [];
+    const mod = isMod();
+    const MAX = 8;
+    return el('div', { class: 'hub-sub' },
+      guilds.slice(0, MAX).map((g) => {
+        const lic = mod ? g.modLicense : g.license;
+        const st = !mod && g.lockdown ? 'alert' : lic?.active ? 'ok' : 'off';
+        const tip = !mod && g.lockdown ? 'Em emergência' : lic?.active ? (mod ? 'Mod ativo' : 'Protegido') : 'Sem assinatura';
+        return el('a', { class: 'hub-subitem with-dot', href: mod ? `#/g/${g.id}/m/overview` : `#/g/${g.id}/overview`, title: `${g.name} · ${tip}` },
+          el('span', { class: `dot ${st}`, 'aria-hidden': 'true' }), el('span', { class: 'sub-name' }, g.name));
+      }),
+      guilds.length > MAX ? el('a', { class: 'hub-subitem more', href: '#/' }, `+${guilds.length - MAX} servidores`) : null,
+      S.me.inviteUrl ? el('a', { class: 'hub-subitem add', href: S.me.inviteUrl, target: '_blank', rel: 'noopener' }, '+ Adicionar servidor') : null);
+  }
+
+  /** Grupos da página Comandos, na mesma ordem em que aparecem nela. */
+  const cmdSlug = (product, group) => `${product}-${fold(group).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+  function commandGroups() {
+    const all = (S.commands || []).filter((c) => (c.product === 'security' || canSeeMod()) && (S.cmdProduct === 'all' || !S.cmdProduct || c.product === S.cmdProduct));
+    const seen = new Map();
+    for (const c of all) {
+      const k = cmdSlug(c.product, c.group);
+      if (!seen.has(k)) seen.set(k, { slug: k, group: c.group, product: c.product, n: 0 });
+      seen.get(k).n++;
+    }
+    return [...seen.values()];
+  }
+  function commandsSub() {
+    const groups = commandGroups();
+    if (!groups.length) return null;
+    const split = new Set(groups.map((g) => g.product)).size > 1;
+    const out = [];
+    let last = null;
+    for (const g of groups) {
+      if (split && g.product !== last) out.push(el('span', { class: `hub-subhead ${g.product}` }, g.product === 'mod' ? 'Mod' : 'Security'));
+      last = g.product;
+      out.push(el('a', {
+        class: `hub-subitem with-n${S.cmdGroup === g.slug ? ' active' : ''}`, href: `#/comandos/${g.slug}`, 'aria-current': S.cmdGroup === g.slug ? 'true' : null,
+      }, el('span', { class: 'sub-name' }, g.group), el('span', { class: 'sub-n' }, String(g.n))));
+    }
+    return el('div', { class: 'hub-sub' }, out);
   }
 
   /** Security | Mod: cada produto tem as próprias seções no Hub. */
@@ -820,7 +867,38 @@
       try { S.commands = (await api('GET', '/api/commands')).commands; } catch (e) { toast(e.message, 'error'); return; }
     }
     S.cmdProduct = S.cmdProduct || 'all';
+    const slug = (location.hash.match(/^#\/comandos\/([\w-]+)/) || [])[1] || null;
+    // Grupo de um produto escondido pelo filtro: volta para "Todos" para ele aparecer.
+    if (slug && S.cmdProduct !== 'all' && !slug.startsWith(`${S.cmdProduct}-`)) S.cmdProduct = 'all';
+    S.cmdGroup = slug;
+    if (slug) S.cmdQuery = ''; // uma busca antiga poderia esconder o grupo
     renderCommands();
+    if (slug && document.getElementById(`cmd-${slug}`)) {
+      requestAnimationFrame(() => {
+        const sec = document.getElementById(`cmd-${slug}`);
+        if (!sec) return;
+        window.scrollTo({ top: sec.getBoundingClientRect().top + window.scrollY - 84, behavior: motionOK() ? 'smooth' : 'auto' });
+        sec.classList.remove('flash'); void sec.offsetWidth; sec.classList.add('flash');
+      });
+    }
+  }
+
+  /** Enquanto rola a página Comandos, o subitem do grupo visível fica marcado no Hub. */
+  function trackCommandGroups() {
+    if (S.cmdObserver) S.cmdObserver.disconnect();
+    if (!('IntersectionObserver' in window)) return;
+    S.cmdObserver = new IntersectionObserver((entries) => {
+      const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      if (!vis || !S.commandsView) return;
+      const slug = vis.target.dataset.slug;
+      S.cmdGroup = slug;
+      document.querySelectorAll('.hub-sub .hub-subitem.with-n').forEach((a) => {
+        const on = a.getAttribute('href') === `#/comandos/${slug}`;
+        a.classList.toggle('active', on);
+        if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+      });
+    }, { rootMargin: '-90px 0px -65% 0px' });
+    document.querySelectorAll('.cmd-group[data-slug]').forEach((s) => S.cmdObserver.observe(s));
   }
 
   function renderCommands() {
@@ -835,10 +913,11 @@
       const groups = [...new Set(shown.map((c) => `${c.product}|${c.group}`))];
       listBox.replaceChildren(...(groups.length ? groups.map((g) => {
         const [product, group] = g.split('|');
-        return el('section', { class: 'cmd-group' },
+        return el('section', { class: 'cmd-group', id: `cmd-${cmdSlug(product, group)}`, 'data-slug': cmdSlug(product, group) },
           el('h2', {}, group, el('span', { class: `prod-tag ${product === 'mod' ? 'mod' : ''}` }, product === 'mod' ? 'Mod' : 'Security')),
           el('div', { class: 'cmd-grid' }, shown.filter((c) => `${c.product}|${c.group}` === g).map(cmdCard)));
       }) : [el('div', { class: 'empty' }, 'Nenhum comando encontrado. Tente outra palavra.')]));
+      if (listBox.isConnected) trackCommandGroups();
     };
     input.addEventListener('input', paint);
     const chips = canSeeMod()

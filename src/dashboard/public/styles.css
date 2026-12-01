@@ -1337,3 +1337,23 @@ g:hover > .rev-slot { fill: rgba(255,255,255,.05); }
   .gen-grid { grid-template-columns: 1fr 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .rev-bar { animation: none; } .o-table tbody tr, .owner-tab, .sub-row { transition: none; } }
+
+/* ---------- subitens de Servidores e Comandos no Hub ---------- */
+.hub-subitem.with-dot, .hub-subitem.with-n { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hub-subitem .sub-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-subitem .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; }
+.hub-subitem .sub-n { flex: none; min-width: 20px; padding: 0 6px; border-radius: 99px; background: rgba(255,255,255,.05); color: var(--dim); font-size: 11px; line-height: 18px; text-align: center; }
+.hub-subitem.active .sub-n { background: rgba(226,59,72,.25); color: #ffb0b6; }
+.hub-subitem .sub-tag { flex: none; padding: 0 6px; border-radius: 99px; border: 1px solid rgba(139,92,246,.45); color: #c4b5fd; font-size: 10px; line-height: 16px; }
+.hub-subitem.more { color: var(--dim); font-style: italic; }
+.hub-subitem.add { color: #ffb0b6; }
+.hub-subitem.add:hover { color: #fff; }
+.hub-sub { animation: subIn .22s ease both; }
+@keyframes subIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.cmd-group { scroll-margin-top: 84px; border-radius: var(--r-lg); }
+.cmd-group.flash > h2 { animation: groupFlash 1.4s ease; }
+@keyframes groupFlash { 0%, 35% { color: #ff8a93; text-shadow: 0 0 18px rgba(226,59,72,.55); } 100% { color: inherit; text-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .hub-sub, .cmd-group.flash > h2 { animation: none; } }.hub-subhead { display: flex; align-items: center; gap: 6px; padding: 8px 10px 3px; color: var(--dim); font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.hub-subhead::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: #e23b48; }
+.hub-subhead.mod::before { background: #8b5cf6; }
+.hub-subhead:first-child { padding-top: 2px; }

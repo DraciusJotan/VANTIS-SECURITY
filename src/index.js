@@ -31,16 +31,30 @@ const client = new Client({
     GatewayIntentBits.GuildModeration, // registro de auditoria em tempo real
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent, // privilegiado: detectar mensagens repetidas
+    GatewayIntentBits.GuildVoiceStates, // VANTIS Mod: logs de canais de voz
   ],
-  partials: [Partials.GuildMember],
+  partials: [Partials.GuildMember, Partials.Message, Partials.Channel],
 });
 
-const commandData = buildCommands().map((c) => c.toJSON());
+// VANTIS Mod (moderação: assinatura separada do Security)
+const modCommands = require('./mod/commands');
+const automod = require('./mod/automod');
+const modEvents = require('./mod/events');
+const modCases = require('./mod/cases');
+
+const securityCommandData = buildCommands().map((c) => c.toJSON());
+const modCommandData = modCommands.buildModCommands().map((c) => c.toJSON());
+const registeredWithMod = new Map(); // guildId -> se os comandos do Mod estão registrados
+
+/** Os comandos do Mod aparecem depois do lançamento, ou antes disso só onde o Mod já está ativo (ex.: dono). */
+const wantsModCommands = (guild) => Boolean(licensing.settings().modLaunched || licensing.isActive(guild, 'mod'));
 
 /** Registra os comandos por servidor: aparecem na hora (os globais podem levar até 1h). */
 async function registerCommands(guild) {
+  const withMod = wantsModCommands(guild);
   try {
-    await guild.commands.set(commandData);
+    await guild.commands.set(withMod ? [...securityCommandData, ...modCommandData] : securityCommandData);
+    registeredWithMod.set(guild.id, withMod);
   } catch (e) {
     console.error(`[comandos] Falha ao registrar em ${guild.name}: ${e.message}`);
   }
@@ -55,6 +69,9 @@ async function tick() {
   await sendAccountNotices().catch((e) => console.error('[assinatura]', e.message));
   for (const guild of client.guilds.cache.values()) {
     const state = storage.getGuildState(guild.id);
+    if (state.modTempBans?.length) await modCases.tickTempBans(guild).catch((e) => console.error('[mod] tempban:', e.message));
+    // Mod lançado ou ativado neste servidor: os comandos dele passam a aparecer (e somem se deixar de valer)
+    if (registeredWithMod.has(guild.id) && registeredWithMod.get(guild.id) !== wantsModCommands(guild)) await registerCommands(guild);
 
     if (state.lockdown?.active && state.lockdown.unlockAt && Date.now() >= state.lockdown.unlockAt) {
       const r = await lockdown.deactivate(guild, { byId: client.user.id, auto: true }).catch((e) => {
@@ -264,11 +281,16 @@ function startDashboardIfConfigured() {
   }
   startDashboard(client, { port, host, baseUrl, clientSecret: secret });
   setDashboardUrl(baseUrl);
+  modCommands.setHubUrl(baseUrl);
 }
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isAutocomplete()) return await handleAutocomplete(interaction);
+    if (interaction.isButton() && (await modEvents.onButton(interaction))) return;
+    if (interaction.isChatInputCommand() && interaction.inGuild() && modCommands.MOD_COMMANDS.has(interaction.commandName)) {
+      return await modCommands.handleModCommand(interaction);
+    }
     if (interaction.isChatInputCommand()) return await handleCommand(interaction);
   } catch (e) {
     console.error('[interação]', e);
@@ -289,6 +311,17 @@ const safe = (name, fn) => async (...args) => {
 };
 
 client.on(Events.GuildMemberAdd, safe('entrada', antiraid.onMemberAdd));
+// VANTIS Mod
+client.on(Events.MessageCreate, safe('automod', automod.onMessage));
+client.on(Events.MessageDelete, safe('log: mensagem apagada', modEvents.onMessageDelete));
+client.on(Events.MessageUpdate, safe('log: mensagem editada', modEvents.onMessageUpdate));
+client.on(Events.MessageBulkDelete, safe('log: apagadas em massa', modEvents.onMessageBulkDelete));
+client.on(Events.GuildMemberAdd, safe('mod: entrada', modEvents.onMemberAdd));
+client.on(Events.GuildMemberRemove, safe('mod: saída', modEvents.onMemberRemove));
+client.on(Events.GuildBanAdd, safe('log: ban', (ban) => modEvents.onBan(ban, true)));
+client.on(Events.GuildBanRemove, safe('log: unban', (ban) => modEvents.onBan(ban, false)));
+client.on(Events.GuildMemberUpdate, safe('log: membro', modEvents.onMemberUpdate));
+client.on(Events.VoiceStateUpdate, safe('log: voz', modEvents.onVoiceUpdate));
 client.on(Events.GuildAuditLogEntryCreate, safe('auditoria', antiraid.onAuditLogEntry));
 client.on(Events.MessageCreate, safe('mensagem', antiraid.onMessage));
 client.on(Events.MessageCreate, safe('menção ao bot', require('./commands').handleMention));

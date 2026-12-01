@@ -1,0 +1,202 @@
+'use strict';
+
+/**
+ * Casos de moderação (ban, kick, castigo, warn, nota...) e as punições em si.
+ * Usado pelos comandos (/ban, /warn...) e pelo automod. Cada ação vira um caso numerado,
+ * registrado no canal de casos e, se configurado, avisado ao membro por DM.
+ */
+const storage = require('../storage');
+const ui = require('../ui');
+const { ts, truncate, errMsg, BOT_NAME } = require('../util');
+const { getMod } = require('./config');
+
+const TYPES = {
+  ban: { label: 'Banimento', past: 'banido(a)' },
+  tempban: { label: 'Banimento temporário', past: 'banido(a) temporariamente' },
+  unban: { label: 'Desbanimento', past: 'desbanido(a)' },
+  kick: { label: 'Expulsão', past: 'expulso(a)' },
+  timeout: { label: 'Castigo', past: 'castigado(a)' },
+  untimeout: { label: 'Castigo removido', past: 'liberado(a) do castigo' },
+  warn: { label: 'Warn', past: 'advertido(a)' },
+  note: { label: 'Nota', past: null },
+  clearwarns: { label: 'Warns apagados', past: null },
+};
+
+/** "10m", "2h", "3d", "1w", "45" (min) → ms. Inválido → null. */
+function parseDuration(text) {
+  const m = String(text || '').trim().toLowerCase().match(/^(\d{1,5})\s*(s|seg|m|min|h|d|w|sem)?$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = { s: 1e3, seg: 1e3, m: 6e4, min: 6e4, h: 36e5, d: 864e5, w: 6048e5, sem: 6048e5 }[m[2] || 'm'];
+  const ms = n * unit;
+  return ms > 0 ? ms : null;
+}
+
+function fmtDuration(ms) {
+  if (!ms) return 'Permanente';
+  const parts = [];
+  const d = Math.floor(ms / 864e5); if (d) parts.push(`${d}d`);
+  const h = Math.floor((ms % 864e5) / 36e5); if (h) parts.push(`${h}h`);
+  const m = Math.round((ms % 36e5) / 6e4); if (m) parts.push(`${m}min`);
+  return parts.join(' ') || '1min';
+}
+
+function cases(state) {
+  if (!state.modCases) state.modCases = [];
+  return state.modCases;
+}
+
+/** Registra um caso e devolve ele (com número). */
+function addCase(guild, { type, userId, userTag = null, modId, reason, durationMs = null, auto = false }) {
+  const state = storage.getGuildState(guild.id);
+  state.modCaseSeq = (state.modCaseSeq || 0) + 1;
+  const c = { id: state.modCaseSeq, type, userId, userTag, modId, reason: truncate(reason || 'Sem motivo informado', 500), durationMs, auto, at: Date.now(), active: true };
+  cases(state).unshift(c);
+  if (state.modCases.length > 3000) state.modCases.length = 3000;
+  storage.saveGuildState(guild.id);
+  return c;
+}
+
+function caseEmbed(c) {
+  const t = TYPES[c.type] || { label: c.type };
+  const e = ui.base(c.auto ? 'Moderação automática' : 'Moderação')
+    .setTitle(`Caso #${c.id}  ·  ${t.label}`)
+    .addFields(
+      ...ui.row(
+        ui.field('Membro', `<@${c.userId}>\n-# \`${c.userId}\``),
+        ui.field('Moderador', c.auto ? `${BOT_NAME}\n-# automático` : `<@${c.modId}>`),
+        ui.field(c.type === 'timeout' || c.type === 'tempban' ? 'Duração' : 'Quando', c.type === 'timeout' || c.type === 'tempban' ? fmtDuration(c.durationMs) : ts(c.at, 'R')),
+      ),
+      ui.field('Motivo', c.reason),
+    )
+    .setTimestamp(c.at);
+  return ui.footer(e, `Caso #${c.id}`);
+}
+
+/** Publica o caso no canal de casos (se configurado). */
+async function postCase(guild, c) {
+  const mod = getMod(storage.getGuildState(guild.id));
+  if (!mod.modLogChannelId) return;
+  const ch = await guild.channels.fetch(mod.modLogChannelId).catch(() => null);
+  if (ch?.isTextBased()) await ch.send({ embeds: [caseEmbed(c)], allowedMentions: { parse: [] } }).catch(() => {});
+}
+
+/** Avisa o membro por DM (antes de banir/expulsar, senão a DM não chega). */
+async function dmUser(user, guild, c) {
+  const mod = getMod(storage.getGuildState(guild.id));
+  const t = TYPES[c.type];
+  if (!mod.dmOnAction || !t?.past || !user) return false;
+  const e = ui.base('Moderação')
+    .setTitle(`Você foi ${t.past} em ${truncate(guild.name, 150)}`)
+    .addFields(
+      ...ui.row(
+        ui.field('Servidor', guild.name),
+        ui.field('Ação', t.label),
+        ui.field('Duração', c.type === 'timeout' || c.type === 'tempban' ? fmtDuration(c.durationMs) : c.type === 'ban' ? 'Permanente' : '—'),
+      ),
+      ui.field('Motivo', c.reason),
+    );
+  ui.footer(e, `Caso #${c.id}  ·  fale com a staff do servidor se achar que foi engano`);
+  return user.send({ embeds: [e] }).then(() => true).catch(() => false);
+}
+
+/** Warns que ainda contam (não apagados e dentro do prazo). */
+function activeWarns(state, userId) {
+  const mod = getMod(state);
+  const since = mod.warnExpireDays ? Date.now() - mod.warnExpireDays * 864e5 : 0;
+  return cases(state).filter((c) => c.type === 'warn' && c.userId === userId && c.active && c.at >= since);
+}
+
+/** Pode `actor` agir sobre `target`? Devolve o motivo se não puder. */
+function hierarchyError(guild, actorMember, targetMember) {
+  if (!targetMember) return null;
+  if (targetMember.id === guild.ownerId) return 'Não dá para punir o dono do servidor.';
+  if (targetMember.id === guild.client?.user?.id) return 'Não dá para me punir.';
+  if (actorMember && actorMember.id !== guild.ownerId && targetMember.roles.highest.position >= actorMember.roles.highest.position) {
+    return 'Essa pessoa tem um cargo igual ou acima do seu.';
+  }
+  const me = guild.members.me;
+  if (me && targetMember.roles.highest.position >= me.roles.highest.position) return 'O cargo dessa pessoa está acima do meu. Arraste o cargo do VANTIS para cima.';
+  return null;
+}
+
+/**
+ * Executa uma punição. `kind`: ban, tempban, kick, timeout, warn, untimeout, unban.
+ * Devolve { case, dm, extra: [punições automáticas por acúmulo] } ou lança erro amigável.
+ */
+async function punish(guild, { kind, user, member, modId, reason, durationMs = null, deleteDays = 0, auto = false }) {
+  const state = storage.getGuildState(guild.id);
+  const tag = user?.username || member?.user?.username || null;
+  const userId = user?.id || member?.id;
+  const audit = truncate(`${BOT_NAME}: ${reason || 'sem motivo'}${auto ? ' (automático)' : ''}`, 500);
+  const c = addCase(guild, { type: kind, userId, userTag: tag, modId, reason, durationMs, auto });
+  let dm = false;
+
+  if (kind === 'ban' || kind === 'tempban' || kind === 'kick') dm = await dmUser(user || member?.user, guild, c);
+  try {
+    if (kind === 'ban' || kind === 'tempban') {
+      await guild.members.ban(userId, { reason: audit, deleteMessageSeconds: Math.min(7, deleteDays) * 86400 });
+      if (kind === 'tempban') {
+        state.modTempBans = (state.modTempBans || []).filter((b) => b.userId !== userId);
+        state.modTempBans.push({ userId, until: Date.now() + durationMs, caseId: c.id });
+      }
+    } else if (kind === 'kick') {
+      await member.kick(audit);
+    } else if (kind === 'timeout') {
+      await member.timeout(Math.min(durationMs, 28 * 864e5), audit);
+    } else if (kind === 'untimeout') {
+      await member.timeout(null, audit);
+    } else if (kind === 'unban') {
+      await guild.members.unban(userId, audit);
+      state.modTempBans = (state.modTempBans || []).filter((b) => b.userId !== userId);
+    }
+  } catch (e) {
+    // a ação falhou: o caso não vale
+    state.modCases = cases(state).filter((x) => x !== c);
+    storage.saveGuildState(guild.id);
+    throw new Error(`Não consegui aplicar: ${errMsg(e)}`);
+  }
+  if (kind === 'warn' || kind === 'timeout' || kind === 'untimeout' || kind === 'unban') dm = await dmUser(user || member?.user, guild, c);
+  storage.saveGuildState(guild.id);
+  await postCase(guild, c);
+
+  const extra = kind === 'warn' && member ? await escalate(guild, member, modId) : [];
+  return { case: c, dm, extra };
+}
+
+/** Punição automática por acúmulo de warns (a mais grave que se aplica). */
+async function escalate(guild, member, modId) {
+  const state = storage.getGuildState(guild.id);
+  const mod = getMod(state);
+  const n = activeWarns(state, member.id).length;
+  const steps = [
+    ['ban', mod.warnBanAt],
+    ['kick', mod.warnKickAt],
+    ['timeout', mod.warnTimeoutAt],
+  ].filter(([, at]) => at && n === at);
+  if (!steps.length) return [];
+  const [kind] = steps[0];
+  const reason = `Chegou a ${n} warns`;
+  try {
+    const r = await punish(guild, { kind, member, user: member.user, modId, reason, durationMs: kind === 'timeout' ? mod.warnTimeoutMin * 6e4 : null, auto: true });
+    return [r.case];
+  } catch {
+    return [];
+  }
+}
+
+/** Desfaz banimentos temporários vencidos (chamado periodicamente). */
+async function tickTempBans(guild) {
+  const state = storage.getGuildState(guild.id);
+  const due = (state.modTempBans || []).filter((b) => b.until <= Date.now());
+  if (!due.length) return;
+  state.modTempBans = state.modTempBans.filter((b) => b.until > Date.now());
+  storage.saveGuildState(guild.id);
+  for (const b of due) {
+    await guild.members.unban(b.userId, `${BOT_NAME}: fim do banimento temporário (caso #${b.caseId})`).catch(() => {});
+    const c = addCase(guild, { type: 'unban', userId: b.userId, modId: guild.client.user.id, reason: `Fim do banimento temporário (caso #${b.caseId})`, auto: true });
+    await postCase(guild, c);
+  }
+}
+
+module.exports = { TYPES, parseDuration, fmtDuration, cases, addCase, caseEmbed, postCase, dmUser, activeWarns, hierarchyError, punish, tickTempBans };

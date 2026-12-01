@@ -632,9 +632,10 @@ function dueNotices(guild) {
 function recoverLicensesFromKeys() {
   const g = globalState();
   if (g.settings.licRecovered) return 0;
-  const redeemed = g.keys
+  // g.keys guarda as mais novas primeiro: inverte para a ordem de criação e desempata por ela
+  const redeemed = [...g.keys].reverse()
     .filter((k) => k.redeemedAt && k.redeemedBy && !isBotOwner(k.redeemedBy))
-    .sort((a, b) => a.redeemedAt - b.redeemedAt);
+    .sort((a, b) => a.redeemedAt - b.redeemedAt || (a.plan === 'extra') - (b.plan === 'extra'));
   let rebuilt = 0;
   const realNow = Date.now;
   try {

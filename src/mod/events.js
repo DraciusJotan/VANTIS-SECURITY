@@ -1,0 +1,192 @@
+'use strict';
+
+/**
+ * Eventos do VANTIS Mod: logs do servidor, verificação por botão, anti-alt,
+ * cargos automáticos e mensagens de boas-vindas/saída.
+ */
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require('discord.js');
+const storage = require('../storage');
+const licensing = require('../licensing');
+const ui = require('../ui');
+const { ts, truncate, BOT_NAME } = require('../util');
+const { getMod } = require('./config');
+
+const VERIFY_ID = 'vantis_verify';
+
+function modOf(guild) {
+  if (!guild || !licensing.isActive(guild, 'mod')) return null;
+  const mod = getMod(storage.getGuildState(guild.id));
+  return mod.enabled ? mod : null;
+}
+
+async function sendLog(guild, mod, embed) {
+  if (!mod.logChannelId) return;
+  const ch = await guild.channels.fetch(mod.logChannelId).catch(() => null);
+  if (ch?.isTextBased()) await ch.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => {});
+}
+
+const log = (context, title) => ui.base(`Logs  ·  ${context}`).setTitle(title);
+const fill = (tpl, member, guild) => String(tpl || '')
+  .replace(/\{user\}/g, `<@${member.id}>`).replace(/\{username\}/g, member.user?.username || member.displayName || 'alguém')
+  .replace(/\{server\}/g, guild.name).replace(/\{count\}/g, String(guild.memberCount));
+
+// ------------------------------------------------------------------ mensagens
+async function onMessageDelete(message) {
+  const mod = modOf(message.guild);
+  if (!mod?.logMessages || message.author?.bot || message.channelId === mod.logChannelId) return;
+  const e = log('Mensagens', 'Mensagem apagada')
+    .addFields(
+      ...ui.row(
+        ui.field('Autor', message.author ? `<@${message.author.id}>` : 'Desconhecido'),
+        ui.field('Canal', `<#${message.channelId}>`),
+        ui.field('Enviada', message.createdTimestamp ? ts(message.createdTimestamp, 'R') : '—'),
+      ),
+      ui.field('Conteúdo', message.partial ? '*Mensagem antiga: o conteúdo não estava guardado.*' : truncate(message.content || '*(sem texto)*', 1000)),
+    );
+  if (message.attachments?.size) e.addFields(ui.field('Anexos', [...message.attachments.values()].map((a) => a.name).join('\n')));
+  await sendLog(message.guild, mod, e);
+}
+
+async function onMessageUpdate(before, after) {
+  const mod = modOf(after.guild);
+  if (!mod?.logMessages || after.author?.bot || before.partial || before.content === after.content) return;
+  const e = log('Mensagens', 'Mensagem editada')
+    .setURL(after.url)
+    .addFields(
+      ...ui.row(ui.field('Autor', `<@${after.author.id}>`), ui.field('Canal', `<#${after.channelId}>`), ui.field('Mensagem', `[Abrir](${after.url})`)),
+      ui.field('Antes', truncate(before.content || '*(vazio)*', 1000)),
+      ui.field('Depois', truncate(after.content || '*(vazio)*', 1000)),
+    );
+  await sendLog(after.guild, mod, e);
+}
+
+async function onMessageBulkDelete(messages, channel) {
+  const mod = modOf(channel.guild);
+  if (!mod?.logMessages) return;
+  await sendLog(channel.guild, mod, log('Mensagens', 'Mensagens apagadas em massa').addFields(...ui.row(ui.field('Canal', `<#${channel.id}>`), ui.field('Quantidade', `**${messages.size}**`))));
+}
+
+// ------------------------------------------------------------------ membros
+async function onMemberAdd(member) {
+  const guild = member.guild;
+  const mod = modOf(guild);
+  if (!mod || member.user.bot) return;
+  const ageDays = (Date.now() - member.user.createdTimestamp) / 864e5;
+
+  // anti-alt: conta nova demais é expulsa
+  if (mod.minAccountAgeDays && ageDays < mod.minAccountAgeDays) {
+    const dm = ui.base('Entrada recusada').setTitle(`Sua conta é nova demais para ${truncate(guild.name, 150)}`)
+      .setDescription(`Este servidor só aceita contas com pelo menos **${mod.minAccountAgeDays} dia(s)**. Tente de novo mais tarde.`);
+    await member.send({ embeds: [dm] }).catch(() => {});
+    await member.kick(`${BOT_NAME}: conta com menos de ${mod.minAccountAgeDays} dia(s) (anti-alt)`).catch(() => {});
+    if (mod.logMembers) await sendLog(guild, mod, log('Membros', 'Conta nova expulsa (anti-alt)').addFields(...ui.row(ui.field('Membro', `<@${member.id}>`), ui.field('Conta criada', ts(member.user.createdTimestamp, 'R')), ui.field('Mínimo', `${mod.minAccountAgeDays} dia(s)`))));
+    return;
+  }
+
+  if (mod.autoRoleIds?.length) await member.roles.add(mod.autoRoleIds.filter((id) => guild.roles.cache.has(id)), `${BOT_NAME}: cargos automáticos`).catch(() => {});
+
+  if (mod.logMembers) {
+    await sendLog(guild, mod, log('Membros', 'Membro entrou').setThumbnail(member.user.displayAvatarURL({ size: 128 }))
+      .addFields(...ui.row(ui.field('Membro', `<@${member.id}>\n-# \`${member.id}\``), ui.field('Conta criada', `${ts(member.user.createdTimestamp, 'R')}${ageDays < 7 ? '\n-# conta nova' : ''}`), ui.field('Membros', `**${guild.memberCount}**`))));
+  }
+  if (mod.welcomeEnabled && mod.welcomeChannelId) {
+    const ch = await guild.channels.fetch(mod.welcomeChannelId).catch(() => null);
+    if (ch?.isTextBased()) await ch.send({ content: fill(mod.welcomeMessage, member, guild), allowedMentions: { users: [member.id] } }).catch(() => {});
+  }
+}
+
+async function onMemberRemove(member) {
+  const guild = member.guild;
+  const mod = modOf(guild);
+  if (!mod || member.user?.bot) return;
+  if (mod.logMembers) {
+    await sendLog(guild, mod, log('Membros', 'Membro saiu').addFields(...ui.row(
+      ui.field('Membro', `<@${member.id}>\n-# ${truncate(member.user?.username || '', 60)}`),
+      ui.field('Entrou', member.joinedTimestamp ? ts(member.joinedTimestamp, 'R') : '—'),
+      ui.field('Membros', `**${guild.memberCount}**`),
+    )));
+  }
+  if (mod.leaveEnabled && (mod.leaveChannelId || mod.welcomeChannelId)) {
+    const ch = await guild.channels.fetch(mod.leaveChannelId || mod.welcomeChannelId).catch(() => null);
+    if (ch?.isTextBased()) await ch.send({ content: fill(mod.leaveMessage, member, guild), allowedMentions: { parse: [] } }).catch(() => {});
+  }
+}
+
+async function onBan(ban, banned) {
+  const mod = modOf(ban.guild);
+  if (!mod?.logMembers) return;
+  await sendLog(ban.guild, mod, log('Membros', banned ? 'Membro banido' : 'Banimento removido').addFields(...ui.row(
+    ui.field('Usuário', `<@${ban.user.id}>\n-# \`${ban.user.id}\``),
+    ui.field('Nome', truncate(ban.user.username, 60)),
+    ui.field('Motivo', truncate(ban.reason || '—', 200)),
+  )));
+}
+
+async function onMemberUpdate(before, after) {
+  const mod = modOf(after.guild);
+  if (!mod?.logRoles || before.partial) return;
+  const added = after.roles.cache.filter((r) => !before.roles.cache.has(r.id));
+  const removed = before.roles.cache.filter((r) => !after.roles.cache.has(r.id));
+  if (added.size || removed.size) {
+    const e = log('Cargos', 'Cargos alterados').addFields(...ui.row(
+      ui.field('Membro', `<@${after.id}>`),
+      ui.field('Adicionados', added.size ? added.map((r) => `<@&${r.id}>`).join(' ') : '—'),
+      ui.field('Removidos', removed.size ? removed.map((r) => `<@&${r.id}>`).join(' ') : '—'),
+    ));
+    await sendLog(after.guild, mod, e);
+  }
+  if (before.nickname !== after.nickname) {
+    await sendLog(after.guild, mod, log('Membros', 'Apelido alterado').addFields(...ui.row(
+      ui.field('Membro', `<@${after.id}>`), ui.field('Antes', truncate(before.nickname || '*(nenhum)*', 100)), ui.field('Depois', truncate(after.nickname || '*(nenhum)*', 100)),
+    )));
+  }
+}
+
+async function onVoiceUpdate(before, after) {
+  const guild = after.guild;
+  const mod = modOf(guild);
+  if (!mod?.logVoice || after.member?.user?.bot || before.channelId === after.channelId) return;
+  const title = !before.channelId ? 'Entrou em um canal de voz' : !after.channelId ? 'Saiu do canal de voz' : 'Trocou de canal de voz';
+  await sendLog(guild, mod, log('Voz', title).addFields(...ui.row(
+    ui.field('Membro', `<@${after.id}>`),
+    ui.field('De', before.channelId ? `<#${before.channelId}>` : '—'),
+    ui.field('Para', after.channelId ? `<#${after.channelId}>` : '—'),
+  )));
+}
+
+// ------------------------------------------------------------------ verificação
+/** Publica (ou republica) a mensagem com o botão "Verificar" no canal configurado. */
+async function postVerifyPanel(guild) {
+  const mod = getMod(storage.getGuildState(guild.id));
+  if (!mod.verifyChannelId || !mod.verifyRoleId) throw new Error('Escolha o canal e o cargo de verificado antes.');
+  const ch = await guild.channels.fetch(mod.verifyChannelId).catch(() => null);
+  if (!ch?.isTextBased()) throw new Error('Não encontrei o canal da verificação.');
+  const e = ui.base('Verificação').setTitle(`Bem-vindo(a) a ${truncate(guild.name, 150)}`)
+    .setDescription('Clique em **Verificar** para liberar o acesso ao servidor.')
+    .setThumbnail(guild.iconURL({ size: 128 }));
+  const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(VERIFY_ID).setLabel('Verificar').setStyle(ButtonStyle.Success));
+  await ch.send({ embeds: [e], components: [row] });
+}
+
+async function onButton(interaction) {
+  if (interaction.customId !== VERIFY_ID) return false;
+  const guild = interaction.guild;
+  const mod = modOf(guild);
+  const reply = (text) => interaction.reply({ content: text, flags: MessageFlags.Ephemeral }).catch(() => {});
+  if (!mod?.verifyEnabled || !mod.verifyRoleId) { await reply('A verificação está desligada neste servidor.'); return true; }
+  const member = interaction.member;
+  if (member.roles.cache.has(mod.verifyRoleId)) { await reply('Você já está verificado(a).'); return true; }
+  if (mod.minAccountAgeDays && (Date.now() - member.user.createdTimestamp) / 864e5 < mod.minAccountAgeDays) {
+    await reply(`Sua conta precisa ter pelo menos ${mod.minAccountAgeDays} dia(s) para se verificar.`);
+    return true;
+  }
+  try {
+    await member.roles.add(mod.verifyRoleId, `${BOT_NAME}: verificação por botão`);
+    await reply('Pronto, você está verificado(a). Bem-vindo(a)!');
+  } catch {
+    await reply('Não consegui dar o cargo. Avise a staff: o cargo do VANTIS precisa estar acima do cargo de verificado.');
+  }
+  return true;
+}
+
+module.exports = { onMessageDelete, onMessageUpdate, onMessageBulkDelete, onMemberAdd, onMemberRemove, onBan, onMemberUpdate, onVoiceUpdate, postVerifyPanel, onButton, VERIFY_ID };

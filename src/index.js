@@ -341,6 +341,8 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 async function main() {
   try {
     console.log(`[storage] Usando ${await storage.init()}`);
+    const rebuilt = licensing.recoverLicensesFromKeys();
+    if (rebuilt) console.log(`[assinatura] Recuperei ${rebuilt} assinatura(s) de conta a partir das keys ativadas`);
   } catch (e) {
     console.error(`[storage] Não consegui abrir o armazenamento: ${e.message}`);
     if (process.env.DATABASE_URL) console.error('  Confira a DATABASE_URL (copie de novo a "connection string" do Neon).');

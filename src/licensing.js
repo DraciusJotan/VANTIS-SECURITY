@@ -624,8 +624,50 @@ function dueNotices(guild) {
   return out;
 }
 
+/**
+ * Recuperação (roda uma vez): antes de uma correção, as assinaturas das contas sumiam a cada reinício.
+ * Os registros das keys ficaram salvos (quem ativou e quando), então refaz as assinaturas a partir deles,
+ * na ordem em que foram ativadas. Só cria o que estiver faltando; não mexe em assinatura que já existe.
+ */
+function recoverLicensesFromKeys() {
+  const g = globalState();
+  if (g.settings.licRecovered) return 0;
+  const redeemed = g.keys
+    .filter((k) => k.redeemedAt && k.redeemedBy && !isBotOwner(k.redeemedBy))
+    .sort((a, b) => a.redeemedAt - b.redeemedAt);
+  let rebuilt = 0;
+  const realNow = Date.now;
+  try {
+    for (const key of redeemed) {
+      const targets = (key.product || 'security') === 'combo' ? ['security', 'mod'] : [key.product || 'security'];
+      for (const product of targets) {
+        const all = userLicenses(product);
+        const existing = all[key.redeemedBy];
+        if (existing && !existing.recovered) continue; // já existe de verdade: não mexe
+        Date.now = () => key.redeemedAt; // refaz como se fosse no momento da ativação
+        if (key.plan === 'extra') {
+          if (liveLic(all[key.redeemedBy])) {
+            const lic = all[key.redeemedBy];
+            lic.extras = [...(lic.extras || []), { expiresAt: key.redeemedAt + key.days * DAY, boughtAt: key.redeemedAt }];
+          }
+        } else {
+          all[key.redeemedBy] = { ...nextLicense(existing, { plan: key.plan, days: key.days, byId: key.redeemedBy, code: key.code }), recovered: true };
+          rebuilt++;
+        }
+      }
+    }
+  } finally {
+    Date.now = realNow;
+  }
+  for (const product of ['security', 'mod']) for (const lic of Object.values(userLicenses(product))) delete lic.recovered;
+  g.settings.licRecovered = true;
+  saveGlobal();
+  return rebuilt;
+}
+
 module.exports = {
   PLANS,
+  recoverLicensesFromKeys,
   PRODUCTS,
   KEY_PRODUCTS,
   productOf,

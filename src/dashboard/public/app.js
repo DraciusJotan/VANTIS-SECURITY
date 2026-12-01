@@ -7,7 +7,13 @@
    ================================================================ */
 (() => {
   const root = document.getElementById('app');
-  const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null };
+  const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
+  // VANTIS Mod: área separada, com assinatura própria
+  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['config', 'Configuração']];
+  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', config: 'sliders' };
+  const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['entrada', 'Entrada de membros']];
+  const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
+  const isMod = () => S.product === 'mod' && canSeeMod();
 
   const TABS = [
     ['overview', 'Visão geral'],
@@ -291,7 +297,8 @@
     return el('aside', { class: 'hub', 'aria-label': 'Hub' },
       el('a', { class: 'hub-brand', href: '#/', title: 'VANTIS SECURITY' }, LOGO(),
         el('span', { class: 'hub-label hub-brand-text' }, 'VANTIS', el('small', {}, 'Hub'))),
-      inGuild ? guildNav() : null,
+      canSeeMod() ? productSwitch() : null,
+      inGuild ? (isMod() ? modGuildNav() : guildNav()) : null,
       el('nav', { class: 'hub-group', 'aria-label': 'Hub' },
         el('p', { class: 'hub-title hub-label' }, 'Hub'),
         item('servers', '#/', 'Servidores', 'servers'),
@@ -302,6 +309,27 @@
             item('pay', '#/pagamento', 'Pagamento', 'pay'))
         : null,
       el('div', { class: 'hub-foot' }, hubAccount(), toggle));
+  }
+
+  /** Security | Mod: cada produto tem as próprias seções no Hub. */
+  function productSwitch() {
+    const go = (product) => {
+      if (S.product === product) return;
+      if (Object.keys(S.dirty).length || Object.keys(S.modDirty).length) { toast('Salve ou descarte as alterações antes de trocar.', 'error'); return; }
+      S.product = product;
+      localStorage.setItem('vs_product', product);
+      const id = S.guildId;
+      S.data = null;
+      if (id) location.hash = product === 'mod' ? `#/g/${id}/m/overview` : `#/g/${id}/overview`;
+      else route();
+    };
+    const b = (product, label, ico) => el('button', {
+      class: `pswitch-btn${S.product === product ? ' on' : ''}`, type: 'button', title: product === 'mod' ? 'VANTIS Mod: moderação' : 'VANTIS Security: anti-raid',
+      'aria-pressed': String(S.product === product), onclick: () => go(product),
+    }, icon(ico), el('span', { class: 'hub-label' }, label));
+    return el('div', { class: `pswitch${S.product === 'mod' ? ' is-mod' : ''}`, role: 'group', 'aria-label': 'Produto' },
+      el('span', { class: 'pswitch-thumb', 'aria-hidden': 'true' }),
+      b('security', 'Security', 'shield'), b('mod', 'Mod', 'users'));
   }
 
   /** Cartão da conta no pé do Hub: foto, nome e situação do plano (abre a Assinatura). */
@@ -427,7 +455,12 @@
   function topbar() {
     const inGuild = Boolean(S.data);
     const crumbs = [];
-    if (inGuild) {
+    if (inGuild && S.data.product === 'mod') {
+      crumbs.push(el('a', { href: `#/g/${S.guildId}/m/overview` }, S.data.guild.name), el('span', { class: 'crumb-tag mod' }, 'Mod'));
+      const tab = S.data.locked ? 'Situação' : (MOD_TABS.find(([id]) => id === S.modTab) || [])[1];
+      if (tab) crumbs.push(S.modSection ? el('a', { href: `#/g/${S.guildId}/m/config` }, tab) : el('span', {}, tab));
+      if (S.modSection) crumbs.push(el('span', {}, (MOD_GROUPS.find(([id]) => id === S.modSection) || [])[1]));
+    } else if (inGuild) {
       crumbs.push(el('a', { href: `#/g/${S.guildId}/overview` }, S.data.guild.name));
       const tab = S.data.locked ? 'Situação' : (TABS.find(([id]) => id === S.tab) || [])[1];
       if (tab) crumbs.push(S.section ? el('a', { href: `#/g/${S.guildId}/config` }, tab) : el('span', {}, tab));
@@ -560,14 +593,16 @@
   function viewPicker() {
     const { guilds, inviteUrl } = S.me;
     const cards = guilds.map((g) => {
-      const status = g.lockdown ? 'alert' : g.license?.active ? 'ok' : 'off';
-      return el('button', { class: `practice-card server-card st-${status}`, type: 'button', onclick: () => (location.hash = `#/g/${g.id}/overview`) },
+      const mod = isMod();
+      const lic = mod ? g.modLicense : g.license;
+      const status = !mod && g.lockdown ? 'alert' : lic?.active ? 'ok' : 'off';
+      return el('button', { class: `practice-card server-card st-${status}`, type: 'button', onclick: () => (location.hash = mod ? `#/g/${g.id}/m/overview` : `#/g/${g.id}/overview`) },
         el('span', { class: 'server-glow', 'aria-hidden': 'true' }),
         el('div', { class: 'card-top' }, guildIco(g),
           el('div', { class: 'server-id' }, el('h2', {}, g.name), el('p', {}, `${g.memberCount ?? '?'} membros`))),
         el('div', { class: 'server-status' },
           el('span', { class: `dot ${status}`, 'aria-hidden': 'true' }),
-          g.lockdown ? el('span', { class: 'sig alert' }, 'Modo de emergência ativo') : licenseBadge(g.license)),
+          !mod && g.lockdown ? el('span', { class: 'sig alert' }, 'Modo de emergência ativo') : mod && !lic?.active ? el('span', { class: 'sig alert' }, 'Sem o Mod') : licenseBadge(lic)),
         el('span', { class: 'go' }, 'Abrir painel', icon('right', 'ico tiny')));
     });
     cards.push(el('a', { class: 'practice-card add', href: inviteUrl, target: '_blank', rel: 'noopener' },
@@ -635,7 +670,7 @@
     const group = CONFIG_GROUPS.some(([g]) => g === tab);
     S.tab = TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : 'overview');
     S.section = group ? tab : null;
-    if (S.guildId !== id || !S.data) {
+    if (S.guildId !== id || !S.data || S.data.product === 'mod') {
       S.dirty = {};
       mount(loading('Carregando servidor…'));
       try {
@@ -773,6 +808,301 @@
         recent.length ? el('div', { class: 'inc-list' }, recent.map(incidentItem)) : el('div', { class: 'empty' }, 'Nenhum incidente registrado até agora.'))];
   }
 
+  // ================================================================ VANTIS Mod
+  async function openModGuild(id, tab) {
+    const group = MOD_GROUPS.some(([g]) => g === tab);
+    S.modTab = MOD_TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : 'overview');
+    S.modSection = group ? tab : null;
+    if (S.guildId !== id || !S.data || S.data.product !== 'mod') {
+      S.modDirty = {};
+      mount(loading('Carregando moderação…'));
+      try {
+        S.data = await api('GET', `/api/guilds/${id}/mod`);
+        S.guildId = id;
+      } catch (e) {
+        toast(e.message, 'error');
+        location.hash = '#/';
+        return;
+      }
+    }
+    renderModGuild();
+  }
+
+  function renderModGuild() {
+    clearTimeout(S.poll);
+    const d = S.data;
+    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, config: viewModConfig }[S.modTab];
+    mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
+  }
+
+  async function reloadMod() {
+    S.data = await api('GET', `/api/guilds/${S.guildId}/mod`);
+    renderModGuild();
+  }
+
+  function modGuildNav() {
+    const d = S.data;
+    const list = el('div', { class: 'switcher-list', role: 'menu', hidden: true },
+      (S.me.guilds || []).map((g) => el('a', { class: `switcher-row${g.id === S.guildId ? ' current' : ''}`, role: 'menuitem', href: `#/g/${g.id}/m/overview` },
+        guildIco(g), el('span', { class: 'grow' }, g.name), el('span', { class: `dot ${g.modLicense?.active ? 'ok' : 'off'}`, title: g.modLicense?.active ? 'Com o Mod' : 'Sem o Mod' }))),
+      el('a', { class: 'switcher-row all', role: 'menuitem', href: '#/' }, icon('servers'), el('span', {}, 'Todos os servidores')));
+    const btn = el('button', { class: 'switcher', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: `Servidor: ${d.guild.name}` },
+      guildIco(d.guild), el('span', { class: 'hub-label switcher-name' }, el('small', {}, 'Servidor · Mod'), d.guild.name), el('span', { class: 'hub-label' }, icon('chev', 'ico tiny')));
+    const wrap = el('div', { class: 'switcher-wrap' }, btn, list);
+    const close = () => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', onDoc); };
+    const onDoc = (e) => { if (!wrap.contains(e.target)) close(); };
+    btn.addEventListener('click', (e) => { e.stopPropagation(); if (list.hidden) { list.hidden = false; btn.setAttribute('aria-expanded', 'true'); document.addEventListener('click', onDoc); } else close(); });
+    const tabs = d.locked ? [['overview', 'Situação']] : MOD_TABS;
+    return el('nav', { class: 'hub-group guild', 'aria-label': 'Moderação do servidor' }, wrap,
+      tabs.map(([id, label]) => {
+        const active = S.modTab === id && !(id === 'config' && S.modSection);
+        return [
+          el('a', { class: `hub-item${active ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${id}`, title: label, 'aria-current': active ? 'page' : null },
+            icon(MOD_TAB_ICON[id]), el('span', { class: 'hub-label' }, label)),
+          id === 'config' && S.modTab === 'config'
+            ? el('div', { class: 'hub-sub' }, MOD_GROUPS.map(([gid, gl]) => el('a', { class: `hub-subitem${S.modSection === gid ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${gid}` }, gl)))
+            : null,
+        ];
+      }));
+  }
+
+  function viewModLocked() {
+    const d = S.data;
+    const acc = d.account || {};
+    const free = (acc.slots || 0) - (acc.servers || []).length;
+    let card;
+    if (acc.active && !acc.owner) {
+      card = el('div', { class: 'signal-card attention' },
+        el('h2', {}, free > 0 ? 'O Mod ainda não está ligado aqui' : 'Suas vagas do Mod estão em uso'),
+        el('p', {}, free > 0 ? `Seu VANTIS Mod tem ${free} vaga(s) livre(s). Use uma aqui.` : 'Libere a vaga de outro servidor na sua Assinatura ou compre um servidor adicional do Mod.'),
+        el('div', { class: 'signal-facts' }, el('a', { class: 'btn ghost', href: '#/assinatura' }, 'Abrir minha assinatura')));
+    } else {
+      card = el('div', { class: 'signal-card alert' },
+        el('h2', {}, 'Este servidor não tem o VANTIS Mod'),
+        el('p', {}, 'A moderação completa (comandos, automod, anti-NSFW e anti-gore, logs, verificação) é uma assinatura separada do Security.'),
+        el('div', { class: 'signal-facts' }, el('a', { class: 'btn', href: '/loja' }, 'Ver planos do Mod'), el('a', { class: 'btn ghost', href: '#/assinatura' }, 'Ativar uma key')));
+    }
+    return [pageHead(d.guild.name, 'Moderação deste servidor.'), card];
+  }
+
+  function viewModOverview() {
+    const d = S.data;
+    const st = d.stats;
+    const mod = d.mod;
+    const word = mod.enabled ? 'Moderação ativa' : 'Moderação pausada';
+    const hero = el('section', { class: `hero ${mod.enabled ? 'state-ok' : 'state-paused'}` },
+      radarField('radar hero-radar'),
+      el('div', { class: 'hero-grad', 'aria-hidden': 'true' }),
+      el('div', { class: 'hero-inner' },
+        el('div', { class: 'hero-copy' },
+          el('p', { class: 'hero-guild' }, guildIco(d.guild), el('span', {}, d.guild.name), el('span', { class: 'crumb-tag mod' }, 'VANTIS Mod')),
+          el('h1', { class: 'hero-title' }, el('span', { class: 'state-dot', 'aria-hidden': 'true' }), word),
+          el('p', { class: 'hero-lead' },
+            el('span', { class: 'hero-next' }, mod.enabled ? 'Automod, comandos de moderação e logs funcionando neste servidor.' : 'Nada está sendo moderado automaticamente.'),
+            el('span', { class: 'hero-meta' }, d.aiAvailable ? 'Análise de imagens por IA ligada.' : 'Análise de imagens por IA ainda não configurada neste bot.')),
+          el('div', { class: 'hero-actions' },
+            mod.enabled
+              ? el('a', { class: 'btn ghost', href: `#/g/${d.guild.id}/m/modules` }, 'Ver módulos')
+              : el('button', { class: 'btn hero-cta', type: 'button', onclick: () => saveMod({ enabled: true }) }, 'Ligar moderação')))));
+    const stats = el('div', { class: 'stats' },
+      el('div', { class: 'stat' }, el('b', { 'data-count': st.cases24h }, st.cases24h), el('span', {}, 'casos em 24h')),
+      el('div', { class: 'stat' }, el('b', { 'data-count': st.automod24h }, st.automod24h), el('span', {}, 'mensagens barradas em 24h')),
+      el('div', { class: 'stat' }, el('b', { 'data-count': st.warnsActive }, st.warnsActive), el('span', {}, 'warns ativos')),
+      el('a', { class: 'stat link', href: `#/g/${d.guild.id}/m/modules` }, el('b', { 'data-count': modModulesOn(mod), 'data-suffix': `/${MOD_MODULE_COUNT}` }, `${modModulesOn(mod)}/${MOD_MODULE_COUNT}`), el('span', {}, 'módulos ligados')));
+    const pending = [
+      [!mod.modLogChannelId, 'Escolher o canal dos casos de moderação (Configuração → Moderação)', 'moderacao'],
+      [!mod.logChannelId, 'Escolher o canal de logs (Configuração → Logs)', 'logs'],
+    ].filter(([bad]) => bad);
+    const signal = pending.length
+      ? el('div', { class: 'signal-card attention' }, el('h2', {}, 'Falta pouco'), el('ul', {}, pending.map(([, t]) => el('li', {}, t))),
+          el('div', { class: 'signal-facts' }, pending.map(([, , g]) => el('a', { href: `#/g/${d.guild.id}/m/${g}` }, `Abrir ${MOD_GROUPS.find(([id]) => id === g)[1]}`))))
+      : null;
+    const recent = d.cases.slice(0, 5);
+    return [hero, stats, signal ? el('div', { class: 'section' }, signal) : null,
+      el('div', { class: 'section' },
+        el('div', { class: 'section-head' }, el('div', {}, el('h2', {}, 'Últimos casos'), el('p', {}, 'Ações de moderação mais recentes, manuais e automáticas.')),
+          el('a', { class: 'btn ghost small', href: `#/g/${d.guild.id}/m/cases` }, 'Ver todos')),
+        recent.length ? el('div', { class: 'inc-list' }, recent.map(caseItem)) : el('div', { class: 'empty' }, 'Nenhum caso ainda. Use /warn, /timeout, /ban ou deixe o automod trabalhar.'))];
+  }
+
+  function caseItem(c) {
+    const sev = { ban: 'critical', tempban: 'high', kick: 'high', timeout: 'medium', warn: 'medium' }[c.type] || 'low';
+    return el('div', { class: `inc sev-${sev} case-item${c.type === 'warn' && !c.active ? ' revoked' : ''}` },
+      el('div', { class: 'inc-top' },
+        el('b', {}, `#${c.id}  ${c.label}`),
+        el('span', { class: `sig ${c.auto ? 'idle' : 'ok'}` }, c.auto ? 'automático' : `por @${c.modName || 'moderador'}`),
+        c.type === 'warn' && !c.active ? el('span', { class: 'sig idle' }, 'anulado') : null,
+        el('span', { class: 'inc-when' }, ago(c.at))),
+      el('p', { class: 'inc-sum' }, el('strong', {}, `@${c.userName || c.userId}`), `  ${c.reason}`),
+      c.type === 'warn' && c.active ? el('div', { class: 'inc-actions' }, el('button', { class: 'btn ghost small', type: 'button', onclick: () => revokeWarn(c.id) }, 'Anular warn')) : null);
+  }
+
+  async function revokeWarn(n) {
+    try { await api('POST', `/api/guilds/${S.guildId}/mod/cases/${n}/revoke`); toast(`Warn #${n} anulado: não conta mais.`); await reloadMod(); }
+    catch (e) { toast(e.message, 'error'); }
+  }
+
+  function viewModCases() {
+    const d = S.data;
+    const F = [['all', 'Todos', () => true], ['warn', 'Warns', (c) => c.type === 'warn'], ['ban', 'Banimentos', (c) => c.type === 'ban' || c.type === 'tempban'],
+      ['timeout', 'Castigos', (c) => c.type === 'timeout'], ['kick', 'Expulsões', (c) => c.type === 'kick'], ['auto', 'Automáticos', (c) => c.auto]];
+    const f = F.find(([id]) => id === S.caseFilter) || F[0];
+    const list = d.cases.filter(f[2]);
+    return [pageHead('Casos', `Tudo o que a moderação fez neste servidor. ${d.stats.totalCases} caso(s) no total; os 100 mais recentes aparecem aqui.`),
+      el('div', { class: 'chips', role: 'tablist' }, F.map(([id, label, fn]) => el('button', { class: 'chip', type: 'button', role: 'tab', 'aria-selected': String(S.caseFilter === id || (!S.caseFilter && id === 'all')), onclick: () => { S.caseFilter = id; renderModGuild(); } },
+        label, el('span', { class: 'chip-n' }, String(d.cases.filter(fn).length))))),
+      list.length ? el('div', { class: 'inc-list mt-16' }, list.map(caseItem)) : el('div', { class: 'empty mt-16' }, 'Nenhum caso com esse filtro.')];
+  }
+
+  // módulos do Mod (interruptores que valem na hora)
+  const MOD_MODULES = [
+    { area: 'Automod', items: [
+      { key: 'automodEnabled', name: 'Automod', desc: 'Liga todos os filtros de mensagens.', icon: 'shield', go: 'automod', master: true },
+      { key: 'amBadWords', name: 'Palavras proibidas', desc: 'Palavrões, ofensas e a sua lista, mesmo disfarçados.', icon: 'msg', go: 'automod' },
+      { key: 'amInvites', name: 'Convites', desc: 'Apaga convites de outros servidores.', icon: 'mail', go: 'automod' },
+      { key: 'amLinks', name: 'Links', desc: 'Só deixa links dos sites permitidos.', icon: 'link', go: 'automod' },
+      { key: 'amMentions', name: 'Menções em massa', desc: 'Barra quem marca gente demais.', icon: 'users', go: 'automod' },
+      { key: 'amCaps', name: 'CAPS', desc: 'Apaga mensagens quase todas em maiúsculas.', icon: 'alert', go: 'automod' },
+      { key: 'amEmoji', name: 'Emojis', desc: 'Barra mensagens com emojis demais.', icon: 'modules', go: 'automod' },
+      { key: 'amFlood', name: 'Flood', desc: 'Barra quem manda mensagens rápido demais.', icon: 'pulse', go: 'automod' },
+      { key: 'amNewlines', name: 'Paredão', desc: 'Barra mensagens com linhas demais.', icon: 'sliders', go: 'automod' },
+      { key: 'amZalgo', name: 'Zalgo', desc: 'Apaga texto corrompido que polui o chat.', icon: 'eye', go: 'automod' },
+    ] },
+    { area: 'Inteligência artificial', items: [
+      { key: 'aiNsfw', name: 'Anti-NSFW', desc: 'Apaga imagens com nudez fora dos canais +18.', icon: 'eye', go: 'ia', ai: true },
+      { key: 'aiGore', name: 'Anti-gore', desc: 'Apaga imagens com violência gráfica.', icon: 'alert', go: 'ia', ai: true },
+      { key: 'aiText', name: 'Texto tóxico', desc: 'Ódio, assédio e ameaças, mesmo sem palavrão.', icon: 'msg', go: 'ia', ai: true },
+    ] },
+    { area: 'Logs', items: [
+      { key: 'logMessages', name: 'Mensagens', desc: 'Apagadas e editadas, com o conteúdo.', icon: 'msg', go: 'logs' },
+      { key: 'logMembers', name: 'Membros', desc: 'Entradas, saídas e banimentos.', icon: 'users', go: 'logs' },
+      { key: 'logRoles', name: 'Cargos e apelidos', desc: 'Quem ganhou ou perdeu cargo.', icon: 'key', go: 'logs' },
+      { key: 'logVoice', name: 'Voz', desc: 'Entradas e trocas de canal de voz.', icon: 'pulse', go: 'logs' },
+    ] },
+    { area: 'Entrada e moderação', items: [
+      { key: 'verifyEnabled', name: 'Verificação', desc: 'Botão "Verificar" para liberar o servidor.', icon: 'lock', go: 'entrada' },
+      { key: 'welcomeEnabled', name: 'Boas-vindas', desc: 'Mensagem para quem entra.', icon: 'door', go: 'entrada' },
+      { key: 'leaveEnabled', name: 'Saída', desc: 'Aviso quando alguém sai.', icon: 'undo', go: 'entrada' },
+      { key: 'dmOnAction', name: 'DM ao punir', desc: 'Quem é punido recebe o motivo por DM.', icon: 'mail', go: 'moderacao' },
+    ] },
+  ];
+  const MOD_SWITCHABLE = MOD_MODULES.flatMap((g) => g.items).filter((m) => !m.master);
+  const MOD_MODULE_COUNT = MOD_SWITCHABLE.length;
+  const modModulesOn = (mod) => MOD_SWITCHABLE.filter((m) => mod[m.key]).length;
+
+  function viewModModules() {
+    const d = S.data;
+    const mod = d.mod;
+    const tile = (m) => {
+      const on = Boolean(mod[m.key]);
+      const needsAi = m.ai && !d.aiAvailable;
+      const live = on && mod.enabled && (!m.ai || d.aiAvailable) && (m.master || m.go !== 'automod' || mod.automodEnabled);
+      return el('article', { class: `module${live ? ' live' : ''}${m.master ? ' master' : ''}${S.justToggled === m.key ? (on ? ' just-on' : ' just-off') : ''}` },
+        el('div', { class: 'module-head' }, el('span', { class: 'module-ico' }, icon(m.icon)),
+          el('label', { class: 'toggle', title: on ? 'Desligar' : 'Ligar' },
+            el('input', { type: 'checkbox', checked: on, 'aria-label': `${m.name}: ${on ? 'ligado' : 'desligado'}`, onchange: (e) => toggleModModule(m, e.target.checked, e.target) }), el('span', {}))),
+        el('h3', {}, m.name), el('p', {}, m.desc),
+        el('div', { class: 'module-foot' },
+          el('span', { class: 'module-state' }, !on ? 'Desligado' : needsAi ? 'Ligado, mas a IA não está configurada' : live ? 'Armado' : 'Ligado, mas o automod está desligado'),
+          el('a', { href: `#/g/${S.guildId}/m/${m.go}` }, 'Ajustar')));
+    };
+    return [pageHead('Módulos do Mod', `${modModulesOn(mod)} de ${MOD_MODULE_COUNT} módulos ligados. Cada um vale na hora.`),
+      !mod.enabled ? el('div', { class: 'signal-card alert' }, el('h2', {}, 'A moderação está pausada'), el('p', {}, 'Nenhum módulo age enquanto ela estiver pausada.'),
+        el('div', { class: 'signal-facts' }, el('button', { class: 'btn', type: 'button', onclick: () => saveMod({ enabled: true }) }, 'Ligar moderação'))) : null,
+      MOD_MODULES.map((g) => el('section', { class: 'module-area' }, el('h2', {}, g.area), el('div', { class: 'module-grid' }, g.items.map(tile))))];
+  }
+
+  async function toggleModModule(m, on, ctl) {
+    if (ctl) ctl.disabled = true;
+    try {
+      const r = await api('PATCH', `/api/guilds/${S.guildId}/mod`, { [m.key]: on });
+      S.data.mod = r.mod;
+      toast(`${m.name}: ${on ? 'ligado' : 'desligado'}.`);
+      S.justToggled = m.key; S.skipReveal = true;
+      renderModGuild();
+      S.justToggled = null;
+    } catch (e) { toast(e.message, 'error'); if (ctl) { ctl.disabled = false; ctl.checked = !on; } }
+  }
+
+  async function saveMod(partial) {
+    try {
+      const r = await api('PATCH', `/api/guilds/${S.guildId}/mod`, partial);
+      S.data.mod = r.mod;
+      S.modDirty = {};
+      toast(r.changed ? 'Configuração do Mod salva. Já está valendo.' : 'Nada mudou.');
+      renderModGuild();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  const modValue = (key) => (key in S.modDirty ? S.modDirty[key] : S.data.mod[key]);
+  function setModDirty(key, value) {
+    if (JSON.stringify(value) === JSON.stringify(S.data.mod[key])) delete S.modDirty[key];
+    else S.modDirty[key] = value;
+    document.querySelectorAll(`[data-mkey="${key}"]`).forEach((r) => r.classList.toggle('dirty', key in S.modDirty));
+    document.getElementById('savebar').replaceWith(modSaveBar());
+  }
+  function modSaveBar() {
+    const n = Object.keys(S.modDirty).length;
+    if (!n || !isMod()) return el('div', { id: 'savebar', hidden: true });
+    return el('div', { id: 'savebar', class: 'savebar', role: 'region', 'aria-label': 'Alterações não salvas' },
+      el('span', {}, `${n} alteração(ões) não salva(s)`),
+      el('button', { class: 'btn ghost small', type: 'button', onclick: () => { S.modDirty = {}; renderModGuild(); } }, 'Descartar'),
+      el('button', { class: 'btn small', type: 'button', onclick: () => saveMod(S.modDirty) }, 'Salvar'));
+  }
+
+  function modControl(spec) {
+    const d = S.data;
+    const v = modValue(spec.key);
+    const id = `mcfg-${spec.key}`;
+    const set = (val) => setModDirty(spec.key, val);
+    if (spec.type === 'bool') return el('label', { class: 'toggle' }, el('input', { type: 'checkbox', id, checked: Boolean(v), onchange: (e) => set(e.target.checked) }), el('span', {}));
+    if (spec.type === 'int') {
+      return el('label', { class: 'num-field', for: id }, el('input', { type: 'number', id, min: spec.min, max: spec.max, step: '1', value: v, inputmode: 'numeric',
+        oninput: (e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) set(n); } }));
+    }
+    const select = (opts) => el('select', { id, onchange: (e) => set(e.target.value || null) }, opts);
+    if (spec.type === 'choice') return select(spec.choices.map((c) => el('option', { value: c.value, selected: c.value === v }, c.name)));
+    if (spec.type === 'channel') return select([el('option', { value: '' }, 'Nenhum'), ...d.channels.map((c) => el('option', { value: c.id, selected: c.id === v }, `#${c.name}${c.parent ? ` · ${c.parent}` : ''}`))]);
+    if (spec.type === 'role') return select([el('option', { value: '' }, 'Nenhum'), ...d.roles.map((r) => el('option', { value: r.id, selected: r.id === v }, `@${r.name}`))]);
+    if (spec.type === 'roles' || spec.type === 'channels') {
+      const items = spec.type === 'roles' ? d.roles.map((r) => [r.id, `@${r.name}`]) : d.channels.map((c) => [c.id, `#${c.name}`]);
+      const chosen = new Set(v || []);
+      return el('div', { class: 'pick-list', id, role: 'group', 'aria-label': spec.label },
+        items.length ? items.map(([iid, label]) => el('button', { class: `pick${chosen.has(iid) ? ' on' : ''}`, type: 'button', 'aria-pressed': String(chosen.has(iid)), onclick: (e) => {
+          if (chosen.has(iid)) chosen.delete(iid); else chosen.add(iid);
+          e.currentTarget.classList.toggle('on'); e.currentTarget.setAttribute('aria-pressed', String(chosen.has(iid)));
+          set([...chosen]);
+        } }, label)) : el('span', { class: 'hint' }, 'Nada para escolher.'));
+    }
+    if (spec.type === 'words' || spec.type === 'domains') {
+      return el('textarea', { id, rows: '5', class: 'list-area', placeholder: spec.type === 'words' ? 'uma palavra por linha' : 'um site por linha', oninput: (e) => set(e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)) }, (v || []).join('\n'));
+    }
+    if (spec.type === 'text') return el('textarea', { id, rows: '3', maxlength: String(spec.max || 500), oninput: (e) => set(e.target.value) }, v || '');
+    return el('span', {}, String(v));
+  }
+
+  function viewModConfig() {
+    const d = S.data;
+    const only = S.modSection;
+    const groups = Object.entries(d.spec).filter(([id]) => !only || id === only);
+    const wide = (t) => ['roles', 'channels', 'words', 'domains', 'text'].includes(t);
+    const cards = groups.map(([id, group]) => el('section', { class: 'set-card', id: `mgrp-${id}` },
+      el('div', { class: 'set-desc' }, el('h2', {}, group.title), el('p', {}, group.description),
+        id === 'ia' && !d.aiAvailable ? el('p', { class: 'form-msg info mt-16' }, 'A análise por IA ainda não está configurada neste bot. Os filtros funcionam assim que ela for ligada.') : null,
+        id === 'entrada' ? el('button', { class: 'btn ghost small mt-16', type: 'button', onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          try { await api('POST', `/api/guilds/${S.guildId}/mod/verify-panel`); toast('Mensagem de verificação publicada no canal.'); }
+          catch (err) { toast(err.message, 'error'); }
+          e.currentTarget.disabled = false;
+        } }, 'Publicar mensagem de verificação') : null),
+      el('div', { class: 'set-body wide' }, group.options.map((spec) =>
+        el('div', { class: `cfg-row${wide(spec.type) ? ' stacked' : ''}${spec.key in S.modDirty ? ' dirty' : ''}`, 'data-mkey': spec.key, 'data-key': spec.key },
+          el('div', {}, el('label', { for: `mcfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help)),
+          el('div', { class: 'cfg-ctl' }, modControl(spec)))))));
+    if (only) return [pageHead(d.spec[only]?.title || 'Configuração', d.spec[only]?.description || ''), cards];
+    return [pageHead('Configuração do Mod', 'Ajuste a moderação deste servidor. Escolha uma área no Hub para ver só ela.'), cards];
+  }
+
   // ---------------------------------------------------------------- módulos
   // Cada módulo é uma proteção que liga e desliga na hora. Os que não têm chave própria
   // funcionam enquanto a Proteção geral estiver ligada.
@@ -908,7 +1238,11 @@
     add('Hub', 'Loja', 'Planos e servidores adicionais', '/loja');
     if (S.me.isOwner) add('Somente dono', 'Pagamento', 'Keys, assinantes e vendas', '#/pagamento');
     for (const g of S.me.guilds || []) add('Servidores', g.name, 'Abrir o servidor', `#/g/${g.id}/overview`);
-    if (S.data && S.guildId && !S.data.locked) {
+    if (S.data && S.guildId && !S.data.locked && S.data.product === 'mod') {
+      const gid = S.guildId;
+      for (const [id, label] of MOD_TABS) add(`${S.data.guild.name} · Mod`, label, 'Seção do Mod', `#/g/${gid}/m/${id}`);
+      for (const [id, group] of Object.entries(S.data.spec || {})) for (const o of group.options) add(`Mod · ${group.title}`, o.label, o.help, `#/g/${gid}/m/${id}`, o.key);
+    } else if (S.data && S.guildId && !S.data.locked) {
       const gid = S.guildId;
       for (const [id, label] of TABS) add(S.data.guild.name, label, 'Seção do servidor', `#/g/${gid}/${id}`);
       for (const [id, label] of CONFIG_GROUPS) add('Configuração', label, 'Área da configuração', `#/g/${gid}/${id}`);
@@ -1078,8 +1412,11 @@
 
   /** Assinatura da conta (menu do perfil): plano, key, vagas, ativar key. */
   function viewAccount() {
-    const acc = S.me.account || {};
+    const product = canSeeMod() ? S.accountProduct : 'security';
+    const pname = product === 'mod' ? 'VANTIS Mod' : 'VANTIS Security';
+    const acc = (product === 'mod' ? S.me.modAccount : S.me.account) || {};
     const sales = S.me.sales || {};
+    const freeAt = product === 'mod' ? sales.modFreeKeyAvailableAt : sales.freeKeyAvailableAt;
     const used = (acc.servers || []).length;
     const slotsLine = `${used} de ${acc.slots} vagas em uso`;
 
@@ -1088,15 +1425,17 @@
       statusCard = el('div', { class: 'signal-card' }, el('h2', {}, 'Você é dono do bot'), el('p', {}, 'Seus servidores funcionam sem assinatura.'));
     } else if (acc.active) {
       statusCard = el('div', { class: 'signal-card' },
-        el('h2', {}, `Assinatura ativa · ${acc.label}`),
+        el('h2', {}, `${pname} ativo · ${acc.label}`),
         el('p', {}, `Válida até ${fmtDay(acc.expiresAt)} (${daysLeft(acc.expiresAt)} dia(s) restantes). Protege até ${acc.slots} servidores em que você é dono ou administrador: ${slotsLine}.`),
         el('div', { class: 'signal-facts' },
           el('a', { class: 'btn ghost small', href: '/loja' }, 'Renovar na Loja'),
           el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')));
     } else {
       statusCard = el('div', { class: 'signal-card alert' },
-        el('h2', {}, acc.expiresAt ? 'Assinatura expirada' : 'Você ainda não tem assinatura'),
-        el('p', {}, 'Com a assinatura, o VANTIS protege até 3 servidores em que você é dono ou administrador. Compre na Loja ou ative uma key abaixo.'),
+        el('h2', {}, acc.expiresAt ? `${pname}: assinatura expirada` : `Você ainda não tem o ${pname}`),
+        el('p', {}, product === 'mod'
+          ? 'Com o VANTIS Mod, a moderação completa (comandos, automod, anti-NSFW e logs) funciona em até 3 servidores seus. Compre na Loja ou ative uma key abaixo.'
+          : 'Com a assinatura, o VANTIS protege até 3 servidores em que você é dono ou administrador. Compre na Loja ou ative uma key abaixo.'),
         el('div', { class: 'signal-facts' }, el('a', { class: 'btn', href: '/loja' }, 'Ver planos na Loja')));
     }
 
@@ -1119,7 +1458,7 @@
             (acc.serverList || []).length
               ? el('ul', { class: 'trust-list' }, acc.serverList.map((g) => el('li', {},
                   el('div', { class: 'grow' }, el('b', {}, g.name), el('small', {}, g.id)),
-                  el('a', { class: 'btn ghost small', href: `#/g/${g.id}/overview` }, 'Abrir'),
+                  el('a', { class: 'btn ghost small', href: product === 'mod' ? `#/g/${g.id}/m/overview` : `#/g/${g.id}/overview` }, 'Abrir'),
                   el('button', { class: 'btn ghost small', type: 'button', onclick: () => releaseSlot(g.id, g.name) }, 'Liberar vaga'))))
               : el('p', { class: 'hint' }, 'Nenhum servidor usa vaga ainda. Abra um servidor em que você é administrador e ele entra sozinho.'),
             el('p', { class: 'hint mt-16' }, `${slotsLine}. `, el('a', { href: '/loja#adicional' }, 'Comprar servidor adicional'))))
@@ -1135,7 +1474,10 @@
         const r = await api('POST', '/api/account/redeem', { code: input.value });
         sessionStorage.removeItem('vs_pending_key');
         S.me.account = r.account;
-        toast('Key ativada na sua conta. Seus servidores já entram sozinhos nas vagas.');
+        S.me.modAccount = r.modAccount;
+        if (r.product === 'mod') S.accountProduct = 'mod';
+        if (r.product === 'security') S.accountProduct = 'security';
+        toast(r.product === 'combo' ? 'Combo ativado: Security e Mod na sua conta.' : `Key do ${r.product === 'mod' ? 'Mod' : 'Security'} ativada. Seus servidores já entram sozinhos nas vagas.`);
         renderAccount();
       } catch (err) { toast(err.message, 'error'); btn.disabled = false; btn.textContent = 'Ativar key'; }
     } }, input, btn);
@@ -1146,18 +1488,18 @@
       el('div', { class: 'set-body wide' }, redeem,
         el('p', { class: 'hint' }, 'Ao ativar uma key você concorda com os ', el('a', { href: '/termos', target: '_blank', rel: 'noopener' }, 'Termos de uso'), '.')));
 
-    const freeAvailable = sales.freeKeyEnabled && Date.now() >= (sales.freeKeyAvailableAt || 0);
+    const freeAvailable = sales.freeKeyEnabled && Date.now() >= (freeAt || 0);
     const freeCard = sales.freeKeyEnabled && !acc.owner && !(acc.active && acc.plan !== 'free')
       ? el('section', { class: 'set-card' },
-          el('div', { class: 'set-desc' }, el('h2', {}, 'Key grátis de 24h'), el('p', {}, 'Passe por um link rápido com anúncio e receba uma key pessoal válida por 24h. Uma por conta a cada 24h.')),
+          el('div', { class: 'set-desc' }, el('h2', {}, `Key grátis de 24h do ${product === 'mod' ? 'Mod' : 'Security'}`), el('p', {}, 'Passe por um link rápido com anúncio e receba uma key pessoal válida por 24h. Uma por conta a cada 24h, para cada produto.')),
           el('div', { class: 'set-body wide' },
             freeAvailable
               ? el('button', { class: 'btn', type: 'button', onclick: async (e) => {
                   e.currentTarget.disabled = true;
-                  try { const r = await api('POST', '/api/freekey/start'); location.href = r.url; }
+                  try { const r = await api('POST', '/api/freekey/start', { product }); location.href = r.url; }
                   catch (err) { toast(err.message, 'error'); e.currentTarget.disabled = false; }
                 } }, 'Pegar key grátis')
-              : el('p', { class: 'hint' }, `Você já pegou uma key grátis. A próxima fica disponível em ${fmtDay(sales.freeKeyAvailableAt)}.`)))
+              : el('p', { class: 'hint' }, `Você já pegou uma key grátis. A próxima fica disponível em ${fmtDay(freeAt)}.`)))
       : null;
 
     const history = (acc.history || []).length
@@ -1170,8 +1512,15 @@
                 el('small', {}, fmtDay(h.at))))))))
       : null;
 
+    const tabs = canSeeMod()
+      ? el('div', { class: 'chips acct-tabs', role: 'tablist', 'aria-label': 'Produto' },
+          [['security', 'VANTIS Security'], ['mod', 'VANTIS Mod']].map(([id, label]) => el('button', {
+            class: 'chip', type: 'button', role: 'tab', 'aria-selected': String(product === id),
+            onclick: () => { S.accountProduct = id; renderAccount(); },
+          }, label)))
+      : null;
     return [
-      pageHead('Assinatura', 'A assinatura é da sua conta e protege até 3 servidores em que você é dono ou administrador. Servidores a mais entram como adicionais.'),
+      pageHead('Assinatura', 'Cada produto tem a própria assinatura, que protege até 3 servidores em que você é dono ou administrador. Servidores a mais entram como adicionais.', tabs),
       statusCard, keyCard, slotsCard, redeemCard, freeCard, history,
     ];
   }
@@ -1196,24 +1545,27 @@
     });
     if (!ok) return;
     try {
-      const r = await api('POST', '/api/account/release', { guildId });
+      const r = await api('POST', '/api/account/release', { guildId, product: S.accountProduct });
       S.me.account = r.account;
+      S.me.modAccount = r.modAccount;
       toast('Vaga liberada.');
       renderAccount();
     } catch (e) { toast(e.message, 'error'); }
   }
 
   async function cancelPlan() {
-    const acc = S.me.account;
+    const product = S.accountProduct;
+    const acc = product === 'mod' ? S.me.modAccount : S.me.account;
     const ok = await confirmBox({
-      title: 'Cancelar a assinatura da sua conta?',
+      title: `Cancelar o ${product === 'mod' ? 'VANTIS Mod' : 'VANTIS Security'}?`,
       text: `O plano **${acc.label}** termina **agora**, mesmo com tempo restante (até ${fmtDay(acc.expiresAt)}). A proteção para na hora em **todos os servidores** da sua conta e o tempo que sobrou é perdido. Para voltar, é preciso uma nova key.`,
       ok: 'Cancelar plano',
     });
     if (!ok) return;
     try {
-      const r = await api('POST', '/api/account/cancel');
+      const r = await api('POST', '/api/account/cancel', { product });
       S.me.account = r.account;
+      S.me.modAccount = r.modAccount;
       toast('Assinatura cancelada.');
       renderAccount();
     } catch (e) { toast(e.message, 'error'); }
@@ -1239,6 +1591,12 @@
 
   function viewOwner() {
     const o = S.owner;
+    const product = el('select', { id: 'k-product' }, [['security', 'VANTIS Security'], ['mod', 'VANTIS Mod'], ['combo', 'Combo (os dois)']].map(([v, t]) => el('option', { value: v }, t)));
+    product.addEventListener('change', () => {
+      // o combo vale só para planos
+      [...plan.options].forEach((op) => { op.disabled = product.value === 'combo' && op.value === 'extra'; });
+      if (product.value === 'combo' && plan.value === 'extra') { plan.value = 'monthly'; plan.dispatchEvent(new Event('change')); }
+    });
     const plan = el('select', { id: 'k-plan' }, [['monthly', 'Mensal (30 dias)'], ['semiannual', 'Semestral (180 dias)'], ['annual', 'Anual (365 dias)'], ['custom', 'Plano personalizado'], ['extra', 'Servidor adicional']].map(([v, t]) => el('option', { value: v }, t)));
     const days = el('input', { id: 'k-days', type: 'number', min: '1', max: '3650', value: '30', disabled: true });
     plan.addEventListener('change', () => {
@@ -1257,7 +1615,7 @@
     const gen = el('form', { class: 'owner-gen', onsubmit: async (e) => {
       e.preventDefault();
       try {
-        const r = await api('POST', '/api/owner/keys', { plan: plan.value, days: Number(days.value), quantity: Number(qty.value), note: note.value });
+        const r = await api('POST', '/api/owner/keys', { product: product.value, plan: plan.value, days: Number(days.value), quantity: Number(qty.value), note: note.value });
         out.replaceChildren(el('div', { class: 'key-box' }, r.keys.map((k) => k.code).join('\n')), el('p', { class: 'hint' }, 'Copie e envie ao comprador. A key ativa na conta de quem usar (até 3 servidores).'));
         S.owner = await api('GET', '/api/owner');
         document.getElementById('owner-keys').replaceWith(keysTable());
@@ -1265,6 +1623,7 @@
     } },
       field('k-plan', 'Plano', plan),
       daysField,
+      field('k-product', 'Produto', product),
       field('k-qty', 'Quantidade', qty),
       field('k-note', 'Anotação (opcional)', note),
       el('button', { class: 'btn gen-btn', type: 'submit' }, 'Gerar keys'));
@@ -1282,6 +1641,16 @@
     const xM = money('s-xm', s.extraPrices?.monthly, '30 dias');
     const xS = money('s-xs', s.extraPrices?.semiannual, '180 dias');
     const xA = money('s-xa', s.extraPrices?.annual, '365 dias');
+    const mM = money('s-mm', s.modPrices?.monthly, 'Mensal');
+    const mS = money('s-ms', s.modPrices?.semiannual, 'Semestral');
+    const mA = money('s-ma', s.modPrices?.annual, 'Anual');
+    const mxM = money('s-mxm', s.modExtraPrices?.monthly, '30 dias');
+    const mxS = money('s-mxs', s.modExtraPrices?.semiannual, '180 dias');
+    const mxA = money('s-mxa', s.modExtraPrices?.annual, '365 dias');
+    const cM = money('s-cm', s.comboPrices?.monthly, 'Mensal');
+    const cS = money('s-cs', s.comboPrices?.semiannual, 'Semestral');
+    const cA = money('s-ca', s.comboPrices?.annual, 'Anual');
+    const fLaunch = el('input', { type: 'checkbox', id: 's-launch', checked: Boolean(s.modLaunched) });
     const fFree = el('input', { type: 'checkbox', id: 's-free', checked: s.freeKeyEnabled });
     const fMin = el('input', { id: 's-min', type: 'number', min: '0', max: '600', value: s.freeKeyMinSeconds, inputmode: 'numeric' });
     const group = (title, text, ...body) => el('fieldset', { class: 'form-group' },
@@ -1295,13 +1664,25 @@
           freeKeyEnabled: fFree.checked, freeKeyMinSeconds: Number(fMin.value),
           prices: { monthly: asPrice(pM.input), semiannual: asPrice(pS.input), annual: asPrice(pA.input) },
           extraPrices: { monthly: asPrice(xM.input), semiannual: asPrice(xS.input), annual: asPrice(xA.input) },
+          modPrices: { monthly: asPrice(mM.input), semiannual: asPrice(mS.input), annual: asPrice(mA.input) },
+          modExtraPrices: { monthly: asPrice(mxM.input), semiannual: asPrice(mxS.input), annual: asPrice(mxA.input) },
+          comboPrices: { monthly: asPrice(cM.input), semiannual: asPrice(cS.input), annual: asPrice(cA.input) },
+          modLaunched: fLaunch.checked,
         });
+        S.me.modLaunched = fLaunch.checked;
         toast('Configurações de venda salvas.');
       } catch (err) { toast(err.message, 'error'); }
       btn.disabled = false;
     } },
-      group('Preços dos planos', 'Cada plano protege até 3 servidores.', el('div', { class: 'field-row three' }, pM.node, pS.node, pA.node)),
-      group('Servidor adicional', 'Uma vaga a mais na assinatura, pelo período escolhido.', el('div', { class: 'field-row three' }, xM.node, xS.node, xA.node)),
+      group('VANTIS Mod à venda', null,
+        el('div', { class: 'switch-row' },
+          el('div', {}, el('label', { for: 's-launch', class: 'cfg-label' }, 'Lançar o VANTIS Mod'), el('div', { class: 'hint' }, 'Ligado: o Mod e o combo aparecem na loja, no Hub e nos comandos de todos os servidores. Desligado: só você vê.')),
+          el('label', { class: 'toggle' }, fLaunch, el('span', {})))),
+      group('Security: planos', 'Cada plano protege até 3 servidores.', el('div', { class: 'field-row three' }, pM.node, pS.node, pA.node)),
+      group('Security: servidor adicional', 'Uma vaga a mais na assinatura, pelo período escolhido.', el('div', { class: 'field-row three' }, xM.node, xS.node, xA.node)),
+      group('Mod: planos', 'Assinatura separada do Security, também com 3 servidores.', el('div', { class: 'field-row three' }, mM.node, mS.node, mA.node)),
+      group('Mod: servidor adicional', null, el('div', { class: 'field-row three' }, mxM.node, mxS.node, mxA.node)),
+      group('Combo Security + Mod', 'Ativa os dois de uma vez; mais barato que comprar separado.', el('div', { class: 'field-row three' }, cM.node, cS.node, cA.node)),
       group('Key grátis de 24h', null,
         el('div', { class: 'switch-row' },
           el('div', {}, el('label', { for: 's-free', class: 'cfg-label' }, 'Mostrar o botão "Pegar key grátis"'), el('div', { class: 'hint' }, 'Aparece na Assinatura de quem ainda não tem plano.')),
@@ -1344,16 +1725,17 @@
         el('span', { class: 'guild-ico', 'aria-hidden': 'true' }, (sub.username || '?').slice(0, 2).toUpperCase()),
         el('div', {},
           el('div', { class: 'sess-top' }, el('strong', {}, sub.username ? `@${sub.username}` : sub.userId),
+            el('span', { class: `prod-tag ${sub.product === 'mod' ? 'mod' : ''}` }, sub.product === 'mod' ? 'Mod' : 'Security'),
             el('span', { class: `sig ${sub.active ? 'ok' : 'alert'}` }, sub.active ? `${sub.label} · até ${new Date(sub.expiresAt).toLocaleDateString('pt-BR')}` : 'Expirada'),
             sub.active ? el('span', { class: 'pill-s idle' }, `${sub.used} de ${sub.slots} vagas`) : null),
           el('div', { class: 'sess-meta' }, el('span', { class: 'mono' }, sub.userId))),
         el('div', { class: 'row-actions' }, daysIn,
           el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
-            try { await api('POST', `/api/owner/users/${sub.userId}/grant`, { days: Number(daysIn.value) }); toast(`+${daysIn.value} dia(s) para a conta.`); await openOwner(); } catch (e) { toast(e.message, 'error'); }
+            try { await api('POST', `/api/owner/users/${sub.userId}/grant`, { days: Number(daysIn.value), product: sub.product }); toast(`+${daysIn.value} dia(s) para a conta.`); await openOwner(); } catch (e) { toast(e.message, 'error'); }
           } }, 'Dar dias'),
           sub.active ? el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
             if (!(await confirmBox({ title: 'Encerrar assinatura da conta?', text: 'A proteção para em **todos os servidores** dessa conta.', ok: 'Encerrar' }))) return;
-            try { await api('POST', `/api/owner/users/${sub.userId}/cancel`); toast('Assinatura encerrada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }
+            try { await api('POST', `/api/owner/users/${sub.userId}/cancel`, { product: sub.product }); toast('Assinatura encerrada.'); await openOwner(); } catch (e) { toast(e.message, 'error'); }
           } }, 'Encerrar') : null));
     }));
   }
@@ -1382,7 +1764,7 @@
             el('thead', {}, el('tr', {}, ['Key', 'Plano', 'Situação', 'Criada', 'Anotação', ''].map((t) => el('th', {}, t)))),
             el('tbody', {}, keys.map((k) => el('tr', {},
               el('td', { class: 'mono' }, k.code),
-              el('td', {}, `${PLAN_LABEL[k.plan] || k.plan} · ${k.days}d`),
+              el('td', {}, `${PLAN_LABEL[k.plan] || k.plan} · ${k.days}d`, ' ', el('span', { class: `prod-tag ${k.product === 'mod' ? 'mod' : k.product === 'combo' ? 'combo' : ''}` }, k.product === 'mod' ? 'Mod' : k.product === 'combo' ? 'Combo' : 'Security')),
               el('td', {}, statusOf(k)),
               el('td', {}, new Date(k.createdAt).toLocaleDateString('pt-BR')),
               el('td', {}, k.note || ''),
@@ -1640,7 +2022,20 @@
   let lastHash = location.hash;
   async function route() {
     if (!S.me) return;
+    const mm = location.hash.match(/^#\/g\/(\d+)\/m(?:\/(\w+))?/);
+    if (mm && canSeeMod()) {
+      if (Object.keys(S.dirty).length && !(await leaveCheck())) { history.replaceState(null, '', lastHash || '#/'); return; }
+      S.dirty = {};
+      if (S.modTab === 'config' && Object.keys(S.modDirty).length && (mm[1] !== S.guildId || mm[2] !== S.modSection) && !(await leaveCheck())) { history.replaceState(null, '', lastHash || '#/'); return; }
+      lastHash = location.hash;
+      window.scrollTo(0, 0);
+      S.ownerView = false; S.accountView = false;
+      if (S.product !== 'mod') { S.product = 'mod'; localStorage.setItem('vs_product', 'mod'); }
+      return openModGuild(mm[1], mm[2] || 'overview');
+    }
+    S.modDirty = {};
     const m = location.hash.match(/^#\/g\/(\d+)(?:\/(\w+))?/);
+    if (m && S.product === 'mod') { S.product = 'security'; localStorage.setItem('vs_product', 'security'); }
     const leavingGuild = S.guildId && (!m || m[1] !== S.guildId);
     const leavingConfig = S.tab === 'config' && (!m || m[2] !== 'config');
     if ((leavingGuild || leavingConfig) && Object.keys(S.dirty).length) {

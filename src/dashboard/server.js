@@ -252,6 +252,101 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     return out;
   }
 
+  // ------------------------------------------------------------------ VANTIS Mod
+  const modConfig = require('../mod/config');
+  const modCases = require('../mod/cases');
+  const modEvents = require('../mod/events');
+  const modAi = require('../mod/ai');
+
+  const channelList = (guild) => [...guild.channels.cache.values()]
+    .filter((c) => c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement)
+    .sort((a, b) => a.rawPosition - b.rawPosition)
+    .map((c) => ({ id: c.id, name: c.name, parent: c.parent?.name || null }));
+  const roleList = (guild) => [...guild.roles.cache.values()]
+    .filter((r) => r.id !== guild.id && !r.managed)
+    .sort((a, b) => b.position - a.position)
+    .map((r) => ({ id: r.id, name: r.name, color: r.hexColor }));
+
+  /** Caso para o Hub (com nomes, quando o bot conhece a pessoa). */
+  const caseView = (c) => ({
+    ...c,
+    label: modCases.TYPES[c.type]?.label || c.type,
+    userName: client.users.cache.get(c.userId)?.username || c.userTag || null,
+    modName: c.auto ? 'automático' : client.users.cache.get(c.modId)?.username || null,
+  });
+
+  async function modApi(req, res, guild, rest, method, body, session) {
+    const state = storage.getGuildState(guild.id);
+    const active = licensing.isActive(guild, 'mod');
+    // GET /api/guilds/:id/mod — tudo da área do Mod
+    if (!rest.length && method === 'GET') {
+      const base = {
+        product: 'mod',
+        guild: { id: guild.id, name: guild.name, iconUrl: guild.iconURL({ size: 128 }), memberCount: guild.memberCount },
+        license: withSubscriberName(licensing.status(guild, 'mod')),
+        account: accountView(session.user.id, 'mod'),
+        sales: salesInfo(session),
+      };
+      if (!active) return json(res, 200, { ...base, locked: true });
+      const mod = modConfig.getMod(state);
+      const day = Date.now() - 86_400_000;
+      const all = modCases.cases(state);
+      const hits = state.modHits || [];
+      return json(res, 200, {
+        ...base,
+        locked: false,
+        mod,
+        spec: modConfig.MOD_SPEC,
+        aiAvailable: modAi.available(),
+        channels: channelList(guild),
+        roles: roleList(guild),
+        stats: {
+          cases24h: all.filter((c) => c.at >= day).length,
+          warnsActive: all.filter((c) => c.type === 'warn' && c.active).length,
+          automod24h: hits.filter((h) => h.at >= day).length,
+          tempBans: (state.modTempBans || []).length,
+          totalCases: all.length,
+        },
+        cases: all.slice(0, 100).map(caseView),
+        hits: hits.slice(0, 50),
+      });
+    }
+    if (!active) return fail(res, 402, 'Este servidor não tem o VANTIS Mod. Ative uma key do Mod no Hub, em seu perfil → Assinatura.');
+
+    // PATCH /api/guilds/:id/mod — altera a configuração do Mod
+    if (!rest.length && method === 'PATCH') {
+      try {
+        const changed = modConfig.updateMod(state, body);
+        if (changed.length) {
+          storage.saveGuildState(guild.id);
+          console.log(`[mod] ${session.user.username} alterou ${changed.join(', ')} em ${guild.name}`);
+        }
+        return json(res, 200, { ok: true, changed: changed.length, mod: modConfig.getMod(state) });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+    // POST /api/guilds/:id/mod/verify-panel — publica a mensagem com o botão "Verificar"
+    if (rest[0] === 'verify-panel' && method === 'POST') {
+      try {
+        await modEvents.postVerifyPanel(guild);
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+    // POST /api/guilds/:id/mod/cases/:n/revoke — o warn deixa de contar
+    if (rest[0] === 'cases' && /^\d+$/.test(rest[1] || '') && rest[2] === 'revoke' && method === 'POST') {
+      const c = modCases.cases(state).find((x) => x.id === Number(rest[1]));
+      if (!c) return fail(res, 404, 'Caso não encontrado.');
+      if (c.type !== 'warn') return fail(res, 400, 'Só warns podem ser anulados.');
+      c.active = false;
+      storage.saveGuildState(guild.id);
+      return json(res, 200, { ok: true, case: caseView(c) });
+    }
+    return fail(res, 404, 'Rota não encontrada');
+  }
+
   // ------------------------------------------------------------------ OAuth
   const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[\w\-/#?=&.]*$/.test(n) && n.length < 200 ? n : '/');
 
@@ -313,7 +408,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       const weekAgo = Date.now() - 7 * 86_400_000;
       for (const g of client.guilds.cache.values()) {
         if (await isAdmin(g, session.user.id)) {
-          guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: lockdown.isActive(g.id), license: licensing.status(g) });
+          guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: lockdown.isActive(g.id), license: licensing.status(g), modLicense: licensing.status(g, 'mod') });
           // Alertas recentes de todos os servidores da pessoa (resumo do Hub).
           for (const i of storage.getGuildState(g.id).incidents || []) {
             if (i.at < weekAgo) break;
@@ -336,6 +431,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         modAccount: accountView(session.user.id, 'mod'),
         sales: salesInfo(session),
         storeEnabled: store.enabled(),
+        modLaunched: Boolean(licensing.settings().modLaunched),
       });
     }
 
@@ -454,6 +550,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         return fail(res, 400, e.message);
       }
     }
+
+    // ---------------------------------------------------------------- VANTIS Mod (assinatura própria)
+    if (rest[0] === 'mod') return modApi(req, res, guild, rest.slice(1), method, body, session);
 
     // Sem assinatura, só dá para ativar key e destrancar o servidor.
     if (!licensing.isActive(guild) && !(rest[0] === 'unlock' && method === 'POST')) {

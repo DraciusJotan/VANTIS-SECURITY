@@ -76,8 +76,18 @@
         el('p', {}, me.account.owner ? 'Seus servidores já funcionam sem plano.' : `Válido até ${fmtDate(me.account.expiresAt)}. ${(me.account.servers || []).length} de ${me.account.slots} vagas de servidor em uso. Comprar outro plano soma o tempo ao que ainda resta.`)));
     }
 
-    nodes.push(el('section', { class: 'plans-sheet', 'aria-label': 'Planos' },
-      info.plans.filter((p) => !p.extra).map((p) => planColumn(p, info, me))));
+    // Um bloco por produto (o Mod e o combo só aparecem depois do lançamento)
+    const hasMod = info.plans.some((p) => p.product === 'mod');
+    const PRODUCTS = [
+      ['security', 'VANTIS Security', 'Anti-raid, anti-nuke, backups e restauração automática.'],
+      ['mod', 'VANTIS Mod', 'Moderação completa: comandos, automod, anti-NSFW e anti-gore com IA, logs e verificação.'],
+      ['combo', 'Combo Security + Mod', 'Os dois juntos, por menos do que comprar separado.'],
+    ].filter(([id]) => info.plans.some((p) => p.product === id && !p.extra));
+    for (const [id, title, text] of PRODUCTS) {
+      if (hasMod) nodes.push(el('div', { class: 'section-head product-head', id: `produto-${id}` }, el('div', {}, el('h2', {}, title), el('p', {}, text))));
+      nodes.push(el('section', { class: `plans-sheet${id === 'mod' ? ' is-mod' : id === 'combo' ? ' is-combo' : ''}`, 'aria-label': `Planos ${title}` },
+        info.plans.filter((p) => p.product === id && !p.extra).map((p) => planColumn(p, info, me))));
+    }
 
     nodes.push(el('p', { class: 'store-terms' },
       info.enabled ? 'Pagamento pelo Mercado Pago: Pix, cartão ou boleto, sem precisar ter conta lá. ' : '',
@@ -117,7 +127,7 @@
 
   function planColumn(p, info, me) {
     const perMonth = p.amount ? money(p.amount / (p.days / 30)) : null;
-    const best = p.id === 'annual';
+    const best = p.period === 'annual';
     const btn = el('button', { class: best ? 'btn' : 'btn ghost', type: 'button' }, 'Comprar');
     btn.addEventListener('click', async () => {
       if (!me) { location.href = '/login?next=/loja&trocar=1'; return; }
@@ -132,10 +142,10 @@
       }
     });
     return el('div', { class: `plan${best ? ' plan-best' : ''}` },
-      el('h2', {}, p.name),
-      el('p', { class: 'plan-days' }, `${p.days} dias · até 3 servidores`),
+      el('h2', {}, p.product === 'security' ? p.name : p.name.replace(/^(Mod|Security \+ Mod) /, '')),
+      el('p', { class: 'plan-days' }, p.product === 'combo' ? `${p.days} dias · Security e Mod, 3 servidores cada` : `${p.days} dias · até 3 servidores`),
       el('p', { class: 'plan-price' }, p.label),
-      p.id !== 'monthly' && perMonth ? el('p', { class: 'plan-sub' }, `equivale a ${perMonth} por mês`) : el('p', { class: 'plan-sub' }, 'renove quando quiser'),
+      p.period !== 'monthly' && perMonth ? el('p', { class: 'plan-sub' }, `equivale a ${perMonth} por mês`) : el('p', { class: 'plan-sub' }, 'renove quando quiser'),
       btn,
       !info.enabled ? el('p', { class: 'plan-note' }, 'Pagamento online indisponível no momento.') : null);
   }
@@ -143,12 +153,15 @@
   /** Servidor adicional: +1 vaga na assinatura, pelo período escolhido. */
   function extraSection(info, me) {
     const extras = info.plans.filter((p) => p.extra);
-    const sel = el('select', { id: 'extra-period', 'aria-label': 'Período' }, extras.map((p) => el('option', { value: p.id }, `${p.days} dias · ${p.label}`)));
+    const multi = extras.some((p) => p.product === 'mod');
+    const sel = el('select', { id: 'extra-period', 'aria-label': 'Período' }, extras.map((p) => el('option', { value: p.id }, `${multi ? (p.product === 'mod' ? 'Mod · ' : 'Security · ') : ''}${p.days} dias · ${p.label}`)));
     const btn = el('button', { class: 'btn', type: 'button' }, 'Adicionar servidor');
+    const accOf = (id) => ((extras.find((p) => p.id === id)?.product === 'mod') ? me?.modAccount : me?.account);
+    const hasPlanFor = (id) => Boolean(accOf(id)?.active && !accOf(id)?.owner);
     const hasPlan = me?.account?.active && !me.account.owner;
     btn.addEventListener('click', async () => {
       if (!me) { location.href = '/login?next=/loja&trocar=1'; return; }
-      if (!hasPlan) { toast('Compre um plano primeiro: o servidor adicional aumenta as vagas do plano.', 'error'); return; }
+      if (!hasPlanFor(sel.value)) { toast('Compre um plano desse produto primeiro: o servidor adicional aumenta as vagas do plano.', 'error'); return; }
       if (!info.enabled) { toast('O pagamento online está indisponível no momento. Tente de novo mais tarde.', 'error'); return; }
       btn.disabled = true; btn.textContent = 'Abrindo pagamento…';
       try {

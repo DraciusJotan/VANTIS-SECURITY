@@ -21,3 +21,5 @@ services:
         sync: false          # loja: Access Token do Mercado Pago
       - key: MP_WEBHOOK_SECRET
         sync: false          # loja: assinatura secreta dos webhooks do Mercado Pago
+      - key: OPENAI_API_KEY
+        sync: false          # VANTIS Mod: anti-NSFW, anti-gore e texto tóxico (OpenAI Moderation)

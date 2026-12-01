@@ -786,7 +786,13 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         return json(res, 200, { enabled: store.enabled(), plans: store.plans(), loggedIn: Boolean(getSession(req)) });
       }
       if (req.method === 'GET' && url.pathname === '/callback') return await callback(req, res, url);
-      if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true, ready: client.isReady() });
+      // GET e HEAD (o UptimeRobot usa HEAD). 503 quando o bot está desconectado do Discord,
+      // com 3 min de tolerância na inicialização para o deploy não ser marcado como falha.
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/health') {
+        const ready = client.isReady();
+        const ok = ready || process.uptime() < 180;
+        return json(res, ok ? 200 : 503, { ok, ready, uptimeSec: Math.round(process.uptime()) });
+      }
       if (req.method === 'GET' && url.pathname === '/key/claim') return claimPage(req, res);
       if (req.method === 'GET' && url.pathname === '/termos') return send(res, 200, termsHtml(), 'text/html; charset=utf-8');
 

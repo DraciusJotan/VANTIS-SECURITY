@@ -253,8 +253,10 @@ function startDashboardIfConfigured() {
     if (process.env.PORT) {
       http
         .createServer((req, res) => {
-          res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: req.url === '/health', ready: client.isReady() }));
+          const isHealth = req.url === '/health';
+          const ok = client.isReady() || process.uptime() < 180;
+          res.writeHead(isHealth ? (ok ? 200 : 503) : 404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: isHealth && ok, ready: client.isReady() }));
         })
         .listen(port, host, () => console.log(`[health] Respondendo em ${baseUrl}/health`));
     }
@@ -347,7 +349,26 @@ async function main() {
   }
   startDashboardIfConfigured();
   startKeepAlive();
+  startWatchdog();
   await login();
+}
+
+/**
+ * Vigia da conexão com o Discord: se o bot ficar desconectado por 5 min seguidos (conexão travada),
+ * o processo encerra e o Render sobe outro do zero, que conecta de novo.
+ */
+function startWatchdog() {
+  let downSince = null;
+  setInterval(() => {
+    if (client.isReady()) { downSince = null; return; }
+    if (process.uptime() < 180) return; // ainda iniciando
+    downSince ??= Date.now();
+    const min = (Date.now() - downSince) / 60_000;
+    if (min >= 5) {
+      console.error(`[vigia] Desconectado do Discord há ${Math.round(min)} min. Reiniciando o processo.`);
+      Promise.resolve(typeof storage.flush === 'function' ? storage.flush() : null).finally(() => process.exit(1));
+    }
+  }, 30_000).unref();
 }
 
 /**

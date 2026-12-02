@@ -29,6 +29,15 @@ async function configure() {
   return { youtube: Boolean(tokens.youtube), spotify: spotifyReady };
 }
 
+/** Transforma os erros crus do play-dl numa mensagem clara (e aponta a solução). */
+function friendly(e) {
+  const m = String(e?.message || e);
+  if (/\b429\b|too many requests/i.test(m)) return new Error('O YouTube está limitando este servidor (erro 429). É o bloqueio de IP de datacenter — configure YOUTUBE_COOKIE no Render ou rode o bot num host melhor.');
+  if (/sign in to confirm|not a bot|confirm you'?re not a bot|captcha/i.test(m)) return new Error('O YouTube pediu verificação anti-robô para este servidor. Configure YOUTUBE_COOKIE no Render.');
+  if (/private|unavailable|age.?restrict|deleted/i.test(m)) return new Error('Esse conteúdo está indisponível, privado ou com restrição de idade.');
+  return e instanceof Error ? e : new Error(m);
+}
+
 const sec = (v) => Math.max(0, Math.round(Number(v) || 0));
 const thumb = (t) => (Array.isArray(t?.thumbnails) ? t.thumbnails.at(-1)?.url : t?.thumbnail?.url) || null;
 
@@ -55,6 +64,14 @@ function spotifyTrack(t, requestedBy) {
 async function resolve(input, requestedBy) {
   const query = String(input || '').trim();
   if (!query) throw new Error('Diga o nome ou cole o link da música.');
+  try {
+    return await resolveInner(query, requestedBy);
+  } catch (e) {
+    throw friendly(e);
+  }
+}
+
+async function resolveInner(query, requestedBy) {
   let kind;
   try { kind = play.validate(query); } catch { kind = false; }
 
@@ -99,8 +116,12 @@ async function resolve(input, requestedBy) {
 
 /** Busca no YouTube; devolve até `limit` faixas (para o /search e o /play por nome). */
 async function search(query, limit, requestedBy) {
-  const res = await play.search(query, { limit, source: { youtube: 'video' } });
-  return res.map((v) => ytTrack(v, requestedBy));
+  try {
+    const res = await play.search(query, { limit, source: { youtube: 'video' } });
+    return res.map((v) => ytTrack(v, requestedBy));
+  } catch (e) {
+    throw friendly(e);
+  }
 }
 
 /** Garante que a faixa tem URL tocável (resolve Spotify → YouTube na hora). */
@@ -116,10 +137,14 @@ async function ensurePlayable(track) {
 
 /** Abre o stream de áudio de uma faixa já com URL. `seekSec` começa a tocar daquele ponto. */
 async function stream(track, seekSec = 0) {
-  await ensurePlayable(track);
-  const opts = { quality: 2 }; // 2 = melhor áudio disponível
-  if (seekSec > 0) opts.seek = Math.floor(seekSec);
-  return play.stream(track.url, opts);
+  try {
+    await ensurePlayable(track);
+    const opts = { quality: 2 }; // 2 = melhor áudio disponível
+    if (seekSec > 0) opts.seek = Math.floor(seekSec);
+    return await play.stream(track.url, opts);
+  } catch (e) {
+    throw friendly(e);
+  }
 }
 
 module.exports = { configure, resolve, search, ensurePlayable, stream };

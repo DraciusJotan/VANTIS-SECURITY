@@ -1357,3 +1357,5 @@ g:hover > .rev-slot { fill: rgba(255,255,255,.05); }
 .hub-subhead::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: #e23b48; }
 .hub-subhead.mod::before { background: #8b5cf6; }
 .hub-subhead:first-child { padding-top: 2px; }
+.prod-tag.music { border-color: rgba(70,211,154,.5); color: #8ee8c0; }
+.hub-subhead.music::before { background: #46d39a; }

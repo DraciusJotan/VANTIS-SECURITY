@@ -335,7 +335,7 @@
   /** Grupos da página Comandos, na mesma ordem em que aparecem nela. */
   const cmdSlug = (product, group) => `${product}-${fold(group).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
   function commandGroups() {
-    const all = (S.commands || []).filter((c) => (c.product === 'security' || canSeeMod()) && (S.cmdProduct === 'all' || !S.cmdProduct || c.product === S.cmdProduct));
+    const all = (S.commands || []).filter((c) => (c.product !== 'mod' || canSeeMod()) && (S.cmdProduct === 'all' || !S.cmdProduct || c.product === S.cmdProduct));
     const seen = new Map();
     for (const c of all) {
       const k = cmdSlug(c.product, c.group);
@@ -351,7 +351,7 @@
     const out = [];
     let last = null;
     for (const g of groups) {
-      if (split && g.product !== last) out.push(el('span', { class: `hub-subhead ${g.product}` }, g.product === 'mod' ? 'Mod' : 'Security'));
+      if (split && g.product !== last) out.push(el('span', { class: `hub-subhead ${g.product}` }, PRODUCT_NAME[g.product] || g.product));
       last = g.product;
       out.push(el('a', {
         class: `hub-subitem with-n${S.cmdGroup === g.slug ? ' active' : ''}`, href: `#/comandos/${g.slug}`, 'aria-current': S.cmdGroup === g.slug ? 'true' : null,
@@ -901,8 +901,9 @@
     document.querySelectorAll('.cmd-group[data-slug]').forEach((s) => S.cmdObserver.observe(s));
   }
 
+  const PRODUCT_NAME = { security: 'Security', mod: 'Mod', music: 'Música' };
   function renderCommands() {
-    const all = S.commands.filter((c) => c.product === 'security' || canSeeMod());
+    const all = S.commands.filter((c) => c.product !== 'mod' || canSeeMod());
     const input = el('input', { class: 'cmd-search', type: 'text', placeholder: 'Buscar comando (ex.: ban, cargo, apagar)', 'aria-label': 'Buscar comando', value: S.cmdQuery || '', autocomplete: 'off' });
     const listBox = el('div', { class: 'cmd-groups' });
     const paint = () => {
@@ -914,17 +915,16 @@
       listBox.replaceChildren(...(groups.length ? groups.map((g) => {
         const [product, group] = g.split('|');
         return el('section', { class: 'cmd-group', id: `cmd-${cmdSlug(product, group)}`, 'data-slug': cmdSlug(product, group) },
-          el('h2', {}, group, el('span', { class: `prod-tag ${product === 'mod' ? 'mod' : ''}` }, product === 'mod' ? 'Mod' : 'Security')),
+          el('h2', {}, group, el('span', { class: `prod-tag ${product}` }, PRODUCT_NAME[product] || product)),
           el('div', { class: 'cmd-grid' }, shown.filter((c) => `${c.product}|${c.group}` === g).map(cmdCard)));
       }) : [el('div', { class: 'empty' }, 'Nenhum comando encontrado. Tente outra palavra.')]));
       if (listBox.isConnected) trackCommandGroups();
     };
     input.addEventListener('input', paint);
-    const chips = canSeeMod()
-      ? el('div', { class: 'chips', role: 'tablist', 'aria-label': 'Produto' }, [['all', 'Todos'], ['security', 'Security'], ['mod', 'Mod']].map(([id, label]) => el('button', {
-          class: 'chip', type: 'button', role: 'tab', 'aria-selected': String(S.cmdProduct === id), onclick: () => { S.cmdProduct = id; renderCommands(); },
-        }, label, el('span', { class: 'chip-n' }, String(id === 'all' ? all.length : all.filter((c) => c.product === id).length)))))
-      : null;
+    const chipDefs = [['all', 'Todos'], ['security', 'Security'], ...(canSeeMod() ? [['mod', 'Mod']] : []), ['music', 'Música']];
+    const chips = el('div', { class: 'chips', role: 'tablist', 'aria-label': 'Produto' }, chipDefs.map(([id, label]) => el('button', {
+      class: 'chip', type: 'button', role: 'tab', 'aria-selected': String(S.cmdProduct === id), onclick: () => { S.cmdProduct = id; renderCommands(); },
+    }, label, el('span', { class: 'chip-n' }, String(id === 'all' ? all.length : all.filter((c) => c.product === id).length)))));
     mount(shell(topbar(), el('main', { class: 'page', id: 'main' },
       pageHead('Comandos', `Todos os ${all.length} comandos do VANTIS. Digite / no Discord e escolha o comando; os campos entre colchetes são opcionais. Só aparece para quem tem a permissão indicada.`),
       el('div', { class: 'cmd-toolbar' }, input, chips),

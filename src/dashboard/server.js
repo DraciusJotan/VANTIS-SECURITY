@@ -265,11 +265,6 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     ['Membros', ['nick', 'role', 'voicekick', 'move']],
     ['Informações', ['userinfo', 'serverinfo', 'avatar', 'roleinfo']],
   ];
-  const MUSIC_GROUPS = [
-    ['Tocar', ['play', 'search', 'playlist']],
-    ['Controles', ['pause', 'resume', 'skip', 'back', 'stop', 'seek', 'volume', 'nowplaying']],
-    ['Fila', ['queue', 'loop', 'shuffle', 'remove', 'moverfila', 'limparfila', 'jump']],
-  ];
   let catalogCache = null;
   function commandCatalog() {
     if (catalogCache) return catalogCache;
@@ -287,9 +282,6 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const mod = require('../mod/commands').buildModCommands().map((x) => x.toJSON());
     for (const [group, names] of COMMAND_GROUPS) for (const n of names) { const c = mod.find((x) => x.name === n); if (c) out.push(...view(c, 'mod', group)); }
     for (const c of mod) if (!COMMAND_GROUPS.some(([, ns]) => ns.includes(c.name))) out.push(...view(c, 'mod', 'Outros'));
-    const music = require('../music/commands').buildMusicCommands().map((x) => x.toJSON());
-    for (const [group, names] of MUSIC_GROUPS) for (const n of names) { const c = music.find((x) => x.name === n); if (c) out.push(...view(c, 'music', group)); }
-    for (const c of music) if (!MUSIC_GROUPS.some(([, ns]) => ns.includes(c.name))) out.push(...view(c, 'music', 'Outros'));
     catalogCache = out;
     return out;
   }

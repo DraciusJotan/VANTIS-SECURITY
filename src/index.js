@@ -42,15 +42,8 @@ const automod = require('./mod/automod');
 const modEvents = require('./mod/events');
 const modCases = require('./mod/cases');
 
-// VANTIS Música (grátis em todos os servidores)
-const musicCommands = require('./music/commands');
-const musicPlayer = require('./music/player');
-const musicPanel = require('./music/panel');
-const musicSources = require('./music/sources');
-
 const securityCommandData = buildCommands().map((c) => c.toJSON());
 const modCommandData = modCommands.buildModCommands().map((c) => c.toJSON());
-const musicCommandData = musicCommands.buildMusicCommands().map((c) => c.toJSON());
 const registeredWithMod = new Map(); // guildId -> se os comandos do Mod estão registrados
 
 /** Os comandos do Mod aparecem depois do lançamento, ou antes disso só onde o Mod já está ativo (ex.: dono). */
@@ -60,7 +53,7 @@ const wantsModCommands = (guild) => Boolean(licensing.settings().modLaunched || 
 async function registerCommands(guild) {
   const withMod = wantsModCommands(guild);
   try {
-    await guild.commands.set([...securityCommandData, ...(withMod ? modCommandData : []), ...musicCommandData]);
+    await guild.commands.set(withMod ? [...securityCommandData, ...modCommandData] : securityCommandData);
     registeredWithMod.set(guild.id, withMod);
   } catch (e) {
     console.error(`[comandos] Falha ao registrar em ${guild.name}: ${e.message}`);
@@ -195,7 +188,6 @@ client.once(Events.ClientReady, async (c) => {
   console.log(`\n[${BOT_NAME}] Conectado como ${c.user.tag} em ${c.guilds.cache.size} servidor(es).`);
   console.log(`Convite: https://discord.com/oauth2/authorize?client_id=${c.user.id}&scope=bot%20applications.commands&permissions=8\n`);
   console.log(`[ia] Análise por IA (anti-NSFW/gore/texto): ${automod.aiReady() ? 'LIGADA' : 'DESLIGADA — falta OPENAI_API_KEY'}`);
-  musicSources.configure().then((s) => console.log(`[música] Pronta. YouTube cookie: ${s.youtube ? 'sim' : 'não'} · Spotify: ${s.spotify ? 'sim' : 'não (links do Spotify ficam indisponíveis)'}`)).catch(() => {});
 
   if (c.user.username !== BOT_NAME) {
     await c.user
@@ -302,11 +294,7 @@ function startDashboardIfConfigured() {
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isAutocomplete()) return await handleAutocomplete(interaction);
-    if (interaction.isButton() && interaction.customId.startsWith('music_')) return void (await musicPanel.onButton(interaction));
     if (interaction.isButton() && (await modEvents.onButton(interaction))) return;
-    if (interaction.isChatInputCommand() && interaction.inGuild() && musicCommands.MUSIC_COMMANDS.has(interaction.commandName)) {
-      return await musicCommands.handleMusicCommand(interaction);
-    }
     if (interaction.isChatInputCommand() && interaction.inGuild() && modCommands.MOD_COMMANDS.has(interaction.commandName)) {
       return await modCommands.handleModCommand(interaction);
     }
@@ -341,7 +329,6 @@ client.on(Events.GuildBanAdd, safe('log: ban', (ban) => modEvents.onBan(ban, tru
 client.on(Events.GuildBanRemove, safe('log: unban', (ban) => modEvents.onBan(ban, false)));
 client.on(Events.GuildMemberUpdate, safe('log: membro', modEvents.onMemberUpdate));
 client.on(Events.VoiceStateUpdate, safe('log: voz', modEvents.onVoiceUpdate));
-client.on(Events.VoiceStateUpdate, safe('música: voz', musicPlayer.handleVoiceUpdate));
 client.on(Events.GuildAuditLogEntryCreate, safe('auditoria', antiraid.onAuditLogEntry));
 client.on(Events.MessageCreate, safe('mensagem', antiraid.onMessage));
 client.on(Events.MessageCreate, safe('menção ao bot', require('./commands').handleMention));
@@ -396,7 +383,6 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[${BOT_NAME}] ${signal} recebido — salvando dados e desligando…`);
-  try { musicPlayer.shutdownAll(); } catch {}
   await storage.close().catch((e) => console.error('[storage]', e.message));
   await client.destroy().catch(() => {});
   process.exit(0);

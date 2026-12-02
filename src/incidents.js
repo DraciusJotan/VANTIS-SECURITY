@@ -230,7 +230,7 @@ function incidentEmbed(incident, guildId) {
   const meta = INCIDENT_INFO[incident.type] || { emoji: '', label: incident.type, meaning: '', next: [] };
   const sev = SEVERITY[incident.severity] || SEVERITY.medium;
   // Backup recomendado: o último feito ANTES deste incidente (nunca um tirado durante o ataque).
-  const latest = guildId ? listBackups(guildId).find((b) => !b.safety && b.createdAt < incident.at)?.id || null : null;
+  const latest = guildId ? listBackups(guildId).find((b) => !b.safety && !String(b.id).startsWith('imp-') && b.createdAt < incident.at)?.id || null : null;
 
   const embed = ui
     .base(`Alerta de segurança  ·  ${sev.label}`)

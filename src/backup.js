@@ -129,9 +129,11 @@ function lastAttackAt(guildId) {
  * Backup recomendado para restaurar: o mais novo feito ANTES do último ataque,
  * ignorando as fotos "antes de restaurar" (que podem ser o servidor já destruído).
  */
+const isImported = (b) => String(b.id).startsWith('imp-'); // cópia de outro servidor: nunca é usada sozinha
+
 function bestBackup(guildId) {
   const attack = lastAttackAt(guildId);
-  const list = storage.listBackups(guildId).filter((b) => !b.safety);
+  const list = storage.listBackups(guildId).filter((b) => !b.safety && !isImported(b));
   return (attack && list.find((b) => b.createdAt < attack)) || list[0] || null;
 }
 
@@ -153,7 +155,7 @@ async function autoBackupIfSafe(guild, { name = 'Automático', isUnderAttack = (
 
   await guild.channels.fetch().catch(() => {});
   await guild.roles.fetch().catch(() => {});
-  const prev = storage.listBackups(guild.id).find((b) => !b.safety);
+  const prev = storage.listBackups(guild.id).find((b) => !b.safety && !isImported(b));
   if (prev?.counts) {
     const now = snapshotCounts(guild);
     const prevChannels = (prev.counts.categories || 0) + (prev.counts.text || 0) + (prev.counts.voice || 0);
@@ -516,4 +518,23 @@ async function updateChannel(channel, bc, parent, mapped, reason) {
   return changed;
 }
 
-module.exports = { createBackup, planRestore, executeRestore, pruneAutoBackups, bestBackup, lastAttackAt, snapshotCounts, scheduleChangeBackup, autoBackupIfSafe };
+/** Copia um backup de outro servidor para este. Permissões dadas a pessoas ficam de fora; só cargos são copiados. */
+async function importBackup(guild, data, { sourceName, byId }) {
+  const strip = (c) => ({ ...c, overwrites: (c.overwrites || []).filter((o) => o.type === OverwriteType.Role) });
+  const copy = {
+    ...data,
+    id: `imp-${backupId()}`,
+    name: `Cópia de ${sourceName}`.slice(0, 60),
+    auto: false,
+    safety: false,
+    createdAt: Date.now(),
+    createdById: byId,
+    guildId: guild.id,
+    guildName: guild.name,
+    channels: data.channels.map(strip),
+  };
+  await storage.saveBackup(guild.id, copy);
+  return copy;
+}
+
+module.exports = { isImported, importBackup, createBackup, planRestore, executeRestore, pruneAutoBackups, bestBackup, lastAttackAt, snapshotCounts, scheduleChangeBackup, autoBackupIfSafe };

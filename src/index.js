@@ -11,6 +11,9 @@ const { buildCommands, handleCommand, handleAutocomplete, botHealth, welcomeEmbe
 const { startDashboard } = require('./dashboard/server');
 const ui = require('./ui');
 const access = require('./access');
+const status = require('./status');
+const snapshots = require('./snapshots');
+const modAppeals = require('./mod/appeals');
 const licensing = require('./licensing');
 const { BOT_NAME } = require('./util');
 
@@ -67,6 +70,7 @@ async function registerCommands(guild) {
 const runningBackups = new Set();
 
 async function tick() {
+  await snapshots.daily().then((s) => s && console.log(`[cópia] dados do bot salvos (${s.id})`)).catch((e) => console.error('[cópia]', e.message));
   await sendAccountNotices().catch((e) => console.error('[assinatura]', e.message));
   for (const guild of client.guilds.cache.values()) {
     const state = storage.getGuildState(guild.id);
@@ -297,6 +301,7 @@ function startDashboardIfConfigured() {
   startDashboard(client, { port, host, baseUrl, clientSecret: secret });
   setDashboardUrl(baseUrl);
   modCommands.setHubUrl(baseUrl);
+  modAppeals.setHubUrl(baseUrl);
 }
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -394,6 +399,7 @@ let shuttingDown = false;
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  status.shutdown();
   console.log(`[${BOT_NAME}] ${signal} recebido — salvando dados e desligando…`);
   await storage.close().catch((e) => console.error('[storage]', e.message));
   await client.destroy().catch(() => {});
@@ -413,6 +419,9 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  for (const [, state] of storage.allStates()) modAppeals.recover(state);
+  status.boot();
+  setInterval(() => { status.beat(); if (process.uptime() > 180) status.discord(client.isReady()); }, 30_000).unref();
   startDashboardIfConfigured();
   startKeepAlive();
   startWatchdog();

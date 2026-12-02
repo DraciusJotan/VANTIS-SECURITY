@@ -9,20 +9,21 @@
   const root = document.getElementById('app');
   const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
   // VANTIS Mod: área separada, com assinatura própria
-  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['config', 'Configuração']];
-  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', config: 'sliders' };
+  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['config', 'Configuração']];
+  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', config: 'sliders' };
   const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['entrada', 'Entrada de membros']];
   const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
   const isMod = () => S.product === 'mod' && canSeeMod();
 
   const TABS = [
     ['overview', 'Visão geral'],
+    ['guia', 'Guia inicial'],
     ['modules', 'Módulos'],
     ['config', 'Configuração'],
     ['backups', 'Backups'],
     ['incidents', 'Incidentes'],
   ];
-  const TAB_ICON = { overview: 'pulse', modules: 'modules', config: 'sliders', backups: 'archive', incidents: 'alert' };
+  const TAB_ICON = { overview: 'pulse', guia: 'shield', modules: 'modules', config: 'sliders', backups: 'archive', incidents: 'alert' };
   // Subpáginas da Configuração (no Hub, abaixo de "Configuração").
   const CONFIG_GROUPS = [['geral', 'Geral'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Backup'], ['trusted', 'Confiáveis'], ['access', 'Acesso']];
   const GROUP_INTRO = {
@@ -95,7 +96,7 @@
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
       S.me = null;
-      mount(viewGate());
+      mount(viewLanding());
       throw new Error(data.error || 'Sessão expirada. Entre de novo.');
     }
     if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
@@ -276,7 +277,7 @@
   /** Hub: navegação principal à esquerda. Dentro de um servidor, mostra o seletor e as seções dele. */
   function hub() {
     const inGuild = Boolean(S.data && S.guildId);
-    const where = S.ownerView ? 'pay' : S.commandsView ? 'commands' : (S.accountView ? 'account' : (inGuild ? null : 'servers'));
+    const where = S.appealsView ? 'appeals' : S.ownerView ? 'pay' : S.commandsView ? 'commands' : (S.accountView ? 'account' : (inGuild ? null : 'servers'));
     const item = (id, href, label, ico, extra) => el('a', {
       class: `hub-item${where === id ? ' active' : ''}`, href, title: label, 'aria-current': where === id ? 'page' : null,
     }, icon(ico), el('span', { class: 'hub-label' }, label), extra || null);
@@ -305,6 +306,7 @@
         where === 'servers' ? serversSub() : null,
         item('commands', '#/comandos', 'Comandos', 'msg'),
         where === 'commands' ? commandsSub() : null,
+        item('appeals', '#/recursos', 'Minhas punições', 'undo'),
         item('store', '/loja', 'Loja', 'store')),
       S.me.isOwner
         ? el('nav', { class: 'hub-group owner', 'aria-label': 'Somente para o dono' },
@@ -515,7 +517,7 @@
       if (tab) crumbs.push(S.section ? el('a', { href: `#/g/${S.guildId}/config` }, tab) : el('span', {}, tab));
       if (S.section) crumbs.push(el('span', {}, (CONFIG_GROUPS.find(([id]) => id === S.section) || [])[1]));
     } else {
-      crumbs.push(el('span', {}, S.ownerView ? 'Pagamento' : S.commandsView ? 'Comandos' : S.accountView ? 'Assinatura' : 'Servidores'));
+      crumbs.push(el('span', {}, S.appealsView ? 'Minhas punições' : S.ownerView ? 'Pagamento' : S.commandsView ? 'Comandos' : S.accountView ? 'Assinatura' : 'Servidores'));
       if (S.ownerView) { crumbs.push(el('span', { class: 'crumb-tag' }, 'somente dono')); const t = OWNER_TABS.find(([id]) => id === S.ownerTab); if (t) crumbs.push(el('span', {}, t[1])); }
     }
     const trail = el('nav', { class: 'crumbs', 'aria-label': 'Você está em' },
@@ -578,6 +580,53 @@
     el('div', { class: 'sk sk-block' }));
 
   // ---------------------------------------------------------------- entrada
+  const loginHref = () => (/^#\/[\w\-/]+$/.test(location.hash) ? `/login?next=${encodeURIComponent(`/${location.hash}`)}` : '/login');
+
+  /** Página inicial: o que o bot faz, planos e dúvidas. */
+  function landingSections() {
+    const FEATURES = [
+      ['shield', 'Para ataques sozinho', 'Pune quem ataca, desfaz o estrago e tranca o servidor em segundos.'],
+      ['restore', 'Recupera o servidor', 'Salva canais, cargos e permissões e recria tudo depois do ataque.'],
+      ['link', 'Barra golpes', 'Apaga links falsos de Nitro, Discord e Steam antes do clique.'],
+      ['users', 'Modera o dia a dia', 'Com o Mod: palavrões, spam, imagens impróprias, punições e logs.'],
+    ];
+    const STEPS = [['Entre com o Discord', 'Não precisa criar senha.'], ['Adicione o bot', 'E arraste o cargo dele para o topo.'], ['Siga o guia', 'Cinco passos, poucos minutos.']];
+    const ROWS = [
+      ['Anti-raid e anti-nuke', 1, 0], ['Backup e restauração', 1, 0], ['Modo de emergência', 1, 0], ['Links de golpe', 1, 0],
+      ['Filtros de mensagens', 0, 1], ['Anti-nudez e anti-gore com IA', 0, 1], ['Punições, warns e recursos', 0, 1], ['Logs e verificação de membros', 0, 1],
+    ];
+    const FAQ = [
+      ['O bot lê minhas mensagens?', 'Ele analisa as mensagens na hora para achar spam, golpes e quebras de regra. O texto completo não fica guardado no nosso banco de dados. Veja os detalhes nos Termos.'],
+      ['Por que ele pede Administrador?', 'Para conseguir tirar cargos de quem ataca, trancar canais e recriar o que foi apagado. Sem isso, parte da proteção não funciona.'],
+      ['Quantos servidores um plano protege?', 'Até 3 servidores em que você é Owner do Servidor ou administrador. Dá para comprar vagas a mais.'],
+      ['Ele recupera mensagens apagadas?', 'Não. O backup guarda canais, cargos e permissões, mas não as mensagens.'],
+      ['Posso desistir da compra?', 'Sim, em até 7 dias. Depois de um reembolso, a conta fica 2 semanas sem poder comprar.'],
+      ['Ele impede todo ataque?', 'Nenhum bot garante isso. O VANTIS reage rápido e ajuda a recuperar o que foi perdido.'],
+    ];
+    const yes = (v) => el('td', { class: v ? 'yes' : 'no' }, v ? 'Sim' : 'Não');
+    const compare = el('div', { class: 'land-compare', hidden: true });
+    // Preços de verdade; o Mod e o combo só aparecem se estiverem à venda.
+    fetch('/api/store/plans').then((r) => r.json()).then((info) => {
+      const price = (product) => info.plans.find((p) => p.product === product && p.period === 'monthly' && !p.extra)?.label;
+      const cols = [['security', 'Security'], ['mod', 'Mod'], ['combo', 'Combo']].filter(([id]) => price(id));
+      const has = (id, sec, mod) => (id === 'combo' ? 1 : id === 'mod' ? mod : sec);
+      compare.replaceChildren(el('table', {},
+        el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Recurso'), cols.map(([, n]) => el('th', { scope: 'col' }, n)))),
+        el('tbody', {}, ROWS.filter((r) => cols.some(([id]) => has(id, r[1], r[2]))).map((r) => el('tr', {}, el('th', { scope: 'row' }, r[0]), cols.map(([id]) => yes(has(id, r[1], r[2]))))),
+          el('tr', { class: 'price' }, el('th', { scope: 'row' }, 'Por mês'), cols.map(([id]) => el('td', {}, price(id)))))));
+      compare.hidden = false;
+    }).catch(() => {});
+    const sec = (id, title, ...kids) => el('section', { class: 'land-sec', id }, el('h2', {}, title), kids);
+    return el('div', { class: 'landing' },
+      sec('como-funciona', 'O que o VANTIS faz', el('div', { class: 'land-grid' }, FEATURES.map(([ico, t, d]) => el('article', {}, el('span', { class: 'module-ico' }, icon(ico)), el('h3', {}, t), el('p', {}, d))))),
+      sec('comecar', 'Como começar', el('ol', { class: 'land-steps' }, STEPS.map(([t, d]) => el('li', {}, el('b', {}, t), el('span', {}, d))))),
+      sec('planos', 'Compare os planos', compare, el('a', { class: 'btn', href: '/loja' }, 'Ver todos os planos')),
+      sec('duvidas', 'Dúvidas comuns', el('div', { class: 'land-faq' }, FAQ.map(([q, a]) => el('details', {}, el('summary', {}, q), el('p', {}, a))))),
+      el('footer', { class: 'land-foot' }, el('a', { class: 'btn discord', href: loginHref() }, 'Entrar com Discord'), el('a', { href: '/status' }, 'Status'), el('a', { href: '/termos' }, 'Termos de uso')));
+  }
+
+  const viewLanding = () => [viewGate(), landingSections()];
+
   function viewGate() {
     const params = new URLSearchParams(location.search);
     const erro = params.get('erro');
@@ -624,18 +673,18 @@
           el('h2', {}, 'Entrar no Hub'),
           el('p', { class: 'sub' }, 'Use sua conta do Discord. Você verá os servidores em que é ', el('strong', {}, 'Owner do Servidor ou administrador'), '.'),
           errText ? el('div', { class: 'form-msg error', role: 'alert' }, errText) : null,
-          el('a', { class: 'btn block discord', href: '/login' }, discordIco(), 'Entrar com Discord'),
+          el('a', { class: 'btn block discord', href: loginHref() }, discordIco(), 'Entrar com Discord'),
           el('div', { class: 'gate-alt' },
             el('span', {}, 'Ainda não tem plano?'),
             el('a', { href: '/loja' }, 'Ver planos e preços'))),
-        el('p', { class: 'gate-legal' }, el('a', { href: '/termos' }, 'Termos de uso'), el('span', { 'aria-hidden': 'true' }, ' / '), 'VANTIS SECURITY')));
+        el('p', { class: 'gate-legal' }, el('a', { href: '#como-funciona' }, 'Como funciona'), el('span', { 'aria-hidden': 'true' }, ' / '), el('a', { href: '/status' }, 'Status'), el('span', { 'aria-hidden': 'true' }, ' / '), el('a', { href: '/termos' }, 'Termos de uso'))));
   }
 
   async function logout() {
     await fetch('/logout', { method: 'POST' }).catch(() => {});
     S.me = null; S.data = null; S.guildId = null;
     location.hash = '';
-    mount(viewGate());
+    mount(viewLanding());
   }
 
   // ---------------------------------------------------------------- servidores
@@ -744,7 +793,7 @@
     clearTimeout(S.poll);
     S.ownerView = false; S.accountView = false;
     if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
-    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { overview: viewOverview, modules: viewModules, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { overview: viewOverview, guia: viewGuide, modules: viewModules, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
     mount(shell(topbar(), el('main', { class: S.tab === 'overview' && !S.data.locked ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar()));
     if (S.tab === 'config') applyDeps(securitySpecs(), valueOf);
     flashPending();
@@ -756,19 +805,58 @@
   }
 
   // ---------------------------------------------------------------- visão geral
-  function setupChecklist(d) {
-    // [ok, o que falta fazer]
-    return [
-      [d.config.enabled, 'Ligar a proteção (Configuração → Geral)'],
-      [Boolean(d.config.logChannelId), 'Escolher um canal para os alertas (Configuração → Geral)'],
-      [Boolean(d.config.alertRoleId), 'Escolher um cargo para ser marcado nos alertas, como @Staff (Configuração → Geral)'],
-      [d.backups.length > 0, 'Criar o primeiro backup (aba Backups)'],
-      [d.health.length === 0, 'BOT_HEALTH'],
-      [d.config.backupIntervalHours > 0, 'Ligar o backup automático (Configuração → Backup)'],
-    ];
+  /** Nota de segurança e o que falta, do que vale mais para o que vale menos. */
+  function scoreCard(d) {
+    const left = d.score.items.filter((i) => !i.ok);
+    const gid = d.guild.id;
+    if (!left.length) {
+      return el('div', { class: 'signal-card' }, el('h2', {}, 'Nota 100: tudo certo'), el('p', {}, 'O bot está pronto para agir sozinho em qualquer ataque.'));
+    }
+    const fix = (i) => {
+      const canSet = i.set && !('enabled' in i.set && !d.access.canToggle);
+      if (canSet) {
+        return el('button', { class: 'btn small', type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; await saveConfig(i.set); } }, 'Corrigir');
+      }
+      return i.go ? el('a', { class: 'btn ghost small', href: `#/g/${gid}/${i.go}` }, 'Abrir') : null;
+    };
+    return el('section', { class: `signal-card ${d.score.value < 50 ? 'alert' : 'attention'} score-card` },
+      el('h2', {}, `Nota ${d.score.value} de 100 · ${d.score.grade}`),
+      el('p', {}, `Faltam ${left.length} item(ns) para a nota máxima.`),
+      el('ul', { class: 'score-list' }, left.map((i) => el('li', {},
+        el('span', { class: 'score-pts' }, `+${i.points}`),
+        el('div', { class: 'grow' }, el('b', {}, i.label), el('small', {}, i.why)),
+        fix(i)))),
+      el('div', { class: 'signal-facts' }, el('a', { href: `#/g/${gid}/guia` }, 'Abrir o guia inicial')));
   }
 
-  function ring(done, total) {
+  /** Guia inicial: o essencial, em ordem, com o controle de cada passo na própria página. */
+  function viewGuide() {
+    const d = S.data;
+    const item = (id) => d.score.items.find((i) => i.id === id) || { ok: false };
+    const pick = (label, value, options, key) => el('select', { 'aria-label': label, onchange: (e) => saveConfig({ [key]: e.target.value || null }) },
+      el('option', { value: '' }, 'Escolha…'), options.map(([id, name]) => el('option', { value: id, selected: id === value }, name)));
+    const steps = [
+      [item('health').ok, 'Coloque o VANTIS no topo', d.health[0] || 'No Discord: Configurações do servidor → Cargos. Arraste o cargo do VANTIS para o topo.',
+        el('button', { class: 'btn ghost small', type: 'button', onclick: () => refresh().catch((e) => toast(e.message, 'error')) }, 'Conferir de novo')],
+      [item('log').ok, 'Escolha o canal de alertas', 'Um canal que só a equipe veja.', pick('Canal de alertas', d.config.logChannelId, d.channels.map((c) => [c.id, `#${c.name}`]), 'logChannelId')],
+      [item('role').ok, 'Escolha quem será avisado', 'O cargo marcado quando houver um ataque.', pick('Cargo avisado', d.config.alertRoleId, d.roles.map((r) => [r.id, `@${r.name}`]), 'alertRoleId')],
+      [item('enabled').ok, 'Ligue a proteção', 'O bot começa a vigiar entradas, canais, cargos e mensagens.',
+        d.access.canToggle ? el('button', { class: 'btn small', type: 'button', onclick: () => saveConfig({ enabled: true }) }, 'Ligar') : el('span', { class: 'hint' }, 'Só o Owner do Servidor')],
+      [item('backup').ok, 'Faça um backup', 'Guarda canais, cargos e permissões de hoje.',
+        el('button', { class: 'btn small', type: 'button', onclick: async (e) => {
+          const b = e.currentTarget; b.disabled = true; b.textContent = 'Salvando…';
+          try { await api('POST', `/api/guilds/${S.guildId}/backups`, { name: 'Primeiro backup' }); toast('Backup criado.'); await refresh(); } catch (err) { toast(err.message, 'error'); b.disabled = false; b.textContent = 'Criar backup'; }
+        } }, 'Criar backup')],
+    ];
+    const done = steps.filter(([ok]) => ok).length;
+    return [pageHead('Guia inicial', `${done} de ${steps.length} passos feitos. O essencial para o bot proteger o servidor.`),
+      el('section', { class: 'guide-card security' }, el('ol', { class: 'guide-steps' }, steps.map(([ok, title, text, ctl]) => el('li', { class: ok ? 'done' : '' },
+        el('div', { class: 'grow' }, el('b', {}, title), el('span', {}, ok ? 'Pronto.' : text)),
+        ok ? el('span', { class: 'sig ok' }, 'Feito') : ctl)))),
+      el('div', { class: 'section' }, scoreCard(d))];
+  }
+
+  function ring(done, total, sub = 'pronto') {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('class', 'ring'); svg.setAttribute('viewBox', '0 0 120 120'); svg.setAttribute('aria-hidden', 'true');
@@ -778,9 +866,9 @@
     const target = (C * (1 - done / total)).toFixed(1);
     const fill = mk('circle', { class: 'ring-fill', cx: 60, cy: 60, r: 52, 'stroke-dasharray': C.toFixed(1) });
     fill.style.strokeDashoffset = motionOK() ? C.toFixed(1) : target;
-    const label = mk('text', { class: 'ring-pct', x: 60, y: 66 }, `${pct}%`);
-    svg.append(mk('circle', { class: 'ring-track', cx: 60, cy: 60, r: 52 }), fill, label, mk('text', { class: 'ring-sub', x: 60, y: 84 }, 'pronto'));
-    if (motionOK()) setTimeout(() => { fill.style.strokeDashoffset = target; countUp(label, pct, { suffix: '%', dur: 1100 }); }, 300);
+    const label = mk('text', { class: 'ring-pct', x: 60, y: 66 }, sub === 'nota' ? String(pct) : `${pct}%`);
+    svg.append(mk('circle', { class: 'ring-track', cx: 60, cy: 60, r: 52 }), fill, label, mk('text', { class: 'ring-sub', x: 60, y: 84 }, sub));
+    if (motionOK()) setTimeout(() => { fill.style.strokeDashoffset = target; countUp(label, pct, { suffix: sub === 'nota' ? '' : '%', dur: 1100 }); }, 300);
     return svg;
   }
 
@@ -789,8 +877,6 @@
     const day = Date.now() - 86_400_000;
     const inc24 = d.incidents.filter((i) => i.at >= day);
     const crit = inc24.filter((i) => i.severity === 'critical').length;
-    const checks = setupChecklist(d);
-    const done = checks.filter(([ok]) => ok).length;
     const l = d.lockdown;
 
     // O estado do servidor é o protagonista do hero: uma palavra, a cor e a constelação mudam com ele.
@@ -826,7 +912,7 @@
             el('span', { class: 'hero-next' }, line),
             el('span', { class: 'hero-meta' }, meta)),
           el('div', { class: 'hero-actions' }, actions)),
-        el('div', { class: 'hero-ring' }, ring(done, checks.length), el('p', { class: 'hero-ring-sub' }, `${done} de ${checks.length} itens configurados`))));
+        el('div', { class: 'hero-ring' }, ring(d.score.value, 100, 'nota'), el('p', { class: 'hero-ring-sub' }, `Segurança: ${d.score.grade}`))));
 
     const stats = el('div', { class: 'stats' },
       el('div', { class: 'stat' }, el('b', { 'data-count': d.backups.length }, d.backups.length), el('span', {}, d.backups[0] ? `backups · último ${ago(d.backups[0].createdAt)}` : 'backups · nenhum ainda')),
@@ -834,20 +920,7 @@
       el('a', { class: 'stat link', href: `#/g/${d.guild.id}/modules` }, el('b', { 'data-count': modulesOn(d.config), 'data-suffix': `/${MODULE_COUNT}` }, `${modulesOn(d.config)}/${MODULE_COUNT}`), el('span', {}, 'módulos ligados')),
       el('div', { class: 'stat' }, d.guild.memberCount ? el('b', { 'data-count': d.guild.memberCount }, d.guild.memberCount) : el('b', {}, '—'), el('span', {}, 'membros no servidor')));
 
-    const pending = checks.filter(([ok]) => !ok);
-    const signal = pending.length
-      ? el('div', { class: `signal-card ${d.health.length ? 'alert' : 'attention'}` },
-          el('h2', {}, 'Falta pouco para a proteção ficar completa'),
-          el('p', {}, 'Faça o que está abaixo para o bot conseguir agir em qualquer ataque.'),
-          el('ul', {},
-            d.health.map((x) => el('li', { class: 'alert' }, x)),
-            pending.filter(([, label]) => label !== 'BOT_HEALTH').map(([, label]) => el('li', {}, label))),
-          el('div', { class: 'signal-facts' },
-            el('a', { href: `#/g/${d.guild.id}/config` }, 'Abrir configuração'),
-            !d.backups.length ? el('a', { href: `#/g/${d.guild.id}/backups` }, 'Criar backup') : null))
-      : el('div', { class: 'signal-card' },
-          el('h2', {}, 'Tudo configurado'),
-          el('p', {}, 'Canal de alertas, backups e permissões estão em ordem. O bot está pronto para agir sozinho.'));
+    const signal = scoreCard(d);
 
     const recent = d.incidents.slice(0, 3);
     return [hero, stats, activityCard(d.activity || []), el('div', { class: 'section' }, signal),
@@ -1000,7 +1073,7 @@
   function renderModGuild() {
     clearTimeout(S.poll);
     const d = S.data;
-    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, config: viewModConfig }[S.modTab];
+    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, config: viewModConfig }[S.modTab];
     mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
     if (!d.locked && S.modTab === 'config') applyDeps(modSpecs(), modValue);
     flashPending();
@@ -1029,7 +1102,8 @@
         const active = S.modTab === id && !(id === 'config' && S.modSection);
         return [
           el('a', { class: `hub-item${active ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${id}`, title: label, 'aria-current': active ? 'page' : null },
-            icon(MOD_TAB_ICON[id]), el('span', { class: 'hub-label' }, label)),
+            icon(MOD_TAB_ICON[id]), el('span', { class: 'hub-label' }, label),
+            id === 'appeals' && d.appeals?.some((a) => a.status === 'pending') ? el('span', { class: 'hub-badge' }, String(d.appeals.filter((a) => a.status === 'pending').length)) : null),
           id === 'config' && S.modTab === 'config'
             ? el('div', { class: 'hub-sub' }, MOD_GROUPS.map(([gid, gl]) => el('a', { class: `hub-subitem${S.modSection === gid ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${gid}` }, gl)))
             : null,
@@ -1134,6 +1208,94 @@
       list.length ? el('div', { class: 'inc-list mt-16' }, list.map(caseItem)) : el('div', { class: 'empty mt-16' }, 'Nenhum caso com esse filtro.')];
   }
 
+  // ---------------------------------------------------------------- recursos (equipe)
+  const APPEAL_ST = { pending: ['Esperando resposta', 'attention'], working: ['Respondendo', 'attention'], accepted: ['Aceito', 'ok'], denied: ['Negado', 'alert'] };
+  function viewModAppeals() {
+    const d = S.data;
+    const item = (a) => {
+      const [label, cls] = APPEAL_ST[a.status] || [a.status, 'idle'];
+      const answer = el('textarea', { rows: '2', maxlength: '500', placeholder: 'Resposta para a pessoa (opcional)', 'aria-label': `Resposta ao recurso ${a.id}` });
+      const send = async (kind, e) => {
+        const box = e.currentTarget.parentElement;
+        box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        try { await api('POST', `/api/guilds/${S.guildId}/mod/appeals/${a.id}/${kind}`, { answer: answer.value }); toast(kind === 'accept' ? 'Recurso aceito.' : 'Recurso negado.'); await reloadMod(); }
+        catch (err) { toast(err.message, 'error'); box.querySelectorAll('button').forEach((b) => { b.disabled = false; }); }
+      };
+      return el('article', { class: 'appeal' },
+        el('div', { class: 'inc-top' }, el('b', {}, `@${a.username || a.userId}`), el('span', { class: `sig ${cls}` }, label), el('span', { class: 'inc-when' }, ago(a.at))),
+        a.case ? el('p', { class: 'hint' }, `Caso #${a.case.id} · ${a.case.label}${a.case.auto ? ' automático' : a.modName ? ` por @${a.modName}` : ''}: ${a.case.reason}`) : el('p', { class: 'hint' }, 'O caso não está mais no histórico.'),
+        el('p', { class: 'appeal-text' }, a.text),
+        a.answer ? el('p', { class: 'hint' }, `Resposta${a.decidedByName ? ` de @${a.decidedByName}` : ''}: ${a.answer}`) : null,
+        a.status === 'pending' ? el('div', { class: 'appeal-act' }, answer,
+          a.case && !a.case.inForce ? el('p', { class: 'hint' }, 'Esta punição já acabou.') : null,
+          el('div', { class: 'row-actions' },
+            el('button', { class: 'btn danger small', type: 'button', onclick: (e) => send('deny', e) }, 'Negar'),
+            el('button', { class: 'btn small', type: 'button', onclick: (e) => send('accept', e) }, 'Aceitar e retirar punição'))) : null);
+    };
+    return [pageHead('Recursos', 'Pedidos de revisão de quem foi punido. Aceitar retira a punição na hora.'),
+      !d.mod.appealsEnabled ? el('div', { class: 'signal-card attention' }, el('h2', {}, 'Os recursos estão desligados'), el('p', {}, 'Ligue para quem foi punido poder pedir revisão pelo site.'),
+        el('div', { class: 'signal-facts' }, el('button', { class: 'btn', type: 'button', onclick: () => saveMod({ appealsEnabled: true }) }, 'Ligar recursos'))) : null,
+      d.appeals.length ? el('div', { class: 'appeal-list' }, d.appeals.map(item)) : el('div', { class: 'empty mt-16' }, 'Nenhum recurso ainda.')];
+  }
+
+  // ---------------------------------------------------------------- equipe (estatísticas)
+  function viewModStaff() {
+    S.staffDays = S.staffDays || 30;
+    const body = el('div', {}, el('p', { class: 'hint' }, 'Carregando…'));
+    const TYPE = { ban: 'ban', tempban: 'ban temp.', unban: 'desban', kick: 'expulsão', timeout: 'castigo', untimeout: 'castigo retirado', warn: 'warn', note: 'nota', clearwarns: 'limpeza de warns' };
+    const load = async () => {
+      const gid = S.guildId;
+      try {
+        const r = await api('GET', `/api/guilds/${gid}/mod/stats?days=${S.staffDays}`);
+        const max = Math.max(1, ...r.staff.map((m) => m.total));
+        body.replaceChildren(el('div', {},
+          el('div', { class: 'mini-stats' },
+            el('div', { class: 'mini-stat' }, el('span', {}, 'Ações da equipe'), el('b', {}, String(r.manual))),
+            el('div', { class: 'mini-stat' }, el('span', {}, 'Ações automáticas'), el('b', {}, String(r.auto))),
+            el('div', { class: 'mini-stat' }, el('span', {}, 'Pessoas ativas'), el('b', {}, String(r.staff.length)))),
+          r.partial ? el('p', { class: 'hint mt-16' }, 'O histórico guarda os 3.000 casos mais recentes: os números deste período estão incompletos.') : null,
+          r.staff.length
+            ? el('ul', { class: 'staff-list' }, r.staff.map((m) => {
+                const bar = el('i', {}); requestAnimationFrame(() => { bar.style.width = `${Math.round((m.total / max) * 100)}%`; });
+                return el('li', {},
+                  el('div', { class: 'staff-top' }, el('b', {}, m.username ? `@${m.username}` : m.id), el('span', {}, `${m.total} ${m.total === 1 ? 'ação' : 'ações'} · última ${ago(m.lastAt)}`)),
+                  el('div', { class: 'staff-bar', 'aria-hidden': 'true' }, bar),
+                  el('small', {}, Object.entries(m.types).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${n} ${TYPE[t] || t}`).join(' · '), m.overturned ? ` · ${m.overturned} revertida(s) por recurso` : ''));
+              }))
+            : el('div', { class: 'empty mt-16' }, 'Ninguém da equipe moderou pelo bot neste período.')));
+      } catch (e) { body.replaceChildren(el('div', { class: 'empty' }, e.message)); }
+    };
+    load();
+    return [pageHead('Equipe', 'Quem moderou pelo bot, quanto e quando. Ações feitas direto no Discord não entram.',
+      el('div', { class: 'chips' }, [7, 30, 90].map((n) => el('button', { class: 'chip', type: 'button', 'aria-pressed': String(S.staffDays === n), 'aria-selected': String(S.staffDays === n), onclick: () => { S.staffDays = n; renderModGuild(); } }, `${n} dias`)))), body];
+  }
+
+  // ---------------------------------------------------------------- minhas punições (qualquer pessoa)
+  async function openAppeals() {
+    clearTimeout(S.poll);
+    Object.assign(S, { data: null, guildId: null, ownerView: false, accountView: false, commandsView: false, appealsView: true });
+    mount(loading('Carregando…'));
+    let cases;
+    try { cases = (await api('GET', '/api/appeals')).cases; } catch (e) { toast(e.message, 'error'); return; }
+    const item = (c) => {
+      const st = c.appeal && (APPEAL_ST[c.appeal.status] || [c.appeal.status, 'idle']);
+      const text = el('textarea', { rows: '4', maxlength: '1000', placeholder: 'Explique por que a punição deve ser revista (20 a 1000 letras).', 'aria-label': `Recurso do caso ${c.caseId}` });
+      const form = el('form', { class: 'appeal-act', onsubmit: async (e) => {
+        e.preventDefault();
+        const b = form.querySelector('button'); b.disabled = true;
+        try { await api('POST', '/api/appeals', { guildId: c.guildId, caseId: c.caseId, text: text.value }); toast('Recurso enviado.'); openAppeals(); }
+        catch (err) { toast(err.message, 'error'); b.disabled = false; }
+      } }, text, el('p', { class: 'hint' }, 'Você só pode pedir uma vez por punição.'), el('button', { class: 'btn small', type: 'submit' }, 'Enviar recurso'));
+      return el('article', { class: 'appeal' },
+        el('div', { class: 'inc-top' }, el('b', {}, `${c.label} em ${c.guildName}`), st ? el('span', { class: `sig ${st[1]}` }, st[0]) : null, el('span', { class: 'inc-when' }, ago(c.at))),
+        el('p', { class: 'hint' }, `Motivo: ${c.reason}`),
+        c.appeal ? [el('p', { class: 'appeal-text' }, c.appeal.text), c.appeal.answer ? el('p', { class: 'hint' }, `Resposta da equipe: ${c.appeal.answer}`) : null] : c.canAppeal ? form : null);
+    };
+    mount(shell(topbar(), el('main', { class: 'page', id: 'main' },
+      pageHead('Minhas punições', 'Punições que você recebeu e podem ser revistas. Só aparecem servidores que aceitam recursos pelo VANTIS.'),
+      cases.length ? el('div', { class: 'appeal-list' }, cases.map(item)) : el('div', { class: 'empty mt-16' }, 'Nenhuma punição para rever.')), footer()));
+  }
+
   // módulos do Mod (interruptores que valem na hora)
   const MOD_MODULES = [
     { area: 'Automod', items: [
@@ -1163,6 +1325,7 @@
       { key: 'verifyEnabled', name: 'Verificação', desc: 'Botão "Verificar" para liberar o servidor.', icon: 'lock', go: 'entrada' },
       { key: 'welcomeEnabled', name: 'Boas-vindas', desc: 'Mensagem para quem entra.', icon: 'door', go: 'entrada' },
       { key: 'leaveEnabled', name: 'Saída', desc: 'Aviso quando alguém sai.', icon: 'undo', go: 'entrada' },
+      { key: 'appealsEnabled', name: 'Recursos', desc: 'Quem foi punido pode pedir revisão pelo site.', icon: 'undo', go: 'moderacao' },
       { key: 'dmOnAction', name: 'DM ao punir', desc: 'Quem é punido recebe o motivo por DM.', icon: 'mail', go: 'moderacao' },
     ] },
   ];
@@ -1374,6 +1537,7 @@
     try {
       const r = await api('PATCH', `/api/guilds/${S.guildId}/config`, { [m.key]: value });
       S.data.config = r.config;
+      S.data.score = r.score;
       toast(`${m.name}: ${on ? 'ligado' : 'desligado'}.`);
       S.justToggled = m.key;
       S.skipReveal = true; // não refaz a cascata de entrada só por ligar um módulo
@@ -1803,6 +1967,7 @@
     ['keys', 'Keys', 'key'],
     ['servidores', 'Servidores', 'servers'],
     ['loja', 'Loja e preços', 'sliders'],
+    ['copias', 'Cópias', 'archive'],
   ];
   const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const priceNum = (s) => { const n = parseFloat(String(s || '').replace(/[^\d,.]/g, '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
@@ -1850,7 +2015,7 @@
     const tabs = el('nav', { class: 'owner-tabs', 'aria-label': 'Seções do pagamento' }, OWNER_TABS.map(([id, label, ico]) => el('a', {
       class: `owner-tab${S.ownerTab === id ? ' active' : ''}`, href: `#/pagamento/${id}`, 'aria-current': S.ownerTab === id ? 'page' : null,
     }, icon(ico, 'ico tiny'), el('span', {}, label), badge[id] ? el('span', { class: 'owner-tab-n' }, String(badge[id])) : null)));
-    const views = { resumo: ownerSummary, vendas: ownerSales, assinantes: ownerSubscribers, keys: ownerKeys, servidores: ownerGuilds, loja: ownerStore };
+    const views = { resumo: ownerSummary, vendas: ownerSales, assinantes: ownerSubscribers, keys: ownerKeys, servidores: ownerGuilds, loja: ownerStore, copias: ownerSnapshots };
     return shell(topbar(), el('main', { class: 'page owner-page', id: 'main' },
       el('header', { class: 'owner-head' },
         el('div', {},
@@ -2261,6 +2426,20 @@
       storeStatusCard(s.modLaunched, 'VANTIS Mod', s.modLaunched ? 'À venda para todos.' : 'Oculto: só você vê o Mod e o combo.'),
       storeStatusCard(s.freeKeyEnabled, 'Key grátis', s.freeKeyEnabled ? `Ligada · mínimo de ${s.freeKeyMinSeconds}s no anúncio.` : 'Desligada.')), form];
   }
+  /** Cópias de segurança dos dados do bot. */
+  function ownerSnapshots() {
+    const body = el('div', {}, el('p', { class: 'hint' }, 'Carregando…'));
+    const paint = ({ snapshots, keep }) => body.replaceChildren(el('div', {},
+      el('p', { class: 'hint' }, `Uma por dia, guardando as ${keep} mais recentes. Tem vendas, keys e assinaturas de todos: guarde o arquivo em lugar seguro.`),
+      snapshots.length ? el('ul', { class: 'trust-list' }, snapshots.map((x) => el('li', {},
+        el('div', { class: 'grow' }, el('b', {}, fmtDate(x.createdAt)), el('small', {}, `${x.id} · ${Math.max(1, Math.round(x.size / 1024))} KB`)),
+        el('a', { class: 'btn ghost small', href: `/api/owner/snapshots/${x.id}`, download: '' }, 'Baixar')))) : el('div', { class: 'empty' }, 'Nenhuma cópia ainda.')));
+    const run = async (method) => { try { paint(await api(method, '/api/owner/snapshots')); return true; } catch (e) { body.replaceChildren(el('div', { class: 'empty' }, e.message)); return false; } };
+    run('GET');
+    const now = el('button', { class: 'btn small', type: 'button', onclick: async () => { now.disabled = true; if (await run('POST')) toast('Cópia criada e conferida.'); now.disabled = false; } }, 'Fazer cópia agora');
+    return panel('Cópias de segurança', 'Para recuperar vendas e assinaturas se algo der errado.', el('div', {}, now, body));
+  }
+
   const storeStatusCard = (on, title, text) => el('div', { class: `status-card ${on ? 'on' : 'off'}` }, el('i', { 'aria-hidden': 'true' }), el('div', {}, el('b', {}, title), el('span', {}, text)));
 
   // ---------------------------------------------------------------- configuração
@@ -2397,6 +2576,7 @@
     try {
       const r = await api('PATCH', `/api/guilds/${S.guildId}/config`, partial);
       S.data.config = r.config;
+      S.data.score = r.score;
       S.dirty = {};
       toast(r.changed ? 'Configuração salva. Já está valendo.' : 'Nada mudou.');
       renderGuild();
@@ -2432,6 +2612,7 @@
         try { const r = await api('POST', `/api/guilds/${S.guildId}/backups`, { name: name.value }); toast(`Backup ${r.id} criado.`); await refresh(); }
         catch (err) { toast(err.message, 'error'); btn.disabled = false; btn.textContent = 'Criar backup agora'; }
       } }, name, btn),
+      d.access.isOwner && (S.me.guilds || []).some((g) => g.id !== d.guild.id && g.license?.active && !g.limited) ? el('button', { class: 'btn ghost small copy-from', type: 'button', onclick: copyFromFlow }, 'Copiar de outro servidor') : null,
       d.backups.length
         ? el('ul', { class: 'sess-list' }, d.backups.map((b) => {
             const c = b.counts || {};
@@ -2441,12 +2622,13 @@
                 el('div', { class: 'sess-top' }, el('strong', {}, b.name),
                   b.id === d.recommendedBackupId ? el('span', { class: 'pill-s active' }, '⭐ recomendado') : null,
                   b.safety ? el('span', { class: 'pill-s idle' }, 'antes de restaurar') : d.lastAttackAt && b.createdAt > d.lastAttackAt ? el('span', { class: 'sig attention' }, 'depois do ataque') : null,
-                  el('span', { class: `pill-s ${b.auto ? 'idle' : 'current'}` }, b.auto ? 'automático' : 'manual')),
+                  el('span', { class: `pill-s ${b.auto ? 'idle' : 'current'}` }, b.auto ? 'automático' : b.id.startsWith('imp-') ? 'de outro servidor' : 'manual')),
                 el('div', { class: 'sess-meta' },
                   el('span', {}, `${fmtDate(b.createdAt)} (${ago(b.createdAt)})`),
                   el('span', {}, `${c.categories ?? '?'} categorias · ${c.text ?? '?'} texto · ${c.voice ?? '?'} voz · ${c.roles ?? '?'} cargos`),
                   el('span', { class: 'mono' }, b.id))),
               el('div', { class: 'row-actions' },
+                el('a', { class: 'btn ghost small', href: `/api/guilds/${S.guildId}/backups/${b.id}/download`, download: '' }, 'Baixar'),
                 el('button', { class: 'btn ghost small', type: 'button', disabled: d.restoring, onclick: () => restoreFlow(b) }, 'Restaurar'),
                 !d.access.isOwner ? null : el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
                   if (!(await confirmBox({ title: 'Apagar backup?', text: `O backup **${b.name}** (\`${b.id}\`) será apagado para sempre.`, ok: 'Apagar' }))) return;
@@ -2455,6 +2637,33 @@
           }))
         : el('div', { class: 'empty mt-16' }, 'Nenhum backup ainda. Crie o primeiro acima. Sem backup não dá para recriar o servidor depois de um ataque.'),
     ];
+  }
+
+  /** Traz um backup de outro servidor para a lista deste. Nada muda no servidor até a pessoa restaurar. */
+  function copyFromFlow() {
+    const guilds = S.me.guilds.filter((g) => g.id !== S.guildId && g.license?.active && !g.limited);
+    const which = el('select', { 'aria-label': 'Backup' });
+    const go = el('button', { class: 'btn', type: 'button', disabled: true }, 'Trazer backup');
+    const load = async (id) => {
+      go.disabled = true; which.replaceChildren(el('option', {}, 'Carregando…'));
+      try {
+        const { backups } = await api('GET', `/api/guilds/${id}/backups`);
+        which.replaceChildren(...(backups.length ? backups.map((b) => el('option', { value: b.id }, `${b.name} · ${fmtDate(b.createdAt)}`)) : [el('option', { value: '' }, 'Nenhum backup')]));
+        go.disabled = !backups.length;
+      } catch (e) { which.replaceChildren(el('option', { value: '' }, e.message)); }
+    };
+    const from = el('select', { 'aria-label': 'Servidor de origem', onchange: (e) => load(e.target.value) }, guilds.map((g) => el('option', { value: g.id }, g.name)));
+    const no = el('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Cancelar');
+    const close = openDialog({ title: 'Copiar de outro servidor', body: [
+      el('p', {}, 'O backup entra na lista deste servidor. Nada muda até você clicar em Restaurar e ver a prévia.'),
+      el('p', { class: 'hint' }, 'Copia canais, cargos e permissões de cargos. Permissões dadas a pessoas e mensagens não vão.'),
+      el('div', { class: 'copy-form' }, from, which)], actions: [no, go] });
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      try { await api('POST', `/api/guilds/${S.guildId}/backups/import`, { fromGuildId: from.value, backupId: which.value }); close(); toast('Backup trazido. Veja a prévia antes de restaurar.'); await refresh(); }
+      catch (e) { toast(e.message, 'error'); go.disabled = false; }
+    });
+    load(from.value);
   }
 
   function restoreFlow(b) {
@@ -2555,7 +2764,7 @@
       if (S.modTab === 'config' && Object.keys(S.modDirty).length && (mm[1] !== S.guildId || mm[2] !== S.modSection) && !(await leaveCheck())) { history.replaceState(null, '', lastHash || '#/'); return; }
       lastHash = location.hash;
       window.scrollTo(0, 0);
-      S.ownerView = false; S.accountView = false;
+      S.ownerView = false; S.accountView = false; S.appealsView = false;
       if (S.product !== 'mod') { S.product = 'mod'; localStorage.setItem('vs_product', 'mod'); }
       return openModGuild(mm[1], mm[2] || 'overview');
     }
@@ -2575,6 +2784,8 @@
       sessionStorage.setItem('vs_pending_key', decodeURIComponent(act[1]));
       history.replaceState(null, '', '#/assinatura');
     }
+    S.appealsView = false;
+    if (location.hash.startsWith('#/recursos')) return openAppeals();
     if (location.hash.startsWith('#/assinatura')) return openAccount();
     if (location.hash.startsWith('#/comandos')) return openCommands();
     S.commandsView = false;
@@ -2591,7 +2802,7 @@
     try {
       S.me = await api('GET', '/api/me');
     } catch {
-      if (!S.me) mount(viewGate());
+      if (!S.me) mount(viewLanding());
       return;
     }
     window.addEventListener('hashchange', route);

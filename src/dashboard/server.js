@@ -18,6 +18,9 @@ const licensing = require('../licensing');
 const store = require('../store');
 const antiraid = require('../antiraid');
 const access = require('../access');
+const status = require('../status');
+const snapshots = require('../snapshots');
+const { score } = require('../score');
 const { CONFIG_SPEC } = require('../config');
 const { INCIDENT_INFO } = require('../incidents');
 const { botHealth } = require('../commands');
@@ -216,6 +219,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       recommendedBackupId: backup.bestBackup(guild.id)?.id || null,
       lastAttackAt: backup.lastAttackAt(guild.id),
       restoring: actions.isRestoring(guild.id),
+      score: score(guild),
       access: { isOwner: access.isOwner(guild, session.user.id), canToggle: await access.canToggle(guild, session.user.id) },
       license: withSubscriberName(licensing.status(guild)),
       account: accountView(session.user.id),
@@ -293,6 +297,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   const modCases = require('../mod/cases');
   const modEvents = require('../mod/events');
   const modAi = require('../mod/ai');
+  const modAppeals = require('../mod/appeals');
+  const modStats = require('../mod/stats');
 
   const channelList = (guild) => [...guild.channels.cache.values()]
     .filter((c) => c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement)
@@ -346,9 +352,26 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         },
         cases: all.slice(0, 100).map(caseView),
         hits: hits.slice(0, 50),
+        appeals: modAppeals.forStaff(guild).map((a) => ({ ...a, username: client.users.cache.get(a.userId)?.username || a.username, modName: a.case && !a.case.auto ? client.users.cache.get(a.case.modId)?.username || null : null, decidedByName: a.decidedBy ? client.users.cache.get(a.decidedBy)?.username || null : null })),
       });
     }
     if (!active) return fail(res, 402, 'Este servidor não tem o VANTIS Mod. Ative uma key do Mod no Hub, em seu perfil → Assinatura.');
+
+    // GET /api/guilds/:id/mod/stats?days=7|30|90 — quem moderou, o quê e quando
+    if (rest[0] === 'stats' && method === 'GET') {
+      const out = modStats.staffStats(state, new URL(req.url, baseUrl).searchParams.get('days'));
+      for (const m of out.staff.slice(0, 50)) m.username = (await client.users.fetch(m.id).catch(() => null))?.username || null;
+      return json(res, 200, out);
+    }
+    // POST /api/guilds/:id/mod/appeals/:n/accept|deny {answer} — responde um recurso
+    if (rest[0] === 'appeals' && /^\d+$/.test(rest[1] || '') && ['accept', 'deny'].includes(rest[2]) && method === 'POST') {
+      try {
+        await modAppeals.decide(guild, rest[1], { accept: rest[2] === 'accept', byId: session.user.id, answer: body.answer });
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
 
     // PATCH /api/guilds/:id/mod — altera a configuração do Mod
     if (!rest.length && method === 'PATCH') {
@@ -518,6 +541,25 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       return fail(res, 404, 'Rota não encontrada');
     }
 
+    // GET /api/appeals — minhas punições que aceitam recurso  |  POST {guildId, caseId, text}
+    if (parts[1] === 'appeals' && !parts[2]) {
+      if (method === 'GET') {
+        const cases = [...client.guilds.cache.values()].flatMap((g) => modAppeals.mine(g, session.user.id));
+        return json(res, 200, { cases: cases.sort((a, b) => b.at - a.at) });
+      }
+      if (method === 'POST') {
+        const body = await readBody(req);
+        const g = client.guilds.cache.get(String(body.guildId || ''));
+        if (!g) return fail(res, 404, 'Servidor não encontrado.');
+        try {
+          await modAppeals.submit(g, { userId: session.user.id, username: session.user.username, caseId: body.caseId, text: body.text });
+          return json(res, 200, { ok: true });
+        } catch (e) {
+          return fail(res, 400, e.message);
+        }
+      }
+    }
+
     // GET /api/commands — todos os comandos do bot, para a página Comandos do Hub
     if (parts[1] === 'commands' && method === 'GET') return json(res, 200, { commands: commandCatalog() });
 
@@ -623,7 +665,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       const { changes, errors } = actions.applyConfig(guild, body, by);
       if (errors.length) return json(res, 400, { error: errors.join('\n'), errors });
       if (changes.length) console.log(`[dashboard] ${session.user.username} alterou ${changes.map((c) => c.spec.key).join(', ')} em ${guild.name}`);
-      return json(res, 200, { changed: changes.length, config: storage.getGuildState(guild.id).config });
+      return json(res, 200, { changed: changes.length, config: storage.getGuildState(guild.id).config, score: score(guild) });
     }
 
     // POST /api/guilds/:id/trusted  |  DELETE /api/guilds/:id/trusted/:userId
@@ -679,6 +721,21 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         const b = await backup.createBackup(guild, { name, auto: false, byId: by });
         return json(res, 200, { ok: true, id: b.id });
       }
+      // POST /api/guilds/:id/backups/import {fromGuildId, backupId} — copia a estrutura de outro servidor
+      if (rest[1] === 'import' && rest.length === 2 && method === 'POST') {
+        if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o Owner do Servidor pode trazer um backup de outro servidor.');
+        const from = client.guilds.cache.get(String(body.fromGuildId || ''));
+        if (!from || from.id === guild.id) return fail(res, 400, 'Escolha outro servidor.');
+        if (!(await isAdmin(from, by))) return fail(res, 403, 'Você precisa ser administrador do servidor de origem.');
+        if (!licensing.isActive(from)) return fail(res, 402, 'O servidor de origem não tem assinatura ativa.');
+        const src = await storage.loadBackup(from.id, String(body.backupId || ''));
+        if (!src) return fail(res, 404, 'Backup não encontrado.');
+        const copy = await backup.importBackup(guild, src, { sourceName: from.name, byId: by });
+        access.recordOwnerAction(guild, by, `<@${by}> trouxe um backup de **${from.name}**.`).catch(() => {});
+        return json(res, 200, { ok: true, id: copy.id });
+      }
+      // GET /api/guilds/:id/backups — lista simples (para escolher a origem da cópia)
+      if (rest.length === 1 && method === 'GET') return json(res, 200, { backups: storage.listBackups(guild.id).filter((b) => !b.safety) });
       const data = rest[1] && (await storage.loadBackup(guild.id, rest[1]));
       if (!data) return fail(res, 404, 'Backup não encontrado.');
       if (rest.length === 2 && method === 'DELETE') {
@@ -686,6 +743,10 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         await storage.deleteBackup(guild.id, data.id);
         access.recordOwnerAction(guild, by, `<@${by}> apagou o backup \`${data.id}\` (**${data.name}**).`).catch(() => {});
         return json(res, 200, { ok: true });
+      }
+      // GET /api/guilds/:id/backups/:id/download — arquivo com a estrutura (sem mensagens)
+      if (rest[2] === 'download' && method === 'GET') {
+        return send(res, 200, JSON.stringify(data, null, 2), 'application/json; charset=utf-8', { 'Content-Disposition': `attachment; filename="vantis-backup-${data.id}.json"` });
       }
       if (rest[2] === 'plan' && method === 'POST') {
         const plan = await backup.planRestore(guild, data, { removeExtras: Boolean(body.removeExtras) });
@@ -759,6 +820,23 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       }));
       return json(res, 200, { guilds, keys, freeStats: licensing.freeKeyStats(), settings: licensing.settings(), plans: licensing.PLANS, orders: store.allOrders(200), sales: store.salesStats(), storeEnabled: store.enabled(),
         subscribers: await Promise.all([...licensing.subscribers('security'), ...licensing.subscribers('mod')].slice(0, 400).map(async (sub) => ({ ...sub, username: (await client.users.fetch(sub.userId).catch(() => null))?.username || null }))) });
+    }
+
+    // Cópias de segurança dos dados do bot: só os donos do bot (têm vendas e keys de todos)
+    if (rest[0] === 'snapshots') {
+      if (!licensing.isBotOwner(session.user.id)) return fail(res, 403, 'Só os donos do bot podem ver as cópias de segurança.');
+      if (rest.length === 1 && method === 'GET') return json(res, 200, { snapshots: await snapshots.list(), keep: snapshots.KEEP });
+      if (rest.length === 1 && method === 'POST') {
+        await snapshots.create();
+        return json(res, 200, { snapshots: await snapshots.list(), keep: snapshots.KEEP });
+      }
+      if (rest.length === 2 && method === 'GET') {
+        const file = await snapshots.load(rest[1]);
+        if (!file) return fail(res, 404, 'Cópia não encontrada.');
+        console.log(`[cópia] ${session.user.username} baixou ${rest[1]}`);
+        return send(res, 200, file, 'application/gzip', { 'Content-Disposition': `attachment; filename="vantis-${rest[1]}.json.gz"` });
+      }
+      return fail(res, 404, 'Rota não encontrada');
     }
 
     // POST /api/owner/keys — gera keys
@@ -1040,6 +1118,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         const ok = ready || process.uptime() < 180;
         return json(res, ok ? 200 : 503, { ok, ready, uptimeSec: Math.round(process.uptime()) });
       }
+      if (req.method === 'GET' && url.pathname === '/status') return send(res, 200, status.html(client), 'text/html; charset=utf-8');
+      if (req.method === 'GET' && url.pathname === '/api/status') return json(res, 200, status.report(client));
       if (req.method === 'GET' && url.pathname === '/key/claim') return claimPage(req, res);
       if (req.method === 'GET' && url.pathname === '/termos') return send(res, 200, termsHtml(), 'text/html; charset=utf-8');
 

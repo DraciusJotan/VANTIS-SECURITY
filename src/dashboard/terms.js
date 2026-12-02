@@ -80,6 +80,7 @@ ${products}
 <li><strong>Do Mod:</strong> as punições (quem recebeu, quem aplicou, o motivo e a data) e o registro de quais filtros agiram.</li>
 <li><strong>Da sua conta:</strong> o ID e o nome do Discord, as compras, as keys e as assinaturas. Do painel, recebemos apenas o seu nome e avatar do Discord.</li>
 </ul>
+<p><strong>Recursos e cópias.</strong> Se o servidor aceitar recursos, guardamos o pedido de revisão e a resposta da equipe. Também fazemos cópias de segurança diárias desses dados e guardamos as 14 mais recentes.</p>
 <p><strong>Mensagens.</strong> O bot lê as mensagens em tempo real para detectar spam, golpes e quebras de regra, mas não guarda o texto completo delas no nosso banco de dados. Quando algo é bloqueado, registramos o motivo e, às vezes, um trecho, como o link ou a palavra encontrada. Se a administração do servidor ligar os <strong>logs do Mod</strong>, o bot copia mensagens apagadas, editadas ou bloqueadas para um canal do próprio servidor.</p>
 <p><strong>Análise por IA.</strong> Se a administração ligar os filtros de nudez, gore ou texto tóxico do Mod, as <strong>imagens e os textos</strong> enviados pelos membros são mandados para a <strong>OpenAI</strong>, uma empresa dos Estados Unidos, só para serem classificados. Com esses filtros desligados, nada é enviado.</p>
 <p><strong>Quem mais recebe dados.</strong> O Mercado Pago (pagamentos), o Discord (login e funcionamento do bot) e as empresas que hospedam o bot e o banco de dados.</p>

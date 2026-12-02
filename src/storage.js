@@ -87,6 +87,13 @@ function fileDriver() {
     async saveBackup(gid, b) { writeJson(path.join(backupDir(gid), `${b.id}.json`), b); },
     async loadBackup(gid, id) { return readJson(path.join(backupDir(gid), `${id}.json`), null); },
     async deleteBackup(gid, id) { try { fs.unlinkSync(path.join(backupDir(gid), `${id}.json`)); } catch { /* já não existe */ } },
+    snapshots: {
+      file: (id) => path.join(DATA_DIR, 'snapshots', `${id}.json.gz`),
+      async save(meta, data) { fs.mkdirSync(path.join(DATA_DIR, 'snapshots'), { recursive: true }); fs.writeFileSync(this.file(meta.id), data); writeJson(this.file(meta.id).replace('.json.gz', '.meta.json'), meta); },
+      async list() { return list(path.join(DATA_DIR, 'snapshots')).filter((f) => f.endsWith('.meta.json')).map((f) => readJson(path.join(DATA_DIR, 'snapshots', f), null)).filter(Boolean); },
+      async load(id) { try { return fs.readFileSync(this.file(id)); } catch { return null; } },
+      async remove(id) { for (const f of [this.file(id), this.file(id).replace('.json.gz', '.meta.json')]) fs.rmSync(f, { force: true }); },
+    },
     async close() {},
   };
 }
@@ -122,7 +129,14 @@ function pgDriver() {
           data       jsonb  NOT NULL,
           PRIMARY KEY (guild_id, id)
         );
-        ALTER TABLE vs_backups ADD COLUMN IF NOT EXISTS safety boolean NOT NULL DEFAULT false;`);
+        ALTER TABLE vs_backups ADD COLUMN IF NOT EXISTS safety boolean NOT NULL DEFAULT false;
+        CREATE TABLE IF NOT EXISTS vs_snapshots (
+          id         text PRIMARY KEY,
+          created_at bigint NOT NULL,
+          size       integer NOT NULL,
+          sha        text NOT NULL,
+          data       bytea NOT NULL
+        );`);
       const st = await pool.query('SELECT guild_id, data FROM vs_guild_state');
       for (const r of st.rows) states.set(r.guild_id, normalizeState(r.data));
       const bk = await pool.query('SELECT guild_id, id, name, auto, safety, created_at, created_by, counts FROM vs_backups ORDER BY created_at DESC');
@@ -153,6 +167,12 @@ function pgDriver() {
     async deleteBackup(gid, id) {
       await pool.query('DELETE FROM vs_backups WHERE guild_id = $1 AND id = $2', [gid, id]);
     },
+    snapshots: {
+      async save(m, data) { await pool.query('INSERT INTO vs_snapshots (id, created_at, size, sha, data) VALUES ($1, $2, $3, $4, $5)', [m.id, m.createdAt, m.size, m.sha, data]); },
+      async list() { return (await pool.query('SELECT id, created_at, size, sha FROM vs_snapshots')).rows.map((r) => ({ id: r.id, createdAt: Number(r.created_at), size: r.size, sha: r.sha })); },
+      async load(id) { return (await pool.query('SELECT data FROM vs_snapshots WHERE id = $1', [id])).rows[0]?.data || null; },
+      async remove(id) { await pool.query('DELETE FROM vs_snapshots WHERE id = $1', [id]); },
+    },
     async close() { await pool.end(); },
   };
 }
@@ -176,6 +196,7 @@ function getGuildState(guildId) {
 
 // Gravações do estado agrupadas por servidor (várias mudanças seguidas = 1 escrita).
 const pendingSaves = new Map();
+let saveFailedAt = null; // a última gravação falhou?
 function saveGuildState(guildId) {
   const state = states.get(guildId);
   if (!state) return;
@@ -190,7 +211,9 @@ async function flushOne(guildId) {
   if (!state || !driver) return;
   try {
     await driver.saveState(guildId, state);
+    saveFailedAt = null;
   } catch (e) {
+    saveFailedAt = Date.now();
     console.error(`[storage] Falha ao salvar o servidor ${guildId}: ${e.message} — nova tentativa em 10s`);
     if (!pendingSaves.has(guildId)) pendingSaves.set(guildId, setTimeout(() => flushOne(guildId), 10_000));
   }
@@ -233,7 +256,23 @@ function listBackups(guildId) {
   return [...(backupIndex.get(guildId) || [])];
 }
 
+/** Todos os registros em memória: [[id, estado], ...]. */
+const allStates = () => [...states.entries()];
+
+/** Substitui registros inteiros (usado só para voltar uma cópia de segurança, com o bot desligado). */
+async function importStates(map) {
+  for (const [id, raw] of Object.entries(map)) {
+    const state = normalizeState(raw);
+    states.set(id, state);
+    await driver.saveState(id, state);
+  }
+}
+
 module.exports = {
+  allStates,
+  importStates,
+  snapshots: () => driver.snapshots,
+  health: () => ({ ok: !saveFailedAt }),
   DATA_DIR,
   init,
   flush,

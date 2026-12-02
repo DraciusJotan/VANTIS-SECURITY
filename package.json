@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/index.js",
     "check": "node scripts/check.js",
-    "test": "node test/run.js"
+    "test": "node test/run.js",
+    "snapshot": "node --env-file-if-exists=.env scripts/restore-snapshot.js"
   },
   "license": "UNLICENSED",
   "dependencies": {

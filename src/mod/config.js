@@ -70,6 +70,9 @@ const MOD_DEFAULTS = {
   logRoles: false,
   logVoice: false,
 
+  // Recursos
+  appealsEnabled: false,
+
   // Entrada de membros
   verifyEnabled: false,
   verifyChannelId: null,
@@ -112,6 +115,7 @@ const MOD_SPEC = {
     options: [
       { key: 'modLogChannelId', type: 'channel', label: 'Canal dos casos', help: 'Cada ban, kick, castigo e warn vira um caso numerado e é registrado aqui.' },
       { key: 'dmOnAction', type: 'bool', label: 'Avisar o membro por DM', help: 'Quem for punido recebe uma mensagem privada com o motivo.' },
+      { key: 'appealsEnabled', type: 'bool', label: 'Aceitar recursos pelo site', help: 'Quem for banido, castigado ou receber warn pode pedir revisão no Hub. A equipe responde em Recursos.' },
       { key: 'warnExpireDays', type: 'int', min: 0, max: 365, label: 'Validade do warn (dias)', help: 'Warns mais velhos que isso deixam de contar. Use 0 para nunca expirar.' },
       { key: 'warnTimeoutAt', type: 'int', min: 0, max: 50, label: 'Castigar automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam a um castigo automático. 0 = desligado.' },
       { key: 'warnTimeoutMin', type: 'int', min: 1, max: 40320, label: 'Duração desse castigo (minutos)', help: 'Quanto tempo dura o castigo automático por warns.', dependsOn: { key: 'warnTimeoutAt', gt: 0 } },

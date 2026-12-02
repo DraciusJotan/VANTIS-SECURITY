@@ -96,6 +96,8 @@ async function dmUser(user, guild, c) {
       ),
       ui.field('Motivo', c.reason),
     );
+  const appeal = require('./appeals').linkFor(guild, c.type);
+  if (appeal) e.addFields(ui.field('Discorda?', `Você pode pedir revisão uma vez: [abrir meus recursos](${appeal})`));
   ui.footer(e, `Caso #${c.id}  ·  fale com a staff do servidor se achar que foi engano`);
   return user.send({ embeds: [e] }).then(() => true).catch(() => false);
 }

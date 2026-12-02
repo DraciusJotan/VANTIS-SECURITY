@@ -105,11 +105,18 @@ function checkRules(message, mod) {
   return null;
 }
 
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|tiff?)(?:$|\?)/i;
+/** Anexo de imagem? Vale pelo tipo informado OU pela extensão (o Discord às vezes não manda o contentType). */
+function isImageAttachment(a) {
+  if ((a.contentType || '').startsWith('image/')) return true;
+  return IMAGE_EXT.test(a.name || '') || IMAGE_EXT.test((a.url || '').split('?')[0]);
+}
+
 /** Imagens da mensagem (anexos e embeds de imagem), até 4. */
 function imagesOf(message) {
   const out = [];
   for (const a of message.attachments.values()) {
-    if ((a.contentType || '').startsWith('image/') && a.size < 20 * 1024 * 1024) out.push(a.url);
+    if (isImageAttachment(a) && a.size < 20 * 1024 * 1024) out.push(a.url);
   }
   for (const e of message.embeds) {
     const u = e.image?.url || e.thumbnail?.url;
@@ -182,7 +189,9 @@ async function onMessage(message) {
     for (const url of imagesOf(message)) {
       const r = await ai.checkImage(url);
       if (!r) continue;
-      const nsfwHere = r.minors || (mod.aiNsfw && r.nsfw && !message.channel?.nsfw);
+      // Canal +18 (ou thread dentro de um): nudez é permitida ali. A flag "nsfw" fica no canal-pai da thread.
+      const channelNsfw = Boolean(message.channel?.nsfw || message.channel?.parent?.nsfw);
+      const nsfwHere = mod.aiNsfw && r.nsfw && !channelNsfw;
       if (r.minors) return act(message, { rule: 'Conteúdo sexual com menores', action: 'delete_timeout' }, { ...mod, automodTimeoutMin: Math.max(mod.automodTimeoutMin, 1440) });
       if (nsfwHere) return act(message, { rule: 'Imagem com nudez (NSFW)', action: mod.nsfwAction }, mod);
       if (mod.aiGore && r.gore) return act(message, { rule: 'Imagem com violência gráfica (gore)', action: mod.goreAction }, mod);
@@ -194,4 +203,4 @@ async function onMessage(message) {
   }
 }
 
-module.exports = { onMessage, checkRules, normalize, wordRegex, PRESET };
+module.exports = { onMessage, checkRules, normalize, wordRegex, PRESET, aiReady: ai.available };

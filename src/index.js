@@ -187,6 +187,7 @@ async function sendLicenseNotices(guild) {
 client.once(Events.ClientReady, async (c) => {
   console.log(`\n[${BOT_NAME}] Conectado como ${c.user.tag} em ${c.guilds.cache.size} servidor(es).`);
   console.log(`Convite: https://discord.com/oauth2/authorize?client_id=${c.user.id}&scope=bot%20applications.commands&permissions=8\n`);
+  console.log(`[ia] Análise por IA (anti-NSFW/gore/texto): ${automod.aiReady() ? 'LIGADA' : 'DESLIGADA — falta OPENAI_API_KEY'}`);
 
   if (c.user.username !== BOT_NAME) {
     await c.user

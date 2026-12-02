@@ -44,6 +44,9 @@
     ['Filtro de golpes', 'Apaga links falsos de Nitro, Discord e Steam antes que alguém clique.'],
   ];
 
+  let blockedUntil = 0; // depois de um reembolso, a conta fica 2 semanas sem comprar
+  const blockedText = () => `Você pediu reembolso há pouco tempo. Novas compras ficam liberadas em ${fmtDate(blockedUntil)}.`;
+
   async function render() {
     let info;
     let me = null;
@@ -56,6 +59,7 @@
     }
     renderUser(me);
 
+    blockedUntil = me?.blockedUntil || 0;
     const orderId = params.get('pedido');
     const nodes = [];
     if (orderId && me) nodes.push(await orderPanel(orderId, me));
@@ -70,6 +74,7 @@
             el('p', { class: 'hero-lead' }, el('span', { class: 'hero-next' }, 'Cada plano protege até 3 servidores do Discord em que você é dono ou administrador. Precisa de mais? Adicione servidores pagando menos por cada um.'))))),
     );
 
+    if (blockedUntil) nodes.push(el('div', { class: 'signal-card attention' }, el('h2', {}, 'Compras bloqueadas por enquanto'), el('p', {}, blockedText())));
     if (me?.account?.active) {
       nodes.push(el('div', { class: 'signal-card' },
         el('h2', {}, me.account.owner ? 'Você é dono do bot' : `Seu plano está ativo · ${me.account.label}`),
@@ -92,7 +97,7 @@
     nodes.push(el('p', { class: 'store-terms' },
       info.enabled ? 'Pagamento pelo Mercado Pago: Pix, cartão ou boleto, sem precisar ter conta lá. ' : '',
       'Ao comprar, você concorda com os ',
-      el('a', { href: '/termos' }, 'Termos de uso'), '. As vendas são definitivas: não há reembolso.'));
+      el('a', { href: '/termos' }, 'Termos de uso'), '. Você pode desistir em até 7 dias da compra.'));
 
     nodes.push(extraSection(info, me));
 
@@ -128,7 +133,7 @@
   function planColumn(p, info, me) {
     const perMonth = p.amount ? money(p.amount / (p.days / 30)) : null;
     const best = p.period === 'annual';
-    const btn = el('button', { class: best ? 'btn' : 'btn ghost', type: 'button' }, 'Comprar');
+    const btn = el('button', { class: best ? 'btn' : 'btn ghost', type: 'button', disabled: Boolean(blockedUntil) }, 'Comprar');
     btn.addEventListener('click', async () => {
       if (!me) { location.href = '/login?next=/loja&trocar=1'; return; }
       if (!info.enabled) { toast('O pagamento online está indisponível no momento. Tente de novo mais tarde.', 'error'); return; }
@@ -155,13 +160,16 @@
     const extras = info.plans.filter((p) => p.extra);
     const multi = extras.some((p) => p.product === 'mod');
     const sel = el('select', { id: 'extra-period', 'aria-label': 'Período' }, extras.map((p) => el('option', { value: p.id }, `${multi ? (p.product === 'mod' ? 'Mod · ' : 'Security · ') : ''}${p.days} dias · ${p.label}`)));
-    const btn = el('button', { class: 'btn', type: 'button' }, 'Adicionar servidor');
+    const btn = el('button', { class: 'btn', type: 'button', disabled: Boolean(blockedUntil) }, 'Adicionar servidor');
     const accOf = (id) => ((extras.find((p) => p.id === id)?.product === 'mod') ? me?.modAccount : me?.account);
-    const hasPlanFor = (id) => Boolean(accOf(id)?.active && !accOf(id)?.owner);
-    const hasPlan = me?.account?.active && !me.account.owner;
+    const paid = (acc) => Boolean(acc?.active && !acc.owner && acc.plan !== 'free');
+    const hasPlanFor = (id) => paid(accOf(id));
+    const hasPlan = paid(me?.account);
     btn.addEventListener('click', async () => {
       if (!me) { location.href = '/login?next=/loja&trocar=1'; return; }
-      if (!hasPlanFor(sel.value)) { toast('Compre um plano desse produto primeiro: o servidor adicional aumenta as vagas do plano.', 'error'); return; }
+      if (!hasPlanFor(sel.value)) { toast(accOf(sel.value)?.plan === 'free' && accOf(sel.value)?.active
+        ? 'A key grátis acaba em 24h, e a vaga pararia junto. Compre um plano desse produto primeiro.'
+        : 'Compre um plano desse produto primeiro: o servidor adicional aumenta as vagas do plano.', 'error'); return; }
       if (!info.enabled) { toast('O pagamento online está indisponível no momento. Tente de novo mais tarde.', 'error'); return; }
       btn.disabled = true; btn.textContent = 'Abrindo pagamento…';
       try {
@@ -174,7 +182,7 @@
         el('h2', {}, 'Servidor adicional'),
         el('p', {}, hasPlan
           ? `Seu plano protege ${me.account.baseSlots} servidores${me.account.slots > me.account.baseSlots ? ` e você já tem ${me.account.slots - me.account.baseSlots} adicional(is)` : ''}. Cada adicional libera mais uma vaga pelo período escolhido.`
-          : 'Libera mais uma vaga de servidor na sua assinatura, pelo período escolhido. Precisa de um plano ativo.')),
+          : 'Libera mais uma vaga de servidor na sua assinatura, pelo período escolhido. Precisa de um plano pago ativo; a key grátis não conta.')),
       el('div', { class: 'extra-buy' }, sel, btn));
   }
 
@@ -206,8 +214,13 @@
         box.replaceChildren(el('h2', {}, 'Pagamento não aprovado'), el('p', {}, 'Nada foi cobrado de novo. Você pode tentar outra forma de pagamento escolhendo o plano abaixo.'));
         return;
       }
+      if (order.status === 'refunded') {
+        box.className = 'signal-card order-box';
+        box.replaceChildren(el('h2', {}, 'Pagamento estornado'), el('p', {}, 'O valor foi devolvido e o acesso desta compra foi encerrado. Outras compras continuam valendo.'));
+        return;
+      }
       if (order.status === 'review') {
-        box.replaceChildren(el('h2', {}, 'Pagamento em análise'), el('p', {}, 'Recebemos um pagamento com valor diferente do pedido. Fale com o suporte no nosso Discord.'));
+        box.replaceChildren(el('h2', {}, 'Pagamento em análise'), el('p', {}, 'Recebemos um pagamento com valor diferente do pedido. Nossa equipe vai conferir.'));
         return;
       }
       if (tries < 40) setTimeout(check, 3000);
@@ -217,8 +230,34 @@
     return box;
   }
 
+  /** Botão de reembolso, com uma segunda confirmação antes de devolver. */
+  function refundBox(o) {
+    if (o.refundPending) return el('span', { class: 'sig attention' }, 'reembolso em andamento');
+    if (!o.refundable) return el('span', {});
+    const box = el('div', { class: 'refund-box' });
+    const start = () => box.replaceChildren(el('button', { class: 'btn ghost small', type: 'button', onclick: ask }, 'Pedir reembolso'));
+    const ask = () => {
+      const yes = el('button', { class: 'btn danger small', type: 'button' }, `Devolver ${money(o.amount)}`);
+      const no = el('button', { class: 'btn ghost small', type: 'button', onclick: start }, 'Voltar');
+      yes.addEventListener('click', async () => {
+        yes.disabled = true; no.disabled = true; yes.textContent = 'Devolvendo…';
+        try {
+          const r = await api('POST', `/api/store/orders/${encodeURIComponent(o.id)}/refund`, {});
+          toast(r.order.status === 'refunded' ? 'Reembolso confirmado. O acesso desta compra foi encerrado.' : 'Reembolso pedido. Avisaremos por DM quando o Mercado Pago confirmar.');
+          render();
+        } catch (e) { toast(e.message, 'error'); start(); }
+      });
+      box.replaceChildren(
+        el('p', {}, `Você recebe ${money(o.amount)} de volta, e o acesso desta compra acaba. Depois, você fica 2 semanas sem poder comprar nenhum plano.`),
+        el('div', { class: 'refund-actions' }, no, yes));
+      no.focus();
+    };
+    start();
+    return box;
+  }
+
   function ordersSection(orders) {
-    const st = { approved: 'pago', pending: 'aguardando pagamento', failed: 'não aprovado', review: 'em análise' };
+    const st = { approved: 'pago', pending: 'aguardando pagamento', failed: 'não aprovado', review: 'em análise', refunded: 'estornado' };
     return el('section', { class: 'section' },
       el('div', { class: 'section-head' }, el('div', {}, el('h2', {}, 'Suas compras'), el('p', {}, 'As keys das compras aprovadas ficam aqui.'))),
       el('ul', { class: 'sess-list' }, orders.map((o) => el('li', { class: 'sess' },
@@ -226,7 +265,7 @@
         el('div', {},
           el('div', { class: 'sess-top' }, el('strong', {}, `Plano ${o.planName}`), el('span', { class: `sig ${o.status === 'approved' ? 'ok' : o.status === 'pending' ? 'attention' : 'alert'}` }, st[o.status] || o.status)),
           el('div', { class: 'sess-meta' }, el('span', {}, fmtDate(o.createdAt)), el('span', {}, money(o.amount)), o.keyCode ? el('span', { class: 'mono' }, o.keyCode) : null)),
-        el('span', {})))));
+        refundBox(o)))));
   }
 
   render();

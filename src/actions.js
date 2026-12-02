@@ -10,6 +10,7 @@ const lockdown = require('./lockdown');
 const backup = require('./backup');
 const { report } = require('./incidents');
 const { CONFIG_SPEC } = require('./config');
+const access = require('./access');
 
 const ALL_SPECS = Object.values(CONFIG_SPEC).flatMap((g) => g.options);
 const SPEC_BY_KEY = new Map(ALL_SPECS.map((s) => [s.key, s]));
@@ -41,7 +42,7 @@ async function endLockdown(guild, { byId }) {
  * Valida e aplica uma configuração parcial ({ chave: valor }).
  * Devolve as mudanças feitas e os erros de validação (nada é salvo se houver erro).
  */
-function applyConfig(guild, partial) {
+function applyConfig(guild, partial, byId = null) {
   const state = storage.getGuildState(guild.id);
   const changes = [];
   const errors = [];
@@ -79,6 +80,7 @@ function applyConfig(guild, partial) {
   }
   if (changes.length) {
     storage.saveGuildState(guild.id);
+    if (byId) access.recordConfig(guild, changes, byId).catch((e) => console.error('[registro]', e.message));
     if ('maxBackups' in next) backup.pruneAutoBackups(guild.id, state.config.maxBackups).catch((e) => console.error('[backup] limpeza:', e.message));
   }
   return { changes, errors };

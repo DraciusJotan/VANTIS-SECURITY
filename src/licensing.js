@@ -53,7 +53,7 @@ const DEFAULT_SETTINGS = {
   comboPrices: { monthly: 'R$ 24,90', semiannual: 'R$ 134,90', annual: 'R$ 249,90' }, // Security + Mod juntos
   modLaunched: false, // o VANTIS Mod só aparece na loja e no Hub dos clientes depois que o dono lançar
   buyInfo: '', // (antigo: venda pelo Discord; não aparece mais para o cliente)
-  buyDiscordUrl: '', // convite do servidor de vendas/atendimento (discord.gg/…)
+  refundAuto: false, // botão "Pedir reembolso" na loja (devolve o dinheiro sozinho); desligado até o dono ligar
 };
 
 const list = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -106,10 +106,19 @@ function globalState() {
     modExtraPrices: { ...DEFAULT_SETTINGS.modExtraPrices, ...(g.settings?.modExtraPrices || {}) },
     comboPrices: { ...DEFAULT_SETTINGS.comboPrices, ...(g.settings?.comboPrices || {}) },
   };
+  delete g.settings.buyDiscordUrl; // não há mais servidor do Discord para atendimento
   delete g.settings.freeKeyUrl; // versões antigas guardavam o link aqui
   if (!g.settings.v || g.settings.v < 2) {
     g.settings.freeKeyEnabled = true; // versão anterior deixava desligada por padrão
     g.settings.v = 2;
+  }
+  if (g.settings.v < 3) {
+    // O anual (R$ 249,90) saía mais caro que dois semestrais (2 × R$ 99,90). Só muda se os preços ainda forem esses.
+    for (const group of ['prices', 'modPrices']) {
+      const p = g.settings[group];
+      if (p.semiannual === 'R$ 99,90' && p.annual === 'R$ 249,90') p.annual = 'R$ 179,90';
+    }
+    g.settings.v = 3;
   }
   return g;
 }
@@ -128,6 +137,7 @@ function updateSettings(partial) {
   const s = g.settings;
   if (typeof partial.freeKeyEnabled === 'boolean') s.freeKeyEnabled = partial.freeKeyEnabled;
   if (typeof partial.modLaunched === 'boolean') s.modLaunched = partial.modLaunched;
+  if (typeof partial.refundAuto === 'boolean') s.refundAuto = partial.refundAuto;
   if (partial.freeKeyMinSeconds !== undefined) {
     const n = Number(partial.freeKeyMinSeconds);
     if (!Number.isInteger(n) || n < 0 || n > 600) throw new Error('Tempo mínimo precisa ser entre 0 e 600 segundos');
@@ -150,13 +160,6 @@ function updateSettings(partial) {
     }
   }
   if (typeof partial.buyInfo === 'string') s.buyInfo = partial.buyInfo.slice(0, 500);
-  if (typeof partial.buyDiscordUrl === 'string') {
-    const url = partial.buyDiscordUrl.trim();
-    if (url && !/^https:\/\/(discord\.gg|(www\.)?discord\.com\/invite|discordapp\.com\/invite)\/[\w-]+\/?$/i.test(url)) {
-      throw new Error('O link de compra precisa ser um convite do Discord (https://discord.gg/...)');
-    }
-    s.buyDiscordUrl = url;
-  }
   saveGlobal();
   return s;
 }
@@ -405,6 +408,12 @@ function userStatus(userId, product = 'security') {
   };
 }
 
+/** A conta tem plano ativo que não seja a key grátis? (Dias dados pelo dono contam.) */
+function hasPaidPlan(userId, product = 'security') {
+  const lic = userLicenses(product)[userId];
+  return liveLic(lic) && lic.plan !== 'free';
+}
+
 /** Soma dias a uma licença (conta ou servidor). Plano grátis não soma: vale 24h a partir de agora. */
 function nextLicense(cur, { plan, days, byId, code = null }) {
   const now = Date.now();
@@ -506,12 +515,52 @@ function redeemOnce(guild, rawCode, userId) {
   return Object.assign(first, { activatedProduct: keyProduct });
 }
 
+/** Esta key já foi ativada por esta conta? */
+function redeemedByUser(code, userId) {
+  const key = globalState().keys.find((k) => k.code === normalizeCode(code));
+  return Boolean(key?.redeemedAt && key.redeemedBy === userId);
+}
+
+/**
+ * Compra devolvida: a key deixa de valer e a conta que a ativou perde só o que veio dela
+ * (os dias do plano, ou a vaga do servidor adicional). Repetir não desconta de novo.
+ */
+function reverseKey(code) {
+  const key = globalState().keys.find((k) => k.code === normalizeCode(code));
+  if (!key || key.refundedAt) return false;
+  const now = Date.now();
+  key.refundedAt = now;
+  key.revoked = true;
+  const keyProduct = key.product || 'security';
+  for (const product of keyProduct === 'combo' ? ['security', 'mod'] : [keyProduct]) {
+    const lic = key.redeemedBy && userLicenses(product)[key.redeemedBy];
+    if (!lic) continue;
+    const entry = { at: now, plan: 'refund', days: key.days, byId: null, code: key.code };
+    if (key.plan === 'extra') {
+      // vagas antigas não guardavam a key: acha pelo momento da ativação
+      const extras = lic.extras || [];
+      let i = extras.findIndex((x) => x.code === key.code);
+      if (i < 0) i = extras.findIndex((x) => !x.code && Math.abs((x.boughtAt || 0) - key.redeemedAt) < 5000);
+      if (i < 0) continue;
+      lic.extras = extras.filter((_, n) => n !== i);
+    } else {
+      // A assinatura já acabou, ou recomeçou depois desta compra: estes dias não estão mais nela.
+      if (!liveLic(lic) || lic.since > key.redeemedAt + 5000) continue;
+      lic.expiresAt = Math.max(now, lic.expiresAt - key.days * DAY);
+      if (lic.expiresAt <= now) lic.notified = { d3: true, d1: true, expired: true };
+    }
+    lic.history = [entry, ...(lic.history || [])].slice(0, 30);
+  }
+  saveGlobal();
+  return true;
+}
+
 /** +1 servidor adicional na conta por `days` dias. */
 function addExtraSlot(userId, days, byId, code = null, product = 'security') {
   const lic = userLicenses(product)[userId];
   if (!liveLic(lic)) throw new Error('A conta precisa ter plano ativo.');
   lic.extras = (lic.extras || []).filter((x) => x.expiresAt > Date.now());
-  lic.extras.push({ expiresAt: Date.now() + Number(days) * DAY, boughtAt: Date.now() });
+  lic.extras.push({ expiresAt: Date.now() + Number(days) * DAY, boughtAt: Date.now(), code });
   lic.history = [{ at: Date.now(), plan: 'extra', days: Number(days), byId: byId || null, code }, ...(lic.history || [])].slice(0, 30);
   saveGlobal();
   return lic;
@@ -566,11 +615,16 @@ function subscribers(product = 'security') {
 /** Avisos de vencimento das contas: [{ userId, kind }] ('d3', 'd1', 'expired'). */
 function userDueNotices(product = 'security') {
   const out = [];
+  let silent = false;
   for (const [userId, lic] of Object.entries(userLicenses(product))) {
     lic.notified = lic.notified || {};
     const left = lic.expiresAt - Date.now();
     if (left <= 0) {
-      if (!lic.notified.expired) out.push({ userId, kind: 'expired', product: productOf(product) });
+      if (!lic.notified.expired) {
+        // O Mod não avisava antes: quem venceu há mais de 2 dias só é marcado, sem receber aviso atrasado.
+        if (productOf(product) === 'mod' && left < -2 * DAY) silent = true;
+        else out.push({ userId, kind: 'expired', product: productOf(product) });
+      }
       lic.notified.expired = true;
     } else if (lic.plan !== 'free') {
       if (left <= DAY && !lic.notified.d1) {
@@ -582,8 +636,20 @@ function userDueNotices(product = 'security') {
       }
     }
   }
-  if (out.length) saveGlobal();
+  if (out.length || silent) saveGlobal();
   return out;
+}
+
+/** Texto do aviso de vencimento da conta, com o produto. */
+function noticeText(kind, product = 'security') {
+  const { name, id } = PRODUCTS[productOf(product)];
+  const stops = id === 'mod' ? 'a moderação para' : 'a proteção para';
+  return {
+    title: kind === 'expired' ? `Sua assinatura do ${name} expirou` : kind === 'd1' ? `Sua assinatura do ${name} vence amanhã` : `Sua assinatura do ${name} vence em 3 dias`,
+    body: kind === 'expired'
+      ? `${id === 'mod' ? 'A moderação parou' : 'A proteção parou'} nos servidores cobertos por esta assinatura.`
+      : `Quando vencer, ${stops} nos servidores cobertos por esta assinatura.`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -705,6 +771,8 @@ module.exports = {
   isActive,
   status,
   redeem,
+  redeemedByUser,
+  reverseKey,
   grant,
   cancel,
   claimFreeKey,
@@ -715,6 +783,8 @@ module.exports = {
   cancelUser,
   subscribers,
   userDueNotices,
+  hasPaidPlan,
+  noticeText,
   coveringSubscriber,
   assignServer,
   releaseServer,

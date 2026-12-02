@@ -136,8 +136,9 @@ async function punish(guild, { kind, user, member, modId, reason, durationMs = n
   try {
     if (kind === 'ban' || kind === 'tempban') {
       await guild.members.ban(userId, { reason: audit, deleteMessageSeconds: Math.min(7, deleteDays) * 86400 });
+      // Um banimento novo sempre substitui o prazo antigo (ban sem prazo não é desfeito sozinho).
+      state.modTempBans = (state.modTempBans || []).filter((b) => b.userId !== userId);
       if (kind === 'tempban') {
-        state.modTempBans = (state.modTempBans || []).filter((b) => b.userId !== userId);
         state.modTempBans.push({ userId, until: Date.now() + durationMs, caseId: c.id });
       }
     } else if (kind === 'kick') {
@@ -185,17 +186,63 @@ async function escalate(guild, member, modId) {
   }
 }
 
-/** Desfaz banimentos temporários vencidos (chamado periodicamente). */
+const UNKNOWN_BAN = 10026; // a pessoa já não está banida
+const NO_PERMISSION = new Set([50001, 50013]);
+const HOUR = 3_600_000;
+const ticking = new Set();
+
+/** Avisa a equipe (canal de casos; sem ele, o dono por DM) que o bot não consegue desbanir. */
+async function warnStuckBan(guild, b) {
+  const mod = getMod(storage.getGuildState(guild.id));
+  const embed = ui.base('Moderação').setTitle('Não consegui desbanir')
+    .setDescription(`O banimento temporário de <@${b.userId}> (caso #${b.caseId}) acabou, mas não tenho permissão de **Banir membros**. Devolva a permissão ou desbana à mão. Vou tentar de novo a cada hora.`);
+  const ch = mod.modLogChannelId && (await guild.channels.fetch(mod.modLogChannelId).catch(() => null));
+  if (ch?.isTextBased()) {
+    const ok = await ch.send({ embeds: [embed], allowedMentions: { parse: [] } }).then(() => true, () => false);
+    if (ok) return;
+  }
+  const owner = await guild.fetchOwner().catch(() => null);
+  await owner?.send({ content: `Aviso de moderação em **${guild.name}**`, embeds: [embed] }).catch(() => {});
+}
+
+/**
+ * Desfaz banimentos temporários vencidos (chamado periodicamente). A pessoa só sai da lista quando o
+ * desbanimento dá certo (ou ela já não estava banida); se falhar, tenta de novo com espera crescente.
+ */
 async function tickTempBans(guild) {
-  const state = storage.getGuildState(guild.id);
-  const due = (state.modTempBans || []).filter((b) => b.until <= Date.now());
-  if (!due.length) return;
-  state.modTempBans = state.modTempBans.filter((b) => b.until > Date.now());
-  storage.saveGuildState(guild.id);
-  for (const b of due) {
-    await guild.members.unban(b.userId, `${BOT_NAME}: fim do banimento temporário (caso #${b.caseId})`).catch(() => {});
-    const c = addCase(guild, { type: 'unban', userId: b.userId, modId: guild.client.user.id, reason: `Fim do banimento temporário (caso #${b.caseId})`, auto: true });
-    await postCase(guild, c);
+  if (ticking.has(guild.id)) return;
+  ticking.add(guild.id);
+  try {
+    const state = storage.getGuildState(guild.id);
+    const now = Date.now();
+    const due = (state.modTempBans || []).filter((b) => b.until <= now && (b.nextTry || 0) <= now);
+    for (const b of due) {
+      // Enquanto isso alguém pode ter desbanido ou banido de novo: só age se este prazo ainda vale.
+      if (!(state.modTempBans || []).includes(b)) continue;
+      const remove = () => {
+        state.modTempBans = (state.modTempBans || []).filter((x) => x !== b);
+        storage.saveGuildState(guild.id);
+      };
+      try {
+        await guild.members.unban(b.userId, `${BOT_NAME}: fim do banimento temporário (caso #${b.caseId})`);
+      } catch (e) {
+        if (e.code === UNKNOWN_BAN) { remove(); continue; }
+        b.tries = (b.tries || 0) + 1;
+        const noPerm = NO_PERMISSION.has(e.code);
+        b.nextTry = Date.now() + (noPerm ? HOUR : Math.min(HOUR, 60_000 * 2 ** Math.min(b.tries - 1, 6)));
+        const warn = noPerm && !b.warned;
+        if (warn) b.warned = true;
+        storage.saveGuildState(guild.id);
+        console.warn(`[mod] não consegui desbanir ${b.userId} em ${guild.name}: ${errMsg(e)}`);
+        if (warn) await warnStuckBan(guild, b);
+        continue;
+      }
+      remove();
+      const c = addCase(guild, { type: 'unban', userId: b.userId, modId: guild.client.user.id, reason: `Fim do banimento temporário (caso #${b.caseId})`, auto: true });
+      await postCase(guild, c);
+    }
+  } finally {
+    ticking.delete(guild.id);
   }
 }
 

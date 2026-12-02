@@ -17,6 +17,7 @@ const lockdown = require('../lockdown');
 const licensing = require('../licensing');
 const store = require('../store');
 const antiraid = require('../antiraid');
+const access = require('../access');
 const { CONFIG_SPEC } = require('../config');
 const { INCIDENT_INFO } = require('../incidents');
 const { botHealth } = require('../commands');
@@ -215,6 +216,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       recommendedBackupId: backup.bestBackup(guild.id)?.id || null,
       lastAttackAt: backup.lastAttackAt(guild.id),
       restoring: actions.isRestoring(guild.id),
+      access: { isOwner: access.isOwner(guild, session.user.id), canToggle: await access.canToggle(guild, session.user.id) },
       license: withSubscriberName(licensing.status(guild)),
       account: accountView(session.user.id),
       sales: salesInfo(session),
@@ -462,6 +464,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
               alerts.push({ guildId: g.id, guildName: g.name, at: i.at, severity: i.severity, label: INCIDENT_INFO[i.type]?.label || i.type });
             }
           }
+        } else if (await access.canToggle(g, session.user.id)) {
+          // Autorizado pelo dono, sem ser admin: só vê a tela de ligar/desligar a proteção.
+          guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: lockdown.isActive(g.id), license: licensing.status(g), modLicense: licensing.status(g, 'mod'), limited: true });
         }
       }
       alerts.sort((x, y) => y.at - x.at);
@@ -536,7 +541,10 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     if (parts[1] !== 'guilds' || !SNOWFLAKE.test(parts[2] || '')) return fail(res, 404, 'Rota não encontrada');
     const guild = client.guilds.cache.get(parts[2]);
     if (!guild) return fail(res, 404, 'O bot não está nesse servidor');
-    if (!(await isAdmin(guild, session.user.id))) return fail(res, 403, 'Você precisa ser administrador desse servidor');
+    if (!(await isAdmin(guild, session.user.id))) {
+      if (await access.canToggle(guild, session.user.id)) return limitedApi(req, res, guild, parts.slice(3), session);
+      return fail(res, 403, 'Você precisa ser administrador desse servidor');
+    }
 
     const rest = parts.slice(3);
     const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req);
@@ -610,7 +618,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
     // PATCH /api/guilds/:id/config
     if (rest[0] === 'config' && method === 'PATCH') {
-      const { changes, errors } = actions.applyConfig(guild, body);
+      const denied = await access.denyConfig(guild, body, by);
+      if (denied) return fail(res, 403, denied);
+      const { changes, errors } = actions.applyConfig(guild, body, by);
       if (errors.length) return json(res, 400, { error: errors.join('\n'), errors });
       if (changes.length) console.log(`[dashboard] ${session.user.username} alterou ${changes.map((c) => c.spec.key).join(', ')} em ${guild.name}`);
       return json(res, 200, { changed: changes.length, config: storage.getGuildState(guild.id).config });
@@ -618,18 +628,33 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
     // POST /api/guilds/:id/trusted  |  DELETE /api/guilds/:id/trusted/:userId
     if (rest[0] === 'trusted') {
+      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o dono do servidor pode mudar a lista de confiáveis.');
       const userId = method === 'DELETE' ? rest[1] : String(body.userId || '').trim();
       if (!SNOWFLAKE.test(userId || '')) return fail(res, 400, 'ID de usuário inválido. Ele tem 17 a 20 dígitos.');
       if (method === 'POST') {
         const user = await client.users.fetch(userId).catch(() => null);
         if (!user) return fail(res, 404, 'Nenhum usuário do Discord com esse ID.');
-        actions.setTrusted(guild, userId, true);
+        if (actions.setTrusted(guild, userId, true)) access.recordOwnerAction(guild, by, `<@${by}> adicionou <@${userId}> aos confiáveis.`).catch(() => {});
         return json(res, 200, { ok: true });
       }
       if (method === 'DELETE') {
-        actions.setTrusted(guild, userId, false);
+        if (actions.setTrusted(guild, userId, false)) access.recordOwnerAction(guild, by, `<@${by}> tirou <@${userId}> dos confiáveis.`).catch(() => {});
         return json(res, 200, { ok: true });
       }
+    }
+
+    // GET|PATCH /api/guilds/:id/access  |  POST|DELETE /api/guilds/:id/access/:userId — cargos autorizados
+    if (rest[0] === 'access') {
+      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o dono do servidor pode escolher quem liga e desliga a proteção.');
+      try {
+        if (rest.length === 1 && method === 'PATCH') await access.setRoles(guild, body.roleIds, by);
+        else if (rest[1] && SNOWFLAKE.test(rest[1]) && method === 'POST') await access.confirm(guild, rest[1], by);
+        else if (rest[1] && SNOWFLAKE.test(rest[1]) && method === 'DELETE') await access.revoke(guild, rest[1], by);
+        else if (rest.length !== 1 || method !== 'GET') return fail(res, 404, 'Rota não encontrada');
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+      return json(res, 200, await access.view(guild));
     }
 
     // POST /api/guilds/:id/lockdown | /unlock
@@ -657,7 +682,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       const data = rest[1] && (await storage.loadBackup(guild.id, rest[1]));
       if (!data) return fail(res, 404, 'Backup não encontrado.');
       if (rest.length === 2 && method === 'DELETE') {
+        if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o dono do servidor pode apagar backups.');
         await storage.deleteBackup(guild.id, data.id);
+        access.recordOwnerAction(guild, by, `<@${by}> apagou o backup \`${data.id}\` (**${data.name}**).`).catch(() => {});
         return json(res, 200, { ok: true });
       }
       if (rest[2] === 'plan' && method === 'POST') {
@@ -685,6 +712,28 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     }
 
     return fail(res, 404, 'Rota não encontrada');
+  }
+
+  /** Pessoa autorizada pelo dono que não é admin: só enxerga e muda o liga/desliga da proteção. */
+  async function limitedApi(req, res, guild, rest, session) {
+    const { config } = storage.getGuildState(guild.id);
+    const active = licensing.isActive(guild);
+    const view = () => ({
+      locked: true,
+      limited: true,
+      guild: { id: guild.id, name: guild.name, iconUrl: guild.iconURL({ size: 128 }), memberCount: guild.memberCount },
+      active,
+      enabled: Boolean(config.enabled),
+    });
+    if (!rest.length && req.method === 'GET') return json(res, 200, view());
+    if (rest[0] === 'config' && rest.length === 1 && req.method === 'PATCH') {
+      if (!active) return fail(res, 402, 'Este servidor não tem assinatura ativa.');
+      const body = await readBody(req);
+      if (Object.keys(body || {}).length !== 1 || typeof body.enabled !== 'boolean') return fail(res, 403, 'Você só pode ligar ou desligar a proteção deste servidor.');
+      actions.applyConfig(guild, { enabled: body.enabled }, session.user.id);
+      return json(res, 200, view());
+    }
+    return fail(res, 403, 'Você só pode ligar ou desligar a proteção deste servidor.');
   }
 
   // ------------------------------------------------------------------ aba Pagamento (donos e quem cuida das vendas)
@@ -728,6 +777,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       try {
         if (rest[2] === 'grant') licensing.grantUser(rest[1], body.days, session.user.id, 'custom', licensing.productOf(body.product));
         else if (rest[2] === 'cancel') licensing.cancelUser(rest[1], session.user.id, licensing.productOf(body.product));
+        else if (rest[2] === 'unblock') store.clearPurchaseBlock(rest[1]); // volta a poder comprar antes das 2 semanas
         else return fail(res, 404, 'Rota não encontrada');
         return json(res, 200, { ok: true });
       } catch (e) {
@@ -829,19 +879,27 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // GET /api/store/me — servidores da pessoa e histórico de compras
     if (rest[0] === 'me' && method === 'GET') {
       await refreshUser(session);
-      return json(res, 200, { user: session.user, account: accountView(session.user.id), modAccount: accountView(session.user.id, 'mod'), guilds: await adminGuildsOf(session.user.id), orders: store.ordersOf(session.user.id) });
+      return json(res, 200, { user: session.user, account: accountView(session.user.id), modAccount: accountView(session.user.id, 'mod'), blockedUntil: store.purchaseBlockedUntil(session.user.id), guilds: await adminGuildsOf(session.user.id), orders: store.ordersOf(session.user.id) });
     }
     // POST /api/store/checkout {plan, guildId?}
     if (rest[0] === 'checkout' && method === 'POST') {
       const body = await readBody(req);
       if (licensing.isBotOwner(session.user.id)) return fail(res, 400, 'Você é dono do bot: seus servidores já funcionam sem plano.');
       const meta = store.planMeta(String(body.plan || ''));
-      if (meta?.extra && !licensing.userStatus(session.user.id, meta.product).active) {
-        return fail(res, 400, `Servidor adicional do ${meta.product === 'mod' ? 'Mod' : 'Security'} só pode ser comprado com um plano ativo desse produto. Compre um plano primeiro.`);
+      if (meta?.extra && !licensing.hasPaidPlan(session.user.id, meta.product)) {
+        return fail(res, 400, `Servidor adicional do ${meta.product === 'mod' ? 'Mod' : 'Security'} só pode ser comprado com um plano pago ativo desse produto. A key grátis não conta. Compre um plano primeiro.`);
       }
       try {
         const out = await store.createCheckout({ user: session.user, plan: body.plan, baseUrl });
         return json(res, 200, out);
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+    // POST /api/store/orders/:id/refund — o comprador desiste da compra (até 7 dias)
+    if (rest[0] === 'orders' && rest[1] && rest[2] === 'refund' && method === 'POST') {
+      try {
+        return json(res, 200, { order: await store.requestRefund(rest[1], session.user.id) });
       } catch (e) {
         return fail(res, 400, e.message);
       }
@@ -886,11 +944,37 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     (isOrder ? store.confirmOrder(id) : store.confirmPayment(id)).catch((e) => console.error('[loja] webhook:', e.message));
   }
 
+  // Reembolso: avisa o cliente (quando deu certo) e sempre os donos do bot.
+  store.onRefund(async (kind, order, detail) => {
+    const ui = require('../ui');
+    const amount = `R$ ${Number(order.amount).toFixed(2).replace('.', ',')}`;
+    const plan = store.PLAN_NAMES[order.plan];
+    const dm = async (id, embed) => {
+      const u = await client.users.fetch(id).catch(() => null);
+      await u?.send({ embeds: [embed] }).catch(() => {});
+    };
+    if (kind === 'done') {
+      await dm(order.userId, ui.base('Pagamento').setTitle('Reembolso confirmado')
+        .setDescription(`O valor de **${amount}** (${plan}) foi devolvido pelo Mercado Pago, e o acesso desta compra foi encerrado. Você poderá comprar de novo depois de 2 semanas.`));
+    }
+    const title = { done: 'Compra reembolsada', failed: 'O Mercado Pago recusou um reembolso', unknown: 'Reembolso sem confirmação' }[kind];
+    const text = {
+      done: 'O valor foi devolvido e o acesso desta compra foi encerrado.',
+      failed: 'Nada foi devolvido nem cancelado. Confira o saldo e o pedido no Mercado Pago.',
+      unknown: 'O Mercado Pago não confirmou a devolução. Confira o pedido lá. O acesso continua ativo até a confirmação.',
+    }[kind];
+    const embed = ui.base('Vendas').setTitle(title).setDescription(text).addFields(...ui.row(
+      ui.field('Cliente', `@${order.username}`), ui.field('Plano', plan), ui.field('Valor', amount)));
+    if (detail) embed.addFields(ui.field('Detalhe', String(detail).slice(0, 300)));
+    for (const id of licensing.owners()) await dm(id, embed);
+  });
+
   // Entrega de pedido pago: ativa no servidor escolhido (se ainda for admin) e manda a key por DM.
   store.onApproved(async (order) => {
     let activated = false;
     try {
-      licensing.redeem(null, order.keyCode, order.userId); // a key vale para a conta inteira
+      // Retomada depois de uma queda: se a key já foi ativada nesta conta, não ativa de novo.
+      if (!licensing.redeemedByUser(order.keyCode, order.userId)) licensing.redeem(null, order.keyCode, order.userId); // a key vale para a conta inteira
       activated = true;
     } catch (e) {
       console.warn(`[loja] Não ativei o pedido ${order.id} na conta: ${e.message}`);

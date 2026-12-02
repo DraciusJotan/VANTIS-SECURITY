@@ -12,6 +12,7 @@ const { truncate, isReactionMessage } = require('../util');
 const { getMod } = require('./config');
 const C = require('./cases');
 const ai = require('./ai');
+const { realEdit } = require('../edits');
 
 // Lista pronta de palavrões e ofensas comuns (PT/EN). As do servidor somam a ela.
 const PRESET = [
@@ -39,6 +40,58 @@ function wordRegex(word) {
   return re;
 }
 
+// Emojis são comparados inteiros (👨 não é 👨‍👩‍👧) e, sem cor de pele na regra, valem todas as cores.
+const graphemes = (t) => [...new Intl.Segmenter('pt', { granularity: 'grapheme' }).segment(t)].map((s) => s.segment);
+const VS16 = /\uFE0F/g;
+const SKIN = /[\u{1F3FB}-\u{1F3FF}]/gu;
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}]/u; // escritas sem espaço entre palavras
+const matcherCache = new Map();
+
+function buildMatcher(word) {
+  const raw = String(word || '').normalize('NFC').trim().toLowerCase();
+  if (!raw) return () => false;
+  if (/^<a?:\w+:\d+>$/.test(raw)) { // emoji personalizado do Discord: vale pelo ID
+    const id = raw.match(/:(\d+)>$/)[1];
+    return (text) => text.includes(`:${id}>`);
+  }
+  const plain = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const emoji = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(raw.replace(/[#*\d]/g, ''));
+  const otherLetters = /\p{L}/u.test(plain.replace(/[a-z]/g, ''));
+  if (/[a-z]/.test(plain) && !emoji && !otherLetters) {
+    const re = wordRegex(word); // palavra comum: também pega "p.u.t.a" e "puuuta"
+    return (text, norm) => re.test(norm);
+  }
+  if (emoji) {
+    const anySkin = !new RegExp(SKIN.source, 'u').test(raw);
+    const clean = (t) => { const x = t.normalize('NFC').toLowerCase().replace(VS16, ''); return anySkin ? x.replace(SKIN, '') : x; };
+    const want = clean(raw);
+    const parts = graphemes(want);
+    return (text) => {
+      const t = clean(text);
+      if (!t.includes(want)) return false;
+      const g = graphemes(t);
+      return g.some((_, i) => parts.every((p, k) => g[i + k] === p));
+    };
+  }
+  // Outro alfabeto, números ou símbolos: o texto exato, sem ser pedaço de um número ou palavra maior.
+  const esc = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const letterEdge = (ch) => (/\d/.test(ch) ? '\\d' : /[\p{L}\p{M}]/u.test(ch) && !NO_SPACES.test(raw) ? '[\\p{L}\\p{M}]' : null);
+  const chars = [...raw];
+  const [a, b] = [letterEdge(chars[0]), letterEdge(chars[chars.length - 1])];
+  const re = new RegExp(`${a ? `(?<!${a})` : ''}${esc}${b ? `(?!${b})` : ''}`, 'u');
+  return (text) => re.test(text.normalize('NFC').toLowerCase());
+}
+
+/** A mensagem tem esta palavra, emoji, número ou texto proibido? */
+function wordMatches(word, text, norm = normalize(text)) {
+  let m = matcherCache.get(word);
+  if (!m) {
+    if (matcherCache.size > 5000) matcherCache.clear();
+    matcherCache.set(word, m = buildMatcher(word));
+  }
+  return m(text, norm);
+}
+
 const INVITE_RE = /(?:discord(?:app)?\.com\/invite|discord\.gg)\/([\w-]+)/gi;
 const LINK_RE = /https?:\/\/([^\s/<>]+)/gi;
 const EMOJI_RE = /<a?:\w+:\d+>|\p{Extended_Pictographic}/gu;
@@ -48,13 +101,13 @@ const flood = new Map(); // guild:user -> [timestamps]
 const noticeCooldown = new Map();
 
 /** Primeira regra que a mensagem quebra: { rule, detail, action } ou null. Cada filtro tem a sua punição. */
-function checkRules(message, mod) {
+function checkRules(message, mod, { edited = false } = {}) {
   const text = message.content || '';
   const norm = normalize(text);
   const reaction = isReactionMessage(text); // risada/emoji: nunca é CAPS nem conta no flood de texto
   if (mod.amBadWords) {
     const words = [...(mod.amBadWordsPreset ? PRESET : []), ...(mod.badWords || [])];
-    const hit = words.find((w) => w && wordRegex(w).test(norm));
+    const hit = words.find((w) => w && wordMatches(w, text, norm));
     if (hit) return { rule: 'Palavra proibida', detail: hit, action: mod.badWordsAction };
   }
   if (mod.amInvites) {
@@ -93,7 +146,7 @@ function checkRules(message, mod) {
     if (n > mod.newlineMax) return { rule: 'Mensagem com linhas demais', detail: `${n} linhas`, action: mod.newlinesAction };
   }
   if (mod.amZalgo && (text.match(ZALGO_RE) || []).length >= 10) return { rule: 'Texto corrompido (zalgo)', detail: null, action: mod.zalgoAction };
-  if (mod.amFlood) {
+  if (mod.amFlood && !edited) { // corrigir uma mensagem não é flood
     const k = `${message.guild.id}:${message.author.id}`;
     const now = Date.now();
     const list = (flood.get(k) || []).filter((t) => now - t < mod.floodWindowSec * 1000);
@@ -172,22 +225,43 @@ async function act(message, { rule, detail, action = 'delete' }, mod) {
   }
 }
 
-async function onMessage(message) {
+const lastMiss = new Map(); // guildId -> momento do último aviso
+/** Algo passou sem análise: avisa no canal de logs do Mod, no máximo uma vez a cada 10 min por servidor. */
+async function warnMissed(guild, mod) {
+  if (!mod.logChannelId || Date.now() - (lastMiss.get(guild.id) || 0) < 10 * 60_000) return;
+  lastMiss.set(guild.id, Date.now());
+  const ch = await guild.channels.fetch(mod.logChannelId).catch(() => null);
+  if (!ch?.isTextBased()) return;
+  const e = ui.base('Automod').setTitle('Parte do conteúdo não foi analisada')
+    .setDescription('A análise por IA está sobrecarregada ou fora do ar. Alguma imagem ou texto passou sem checagem: fique de olho nos canais por alguns minutos.');
+  await ch.send({ embeds: [e], allowedMentions: { parse: [] } }).catch(() => {});
+}
+
+/** Mensagem editada: passa pelos mesmos filtros de uma mensagem nova (menos o flood). */
+async function onEdit(before, after) {
+  const message = await realEdit(before, after);
+  if (message) await onMessage(message, { edited: true });
+}
+
+async function onMessage(message, { edited = false } = {}) {
   if (!message.guild || message.author?.bot || message.webhookId || !message.member) return;
   if (!licensing.isActive(message.guild, 'mod')) return;
   const mod = getMod(storage.getGuildState(message.guild.id));
   if (!mod.enabled || exempt(message, mod)) return;
 
   if (mod.automodEnabled) {
-    const hit = checkRules(message, mod);
+    const hit = checkRules(message, mod, { edited });
     if (hit) return act(message, hit, mod);
   }
 
   // IA: imagens (NSFW/gore) e texto tóxico
   if (!ai.available()) return;
+  const miss = () => warnMissed(message.guild, mod);
   if (mod.aiNsfw || mod.aiGore) {
-    for (const url of imagesOf(message)) {
-      const r = await ai.checkImage(url);
+    // todas entram na fila juntas; o resultado é visto na ordem
+    const checks = imagesOf(message).map((url) => ai.checkImage(url, { onMiss: miss }));
+    for (const check of checks) {
+      const r = await check;
       if (!r) continue;
       // Canal +18 (ou thread dentro de um): nudez é permitida ali. A flag "nsfw" fica no canal-pai da thread.
       const channelNsfw = Boolean(message.channel?.nsfw || message.channel?.parent?.nsfw);
@@ -198,9 +272,9 @@ async function onMessage(message) {
     }
   }
   if (mod.aiText && message.content) {
-    const why = await ai.checkText(message.content);
+    const why = await ai.checkText(message.content, { onMiss: miss });
     if (why) return act(message, { rule: `Texto tóxico: ${why}`, action: mod.toxicAction }, mod);
   }
 }
 
-module.exports = { onMessage, checkRules, normalize, wordRegex, PRESET, aiReady: ai.available };
+module.exports = { onMessage, onEdit, checkRules, normalize, wordRegex, wordMatches, PRESET, aiReady: ai.available };

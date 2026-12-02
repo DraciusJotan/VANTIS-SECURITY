@@ -1357,3 +1357,19 @@ g:hover > .rev-slot { fill: rgba(255,255,255,.05); }
 .hub-subhead::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: #e23b48; }
 .hub-subhead.mod::before { background: #8b5cf6; }
 .hub-subhead:first-child { padding-top: 2px; }
+
+/* Configuração no celular e em janelas estreitas do computador (com as duas colunas do cartão sobra pouco espaço): o texto usa a largura toda; a chave fica ao lado e os campos maiores vão para baixo.
+   Fica no fim do arquivo para valer sobre as larguras fixas de .cfg-row definidas acima. */
+@media (max-width: 700px), (min-width: 901px) and (max-width: 1200px) {
+  .cfg-row { grid-template-columns: minmax(0, 1fr); gap: 10px 16px; }
+  .cfg-row:has(> .cfg-ctl > .toggle) { grid-template-columns: minmax(0, 1fr) auto; }
+  .cfg-ctl { justify-content: flex-start; }
+  .cfg-ctl .num-field { margin-left: 0; }
+  .cfg-ctl select { min-height: 44px; }
+}
+
+/* Loja: pedido de reembolso */
+.refund-box { max-width: 320px; }
+.refund-box p { margin: 0 0 10px; font-size: 13px; color: var(--ash-2); }
+.refund-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 800px) { .sess > .refund-box { grid-column: 1 / -1; max-width: none; } }

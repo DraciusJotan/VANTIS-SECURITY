@@ -16,6 +16,7 @@ const antiraid = require('./antiraid');
 const lockdown = require('./lockdown');
 const backup = require('./backup');
 const actions = require('./actions');
+const access = require('./access');
 const { incidentEmbed, INCIDENT_INFO, SEVERITY, SEVERITY_BAR } = require('./incidents');
 const { CONFIG_SPEC, ACTION_CHOICES } = require('./config');
 const { COLORS, ts, truncate, errMsg } = require('./util');
@@ -52,7 +53,7 @@ function licenseRequiredEmbed(guild) {
         ...(s.freeKeyEnabled ? ['Quer testar antes? Pegue uma key grátis de 24h no Hub'] : []),
       ])),
     );
-  return ui.footer(e, 'Vendas definitivas, sem reembolso. Veja os Termos de uso na loja.');
+  return ui.footer(e, 'Desistência em até 7 dias da compra. Veja os Termos de uso na loja.');
 }
 
 /** Botões da mensagem de assinatura: comprar na loja e abrir o Hub. */
@@ -508,8 +509,12 @@ async function backupRestore(interaction) {
 }
 
 async function backupDelete(interaction) {
+  if (!access.isOwner(interaction.guild, interaction.user.id)) {
+    return reply(interaction, ui.error('Só o dono pode apagar backups', 'Sem backup não dá para recuperar o servidor depois de um ataque, por isso só o dono do servidor pode apagá-los.', 'Peça ao dono do servidor.'));
+  }
   const id = interaction.options.getString('id', true).trim();
   const ok = await storage.deleteBackup(interaction.guild.id, id);
+  if (ok) access.recordOwnerAction(interaction.guild, interaction.user.id, `<@${interaction.user.id}> apagou o backup \`${id}\`.`).catch(() => {});
   await reply(
     interaction,
     ok

@@ -8,6 +8,7 @@ const licensing = require('./licensing');
 const autorestore = require('./autorestore');
 const { BOT_NAME, COLORS, runPool, errMsg, truncate, isReactionMessage } = require('./util');
 const ui = require('./ui');
+const { realEdit } = require('./edits');
 
 /** Permissões que, concedidas de repente, indicam tomada de controle. */
 const CRITICAL_BITS = P.Administrator | P.ManageGuild | P.ManageRoles | P.ManageWebhooks;
@@ -994,6 +995,16 @@ async function checkLinks(message, member) {
 
 const STAFF_BITS = P.Administrator | P.ManageGuild | P.ManageMessages;
 
+/** Mensagem editada: confere só links de golpe e convites (edição não conta como spam). */
+async function onMessageEdit(before, after) {
+  const message = await realEdit(before, after);
+  if (!message) return;
+  const { guild } = message;
+  if (!getGuildState(guild.id).config.enabled || !licensing.isActive(guild)) return;
+  if (isExempt(guild, message.author.id) || isHumanStaff(message.member)) return;
+  await checkLinks(message, message.member);
+}
+
 async function onMessage(message) {
   const guild = message.guild;
   if (!guild || message.author?.id === client.user.id || message.system) return;
@@ -1173,4 +1184,4 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
   else await report(guild, { type: 'spam', severity: 'medium', summary, executorId, actions });
 }
 
-module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onChannelCreate, onSelfUpdate, triggerEmergency, findScamHost, isHostile, hasActiveHostiles, activeHostileIds };
+module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onMessageEdit, onChannelCreate, onSelfUpdate, triggerEmergency, findScamHost, isHostile, hasActiveHostiles, activeHostileIds };

@@ -10,6 +10,7 @@ const { report } = require('./incidents');
 const { buildCommands, handleCommand, handleAutocomplete, botHealth, welcomeEmbed, setDashboardUrl } = require('./commands');
 const { startDashboard } = require('./dashboard/server');
 const ui = require('./ui');
+const access = require('./access');
 const licensing = require('./licensing');
 const { BOT_NAME } = require('./util');
 
@@ -126,14 +127,12 @@ const BACKUP_GUARDS = {
 };
 /** Avisa por DM quem assina quando o plano da CONTA vai vencer ou venceu. */
 async function sendAccountNotices() {
-  for (const { userId, kind } of licensing.userDueNotices()) {
+  const due = [...licensing.userDueNotices('security'), ...licensing.userDueNotices('mod')];
+  for (const { userId, kind, product } of due) {
     const user = await client.users.fetch(userId).catch(() => null);
     if (!user) continue;
-    const st = licensing.userStatus(userId);
-    const title = kind === 'expired' ? 'Sua assinatura expirou' : kind === 'd1' ? 'Sua assinatura vence amanhã' : 'Sua assinatura vence em 3 dias';
-    const body = kind === 'expired'
-      ? 'A proteção parou em todos os servidores da sua conta.'
-      : 'Quando vencer, a proteção para em todos os servidores da sua conta.';
+    const st = licensing.userStatus(userId, product);
+    const { title, body } = licensing.noticeText(kind, product);
     const { licenseButtons } = require('./commands');
     const embed = ui.base('Assinatura').setTitle(title).setDescription(body).addFields(
       ...ui.row(
@@ -219,6 +218,15 @@ client.once(Events.ClientReady, async (c) => {
     storage.getGuildState(guild.id);
     for (const issue of botHealth(guild)) console.warn(`[${guild.name}] ${issue}`);
   }
+  require('./store').recoverPending()
+    .then((n) => n && console.log(`[loja] ${n} pedido(s) pago(s) que estavam parados foram entregues`))
+    .catch((e) => console.error('[loja] pedidos parados:', e.message));
+  // Estornos: a conferência é diária; a chamada de hora em hora só repete se a do dia ainda não deu certo.
+  const refundCheck = () => require('./store').dailyRefundCheck()
+    .then((r) => r && console.log(`[loja] Conferência de estornos: ${r.checked} venda(s), ${r.refunded} estornada(s), ${r.failed} falha(s)`))
+    .catch((e) => console.error('[loja] conferência de estornos:', e.message));
+  setTimeout(refundCheck, 2 * 60_000).unref();
+  setInterval(refundCheck, 60 * 60_000).unref();
   setInterval(() => tick().catch((e) => console.error('[tick]', e)), 60_000);
   tick().catch((e) => console.error('[tick]', e));
 });
@@ -322,6 +330,8 @@ client.on(Events.GuildMemberAdd, safe('entrada', antiraid.onMemberAdd));
 client.on(Events.MessageCreate, safe('automod', automod.onMessage));
 client.on(Events.MessageDelete, safe('log: mensagem apagada', modEvents.onMessageDelete));
 client.on(Events.MessageUpdate, safe('log: mensagem editada', modEvents.onMessageUpdate));
+client.on(Events.MessageUpdate, safe('automod: edição', automod.onEdit));
+client.on(Events.MessageUpdate, safe('links: edição', antiraid.onMessageEdit));
 client.on(Events.MessageBulkDelete, safe('log: apagadas em massa', modEvents.onMessageBulkDelete));
 client.on(Events.GuildMemberAdd, safe('mod: entrada', modEvents.onMemberAdd));
 client.on(Events.GuildMemberRemove, safe('mod: saída', modEvents.onMemberRemove));
@@ -333,6 +343,8 @@ client.on(Events.GuildAuditLogEntryCreate, safe('auditoria', antiraid.onAuditLog
 client.on(Events.MessageCreate, safe('mensagem', antiraid.onMessage));
 client.on(Events.MessageCreate, safe('menção ao bot', require('./commands').handleMention));
 client.on(Events.ChannelCreate, safe('canal criado', antiraid.onChannelCreate));
+client.on(Events.GuildMemberUpdate, safe('cargos autorizados', access.onMemberUpdate));
+client.on(Events.GuildMemberRemove, safe('cargos autorizados', access.onMemberRemove));
 client.on(Events.GuildMemberUpdate, safe('permissões do VANTIS', antiraid.onSelfUpdate));
 
 // Mudou canal ou cargo: agenda um backup automático (3 min depois da última mudança).

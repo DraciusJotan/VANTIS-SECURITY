@@ -24,7 +24,7 @@
   ];
   const TAB_ICON = { overview: 'pulse', modules: 'modules', config: 'sliders', backups: 'archive', incidents: 'alert' };
   // Subpáginas da Configuração (no Hub, abaixo de "Configuração").
-  const CONFIG_GROUPS = [['geral', 'Geral'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Backup'], ['trusted', 'Confiáveis']];
+  const CONFIG_GROUPS = [['geral', 'Geral'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Backup'], ['trusted', 'Confiáveis'], ['access', 'Acesso']];
   const GROUP_INTRO = {
     geral: 'Liga e desliga a proteção, define onde chegam os alertas e como o modo de emergência se comporta.',
     entradas: 'Detecta raids pela quantidade de pessoas entrando ao mesmo tempo e pela idade das contas.',
@@ -744,7 +744,7 @@
     clearTimeout(S.poll);
     S.ownerView = false; S.accountView = false;
     if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
-    const view = S.data.locked ? viewLocked : { overview: viewOverview, modules: viewModules, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { overview: viewOverview, modules: viewModules, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
     mount(shell(topbar(), el('main', { class: S.tab === 'overview' && !S.data.locked ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar()));
     if (S.tab === 'config') applyDeps(securitySpecs(), valueOf);
     flashPending();
@@ -1343,7 +1343,7 @@
       const live = m.master ? on : master && on;
       const sw = m.key
         ? el('label', { class: 'toggle', title: on ? 'Desligar' : 'Ligar' },
-            el('input', { type: 'checkbox', checked: on, 'aria-label': `${m.name}: ${on ? 'ligado' : 'desligado'}`, onchange: (e) => toggleModule(m, e.target.checked, e.target) }),
+            el('input', { type: 'checkbox', checked: on, disabled: m.master && !d.access.canToggle, 'aria-label': `${m.name}: ${on ? 'ligado' : 'desligado'}`, onchange: (e) => toggleModule(m, e.target.checked, e.target) }),
             el('span', {}))
         : null;
       return el('article', { class: `module${live ? ' live' : ''}${m.master ? ' master' : ''}${S.justToggled === m.key ? (on ? ' just-on' : ' just-off') : ''}` },
@@ -1361,7 +1361,7 @@
       !master ? el('div', { class: 'signal-card alert' },
         el('h2', {}, 'A proteção geral está desligada'),
         el('p', {}, 'Nenhum módulo age enquanto ela estiver desligada. Ligue para voltar a proteger o servidor.'),
-        el('div', { class: 'signal-facts' }, el('button', { class: 'btn', type: 'button', onclick: (e) => toggleModule(MODULES[0].items[0], true, e.currentTarget) }, 'Ligar proteção geral'))) : null,
+        el('div', { class: 'signal-facts' }, d.access.canToggle ? el('button', { class: 'btn', type: 'button', onclick: (e) => toggleModule(MODULES[0].items[0], true, e.currentTarget) }, 'Ligar proteção geral') : el('span', {}, 'Só o dono do servidor, ou quem ele autorizou, pode ligar.'))) : null,
       MODULES.map((g) => el('section', { class: 'module-area' },
         el('h2', {}, g.area),
         el('div', { class: 'module-grid' }, g.items.map(tile)))),
@@ -1557,6 +1557,28 @@
   }
 
   /** Servidor sem proteção: o que falta e o atalho para resolver. */
+  /** Autorizado pelo dono, sem ser admin: só o liga/desliga da proteção. */
+  function viewLimited() {
+    const d = S.data;
+    const flip = async (e) => {
+      const btn = e.currentTarget;
+      if (d.enabled && !(await confirmBox({ title: 'Desligar a proteção?', text: `O VANTIS deixa de reagir a ataques em **${d.guild.name}**. O dono será avisado.`, ok: 'Desligar' }))) return;
+      btn.disabled = true;
+      try {
+        S.data = await api('PATCH', `/api/guilds/${S.guildId}/config`, { enabled: !d.enabled });
+        toast(S.data.enabled ? 'Proteção ligada.' : 'Proteção desligada.');
+        renderGuild();
+      } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
+    };
+    return [pageHead(d.guild.name, 'O dono autorizou você a ligar e desligar a proteção deste servidor.'),
+      !d.active
+        ? el('div', { class: 'signal-card alert' }, el('h2', {}, 'Este servidor não tem assinatura'), el('p', {}, 'A proteção está parada até um administrador ativar um plano.'))
+        : el('div', { class: `signal-card${d.enabled ? '' : ' alert'}` },
+            el('h2', {}, d.enabled ? 'A proteção está ligada' : 'A proteção está desligada'),
+            el('p', {}, 'O dono recebe uma mensagem a cada mudança.'),
+            el('div', { class: 'signal-facts' }, el('button', { class: d.enabled ? 'btn danger' : 'btn', type: 'button', onclick: flip }, d.enabled ? 'Desligar proteção' : 'Ligar proteção')))];
+  }
+
   function viewLocked() {
     const d = S.data;
     const lic = d.license;
@@ -1706,7 +1728,7 @@
           el('div', { class: 'set-body wide' },
             el('ul', { class: 'trust-list' }, acc.history.map((h) =>
               el('li', {}, el('div', { class: 'grow' },
-                el('b', {}, h.plan === 'cancel' ? 'Assinatura encerrada' : `${PLAN_LABEL[h.plan] || h.plan} · +${h.days} dia(s)`),
+                el('b', {}, h.plan === 'cancel' ? 'Assinatura encerrada' : h.plan === 'refund' ? `Compra estornada · ${h.days} dia(s)` : `${PLAN_LABEL[h.plan] || h.plan} · +${h.days} dia(s)`),
                 el('small', {}, fmtDay(h.at))))))))
       : null;
 
@@ -1824,7 +1846,7 @@
 
   function viewOwner() {
     const c = ownerCounts();
-    const badge = { assinantes: c.expiring.length, vendas: (S.owner.orders || []).filter((x) => x.status === 'review').length };
+    const badge = { assinantes: c.expiring.length, vendas: (S.owner.orders || []).filter(needsReview).length };
     const tabs = el('nav', { class: 'owner-tabs', 'aria-label': 'Seções do pagamento' }, OWNER_TABS.map(([id, label, ico]) => el('a', {
       class: `owner-tab${S.ownerTab === id ? ' active' : ''}`, href: `#/pagamento/${id}`, 'aria-current': S.ownerTab === id ? 'page' : null,
     }, icon(ico, 'ico tiny'), el('span', {}, label), badge[id] ? el('span', { class: 'owner-tab-n' }, String(badge[id])) : null)));
@@ -1865,6 +1887,7 @@
     const att = [];
     if (!o.storeEnabled) att.push(['alert', 'A loja não recebe pagamentos', 'Configure MP_ACCESS_TOKEN no Render para o checkout funcionar.', '#/pagamento/loja']);
     if (s.review) att.push(['alert', `${s.review} venda(s) com valor para revisar`, 'O valor pago não bateu com o preço. Confira no Mercado Pago.', '#/pagamento/vendas']);
+    if (s.refundReview) att.push(['alert', `${s.refundReview} venda(s) com reembolso em andamento ou contestação`, 'O acesso continua ativo. Confira no Mercado Pago e decida.', '#/pagamento/vendas']);
     if (c.expiring.length) att.push(['attention', `${c.expiring.length} assinatura(s) vencem em até 7 dias`, 'Bom momento para lembrar o cliente de renovar.', '#/pagamento/assinantes']);
     if (s.pending) att.push(['idle', `${s.pending} pagamento(s) aguardando`, 'O cliente abriu o checkout e ainda não pagou.', '#/pagamento/vendas']);
     const attention = panel('Precisa da sua atenção', null,
@@ -1937,7 +1960,8 @@
   }
 
   // ---------- Vendas
-  const ORDER_ST = { approved: ['Pago', 'ok'], pending: ['Aguardando', 'attention'], failed: ['Recusado', 'alert'], review: ['Revisar valor', 'alert'] };
+  const ORDER_ST = { approved: ['Pago', 'ok'], pending: ['Aguardando', 'attention'], failed: ['Recusado', 'alert'], review: ['Revisar valor', 'alert'], refunded: ['Estornado', 'idle'] };
+  const needsReview = (x) => x.status === 'review' || Boolean(x.refundReview);
   const orderSig = (st) => { const [t, c] = ORDER_ST[st] || [st, 'idle']; return el('span', { class: `sig ${c}` }, t); };
 
   function ownerSales() {
@@ -1947,7 +1971,7 @@
     const body = el('div', {});
     const paint = () => {
       const q = fold(S.salesF.q.trim());
-      const shown = list.filter((x) => (S.salesF.st === 'all' || x.status === S.salesF.st) && (!q || fold(`${x.username || ''} ${x.planName} ${x.keyCode || ''} ${x.paymentId || ''}`).includes(q)));
+      const shown = list.filter((x) => (S.salesF.st === 'all' || (S.salesF.st === 'review' ? needsReview(x) : x.status === S.salesF.st)) && (!q || fold(`${x.username || ''} ${x.planName} ${x.keyCode || ''} ${x.paymentId || ''}`).includes(q)));
       body.replaceChildren(shown.length
         ? el('div', { class: 'o-table' }, el('table', {},
             el('thead', {}, el('tr', {}, ['Cliente', 'Plano', 'Valor', 'Situação', 'Key', 'Data'].map((t) => el('th', {}, t)))),
@@ -1955,14 +1979,19 @@
               el('td', {}, el('div', { class: 'who' }, el('span', { class: 'mini-avatar', 'aria-hidden': 'true' }, (x.username || '?').slice(0, 2).toUpperCase()), el('span', {}, x.username ? `@${x.username}` : '—'))),
               el('td', {}, el('div', { class: 'plan-cell' }, el('span', {}, x.planName), prodTag(x.extra ? 'extra' : x.product))),
               el('td', { class: 'num' }, brl(x.amount)),
-              el('td', {}, orderSig(x.status)),
+              el('td', {}, orderSig(x.status), x.note ? el('small', { class: 'muted' }, ` ${x.note}`) : null,
+                x.blockedUntil ? el('button', { class: 'btn ghost small', type: 'button', title: `Sem poder comprar até ${fmtDate(x.blockedUntil)}`, onclick: async (e) => {
+                  e.currentTarget.disabled = true;
+                  try { await api('POST', `/api/owner/users/${x.userId}/unblock`, {}); toast('Cliente liberado para comprar.'); await reloadOwner(); }
+                  catch (err) { toast(err.message, 'error'); }
+                } }, 'Liberar compra') : null),
               el('td', {}, x.keyCode ? el('div', { class: 'key-cell' }, el('code', {}, x.keyCode), copyBtn(x.keyCode, 'Copiar')) : el('span', { class: 'muted' }, '—')),
               el('td', { class: 'nowrap muted' }, fmtDate(x.createdAt)))))))
         : el('div', { class: 'empty' }, list.length ? 'Nenhuma venda com esse filtro.' : 'Nenhuma venda ainda. Quando alguém comprar na loja, aparece aqui.'));
     };
     const count = (st) => list.filter((x) => x.status === st).length;
     const bar = () => filterBar({
-      chips: [['all', 'Todas', list.length], ['approved', 'Pagas', count('approved')], ['pending', 'Aguardando', count('pending')], ['review', 'Revisar', count('review')], ['failed', 'Recusadas', count('failed')]],
+      chips: [['all', 'Todas', list.length], ['approved', 'Pagas', count('approved')], ['pending', 'Aguardando', count('pending')], ['review', 'Revisar', list.filter(needsReview).length], ['refunded', 'Estornadas', count('refunded')], ['failed', 'Recusadas', count('failed')]],
       current: S.salesF.st, onChip: (id) => { S.salesF.st = id; const nb = bar(); barBox.replaceWith(nb); barBox = nb; paint(); },
       query: S.salesF.q, onQuery: (v) => { S.salesF.q = v; paint(); }, placeholder: 'Buscar por cliente, plano ou key',
     });
@@ -2193,6 +2222,7 @@
     const syncFree = () => { minRow.classList.toggle('locked', !fFree.checked); fMin.disabled = !fFree.checked; };
     fFree.addEventListener('change', syncFree);
     syncFree();
+    const fRefund = el('input', { type: 'checkbox', id: 's-refund', checked: s.refundAuto });
     const asPrice = (inp) => (inp.value.trim() ? `R$ ${inp.value.trim()}` : '');
     const pack = (g) => Object.fromEntries(PERIODS.map(([p]) => [p, asPrice(inputs[g][p])]));
     const free = S.owner.freeStats || {};
@@ -2204,7 +2234,7 @@
         await api('PATCH', '/api/owner/settings', {
           freeKeyEnabled: fFree.checked, freeKeyMinSeconds: Number(fMin.value),
           prices: pack('prices'), extraPrices: pack('extraPrices'), modPrices: pack('modPrices'), modExtraPrices: pack('modExtraPrices'), comboPrices: pack('comboPrices'),
-          modLaunched: fLaunch.checked,
+          modLaunched: fLaunch.checked, refundAuto: fRefund.checked,
         });
         S.me.modLaunched = fLaunch.checked;
         toast('Loja e preços salvos.');
@@ -2222,6 +2252,9 @@
             el('div', {}, el('label', { for: 's-free', class: 'cfg-label' }, 'Mostrar "Pegar key grátis"'), el('div', { class: 'hint' }, 'Aparece na Assinatura de quem ainda não tem plano.')),
             el('label', { class: 'toggle' }, fFree, el('span', {}))),
           minRow))),
+      panel('Reembolso automático', null, el('div', { class: 'switch-row' },
+        el('div', {}, el('label', { for: 's-refund', class: 'cfg-label' }, 'Cliente pode pedir reembolso na loja'), el('div', { class: 'hint' }, 'O bot devolve o dinheiro sozinho, sem ninguém aprovar, até 7 dias após o pagamento. Não dá para desfazer. O cliente fica 2 semanas sem poder comprar.')),
+        el('label', { class: 'toggle' }, fRefund, el('span', {})))),
       el('div', { class: 'store-save' }, el('span', { class: 'muted' }, 'As mudanças valem na loja assim que você salvar.'), el('button', { class: 'btn', type: 'submit' }, 'Salvar loja e preços')));
     return [el('div', { class: 'store-status' },
       storeStatusCard(S.owner.storeEnabled, 'Checkout do Mercado Pago', S.owner.storeEnabled ? 'Recebendo Pix e cartão. A key é entregue sozinha após o pagamento.' : 'Desligado. Configure MP_ACCESS_TOKEN e MP_WEBHOOK_SECRET no Render.'),
@@ -2254,7 +2287,7 @@
     const id = `cfg-${spec.key}`;
     if (spec.type === 'bool') {
       return el('label', { class: 'toggle' },
-        el('input', { type: 'checkbox', id, checked: Boolean(v), onchange: (e) => setDirty(spec.key, e.target.checked) }), el('span', {}));
+        el('input', { type: 'checkbox', id, checked: Boolean(v), disabled: spec.key === 'enabled' && !d.access.canToggle, onchange: (e) => setDirty(spec.key, e.target.checked) }), el('span', {}));
     }
     if (spec.type === 'int') {
       // Número com a unidade dentro do próprio campo.
@@ -2276,6 +2309,7 @@
     if (only === 'trusted') {
       return [pageHead('Confiáveis', 'Quem pode mexer na estrutura do servidor sem disparar o anti-raid.'), trustedCard()];
     }
+    if (only === 'access') return [pageHead('Acesso', 'Quem pode ligar e desligar a proteção deste servidor.'), accessCard()];
     const groups = Object.entries(d.spec).filter(([id]) => !only || id === only);
     const cards = groups.map(([id, group]) =>
       el('section', { class: 'set-card', id: `grp-${id}` },
@@ -2283,11 +2317,46 @@
         el('div', { class: 'set-body wide' },
           group.options.map((spec) =>
             el('div', { class: `cfg-row${spec.key in S.dirty ? ' dirty' : ''}`, 'data-key': spec.key },
-              el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help)),
+              el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help, spec.key === 'enabled' && !d.access.canToggle ? ' Só o dono do servidor, ou quem ele autorizou, pode mudar.' : '')),
               el('div', { class: 'cfg-ctl' }, control(spec)))))));
     if (only) return [pageHead(d.spec[only]?.title || 'Configuração', GROUP_INTRO[only] || ''), cards];
     return [pageHead('Configuração', 'Ajuste como o bot detecta e responde a ataques. As mudanças valem na hora em que você salva. Escolha uma área no Hub para ver só ela.'),
-      cards, trustedCard()];
+      cards, trustedCard(), accessCard()];
+  }
+
+  /** Cargos autorizados a ligar/desligar a proteção. Só o dono mexe, e cada pessoa precisa ser confirmada. */
+  function accessCard() {
+    const d = S.data;
+    const body = el('div', { class: 'set-body wide' });
+    const base = `/api/guilds/${S.guildId}/access`;
+    const call = async (method, path, data, msg) => {
+      try { const r = await api(method, path, data); if (msg) toast(msg); paint(r); }
+      catch (e) { toast(e.message, 'error'); }
+    };
+    const paint = (a) => {
+      const chosen = new Set(a.roleIds);
+      const save = el('button', { class: 'btn small mt-16', type: 'button', onclick: () => call('PATCH', base, { roleIds: [...chosen] }, 'Cargos salvos. Agora confirme as pessoas.') }, 'Salvar cargos');
+      body.replaceChildren(el('div', {},
+        el('div', { class: 'pick-list', role: 'group', 'aria-label': 'Cargos autorizados' },
+          d.roles.length ? d.roles.map((r) => el('button', { class: `pick${chosen.has(r.id) ? ' on' : ''}`, type: 'button', 'aria-pressed': String(chosen.has(r.id)), onclick: (e) => {
+            if (chosen.has(r.id)) chosen.delete(r.id); else chosen.add(r.id);
+            e.currentTarget.classList.toggle('on'); e.currentTarget.setAttribute('aria-pressed', String(chosen.has(r.id)));
+          } }, `@${r.name}`)) : el('span', { class: 'hint' }, 'Nenhum cargo para escolher.')),
+        save,
+        a.roleIds.length && !a.members.length ? el('p', { class: 'hint mt-16' }, 'Ninguém tem esses cargos ainda.') : null,
+        a.members.length ? el('ul', { class: 'trust-list' }, a.members.map((m) => el('li', {},
+          m.avatarUrl ? el('img', { class: 'avatar', src: m.avatarUrl, alt: '' }) : el('span', { class: 'avatar' }, '?'),
+          el('div', { class: 'grow' }, el('b', {}, m.name), el('small', {}, m.confirmed ? 'Pode ligar e desligar' : 'Tem o cargo, falta confirmar')),
+          m.confirmed
+            ? el('button', { class: 'btn danger small', type: 'button', onclick: () => call('DELETE', `${base}/${m.id}`, null, 'Autorização retirada.') }, 'Retirar')
+            : el('button', { class: 'btn small', type: 'button', onclick: () => call('POST', `${base}/${m.id}`, {}, 'Pessoa autorizada.') }, 'Confirmar')))) : null));
+    };
+    if (d.access.isOwner) { body.append(el('p', { class: 'hint' }, 'Carregando…')); call('GET', base); }
+    else body.append(el('p', { class: 'hint' }, 'Só o dono do servidor pode escolher.'));
+    return el('section', { class: 'set-card', id: 'grp-access' },
+      el('div', { class: 'set-desc' }, el('h2', {}, 'Quem liga e desliga'),
+        el('p', {}, 'O dono sempre pode. Para autorizar outras pessoas, escolha os cargos e confirme cada uma. Ter só o cargo não basta.')),
+      body);
   }
 
   function trustedCard() {
@@ -2297,7 +2366,7 @@
       el('div', { class: 'set-desc' }, el('h2', {}, 'Confiáveis'),
         el('p', {}, 'Ignorados pelo anti-raid: podem mexer em canais, cargos e permissões sem disparar alarmes. Use só para admins e bots de confiança. O dono é sempre confiável.')),
       el('div', { class: 'set-body wide' },
-        el('form', { class: 'trusted-form', onsubmit: async (e) => {
+        !d.access.isOwner ? el('p', { class: 'hint' }, 'Só o dono do servidor pode mudar esta lista.') : el('form', { class: 'trusted-form', onsubmit: async (e) => {
           e.preventDefault();
           try { await api('POST', `/api/guilds/${S.guildId}/trusted`, { userId: input.value.trim() }); toast('Adicionado aos confiáveis.'); await refresh(); }
           catch (err) { toast(err.message, 'error'); }
@@ -2308,7 +2377,7 @@
               el('li', {},
                 u.avatarUrl ? el('img', { class: 'avatar', src: u.avatarUrl, alt: '' }) : el('span', { class: 'avatar' }, '?'),
                 el('div', { class: 'grow' }, el('b', {}, u.globalName || u.username || 'Usuário desconhecido', u.bot ? ' · bot' : ''), el('small', {}, u.username ? `@${u.username} · ${u.id}` : u.id)),
-                el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+                !d.access.isOwner ? null : el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
                   try { await api('DELETE', `/api/guilds/${S.guildId}/trusted/${u.id}`); toast('Removido dos confiáveis.'); await refresh(); }
                   catch (e) { toast(e.message, 'error'); }
                 } }, 'Remover'))))
@@ -2379,7 +2448,7 @@
                   el('span', { class: 'mono' }, b.id))),
               el('div', { class: 'row-actions' },
                 el('button', { class: 'btn ghost small', type: 'button', disabled: d.restoring, onclick: () => restoreFlow(b) }, 'Restaurar'),
-                el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+                !d.access.isOwner ? null : el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
                   if (!(await confirmBox({ title: 'Apagar backup?', text: `O backup **${b.name}** (\`${b.id}\`) será apagado para sempre.`, ok: 'Apagar' }))) return;
                   try { await api('DELETE', `/api/guilds/${S.guildId}/backups/${b.id}`); toast('Backup apagado.'); await refresh(); } catch (e) { toast(e.message, 'error'); }
                 } }, 'Apagar')));
@@ -2451,7 +2520,7 @@
 
   function viewIncidents() {
     const d = S.data;
-    const STAFF = ['lockdown', 'unlock', 'backup_restore'];
+    const STAFF = ['lockdown', 'unlock', 'backup_restore', 'config_change', 'access_role'];
     const filters = [
       ['all', 'Todos', () => true],
       ['critical', 'Críticos', (i) => i.severity === 'critical'],

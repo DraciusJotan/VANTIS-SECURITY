@@ -267,6 +267,28 @@ const ok = (msg) => console.log(`  ok ${String(++n).padStart(2, '0')}  ${msg}`);
   r = await realFetch(`${BASE}/api/store/plans`); r = await r.json();
   assert.deepEqual(r.plans.filter((p) => p.product === 'security' && p.extra).map((p) => p.amount), [4.9, 24.9, 44.9]); ok('loja tem o servidor adicional com preço menor (R$ 4,90/30 dias)');
   assert.equal((await outsider('POST', '/api/store/checkout', { plan: 'extra_monthly' })).status, 400); ok('sem plano ativo não dá para comprar servidor adicional');
+  { // key grátis não libera a compra; plano pago (mesmo por cima da grátis) e dias dados pelo dono liberam
+    const u = U.outsider.id;
+    const hadSec = L.userStatus(u).active;
+    assert.equal(hadSec, false);
+    const n0 = storage.getGuildState('__global__').orders.length;
+    for (const product of ['security', 'mod']) {
+      const pre = product === 'mod' ? 'mod_' : '';
+      const free = L.createKeys({ plan: 'free', createdBy: u, ownerId: u, allowFree: true, product })[0];
+      L.redeem(null, free.code, u);
+      assert.equal(L.userStatus(u, product).active, true);
+      const r0 = await outsider('POST', '/api/store/checkout', { plan: `${pre}extra_monthly` });
+      assert.equal(r0.status, 400); assert.match(r0.data.error, /grátis não conta/);
+    }
+    assert.equal(storage.getGuildState('__global__').orders.length, n0); ok('key grátis não libera a compra de servidor adicional (Security e Mod)');
+    const gift = L.createKeys({ plan: 'extra', days: 30, createdBy: 'dono' })[0];
+    L.redeem(null, gift.code, u); assert.equal(L.userStatus(u).slots, 4); ok('key de servidor adicional gerada pelo dono continua valendo com a key grátis');
+    L.grantUser(u, 5, 'dono'); assert.equal(L.hasPaidPlan(u), true); assert.equal(L.hasPaidPlan(u, 'mod'), false);
+    assert.equal((await outsider('POST', '/api/store/checkout', { plan: 'extra_monthly' })).status, 200);
+    assert.equal((await outsider('POST', '/api/store/checkout', { plan: 'mod_extra_monthly' })).status, 400); ok('dias dados pelo dono liberam só o produto deles');
+    for (const product of ['security', 'mod']) L.cancelUser(u, u, product);
+    const o = storage.getGuildState('__global__').orders; o.splice(o.findIndex((x) => x.userId === u), 1);
+  }
   const before = (await admin2('GET', '/api/me')).data.account.slots;
   r = await admin2('POST', '/api/store/checkout', { plan: 'extra_monthly' }); assert.equal(r.status, 200);
   assert.equal(mpPrefs.get([...mpPrefs.keys()].pop()).items[0].unit_price, '4.90');

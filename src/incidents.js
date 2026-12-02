@@ -173,6 +173,18 @@ const INCIDENT_INFO = {
     meaning: 'O servidor voltou ao normal. As permissões de cada canal, o nível de verificação e os convites voltaram exatamente ao estado de antes do bloqueio.',
     next: [],
   },
+  config_change: {
+    emoji: '',
+    label: 'Configuração do VANTIS alterada',
+    meaning: 'Alguém mudou ajustes do VANTIS neste servidor.',
+    next: ['Se não reconhece a mudança, desfaça no Hub e revise quem tem Administrador'],
+  },
+  access_role: {
+    emoji: '',
+    label: 'Cargo autorizado recebido',
+    meaning: 'Um membro passou a ter um cargo que o dono escolheu para ligar e desligar a proteção. Ele só vale depois que o dono confirmar a pessoa.',
+    next: ['Se foi você, confirme a pessoa em **Hub → Configuração → Acesso**', 'Se não foi, tire o cargo e revise quem pode dar cargos'],
+  },
   backup_restore: {
     emoji: '',
     label: 'Estrutura restaurada',
@@ -247,7 +259,7 @@ function incidentEmbed(incident, guildId) {
  * Envia o incidente para o canal de logs. Se `ping` for verdadeiro, menciona o cargo
  * de alerta e também avisa o dono do servidor por DM.
  */
-async function alert(guild, incident, { ping = false } = {}) {
+async function alert(guild, incident, { ping = false, dmOwner = false } = {}) {
   const { config } = getGuildState(guild.id);
   const embed = incidentEmbed(incident, guild.id);
   let sent = false;
@@ -271,7 +283,7 @@ async function alert(guild, incident, { ping = false } = {}) {
   }
 
   // Sem canal de logs funcionando, ou ataque grave: avisa o dono direto.
-  if (!sent || ping) {
+  if (!sent || ping || dmOwner) {
     const owner = await guild.fetchOwner().catch(() => null);
     if (owner) {
       const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (**Hub → Configuração → Geral**).';

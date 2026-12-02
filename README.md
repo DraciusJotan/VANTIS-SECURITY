@@ -142,7 +142,7 @@ A assinatura é da **conta do Discord** de quem compra. Cada conta tem **uma ún
 | Semestral | 180 dias | idem |
 | Anual | 365 dias | idem |
 
-Um plano novo **soma** ao tempo que ainda resta. O assinante recebe DM 3 dias e 1 dia antes de vencer, e quando vence. Ele pode **cancelar** na aba Assinatura: a proteção para na hora em todos os seus servidores, e o tempo restante é perdido. **Não há reembolso**: os [Termos de uso](https://vantis-security.onrender.com/termos) ficam em `/termos` (arquivo `src/dashboard/terms.js`).
+Um plano novo **soma** ao tempo que ainda resta. O assinante recebe DM 3 dias e 1 dia antes de vencer, e quando vence. Ele pode **cancelar** na aba Assinatura: a proteção para na hora em todos os seus servidores, e o tempo restante é perdido. O cliente pode desistir em até 7 dias da compra: os [Termos de uso](https://vantis-security.onrender.com/termos) ficam em `/termos` (arquivo `src/dashboard/terms.js`).
 
 ### Loja (Mercado Pago)
 - **Endereço:** `/loja` (`https://vantis-security.onrender.com/loja`). Fica no mesmo serviço do bot, com visual próprio.
@@ -154,7 +154,7 @@ Um plano novo **soma** ao tempo que ainda resta. O assinante recebe DM 3 dias e 
   3. No Render, em **Environment**, adicione `MP_ACCESS_TOKEN` com o Access Token.
   4. Na aplicação do Mercado Pago, em **Webhooks**, cadastre `https://vantis-security.onrender.com/webhooks/mercadopago` com o evento **Order (Mercado Pago)**, copie a **assinatura secreta** e adicione no Render como `MP_WEBHOOK_SECRET`.
   5. Confira os preços na aba **Pagamento**: a loja cobra exatamente o valor escrito ali (ex.: `R$ 14,90`).
-- **Sem `MP_ACCESS_TOKEN`:** a loja mostra os planos e o botão de compra leva ao Discord de vendas.
+- **Sem `MP_ACCESS_TOKEN`:** a loja mostra os planos mas o pagamento fica indisponível.
 
 **Aba Pagamento** (só para os donos do bot e para quem cuida das vendas):
 - ver as vendas da loja e os assinantes (contas), dar dias ou encerrar a assinatura de uma conta;
@@ -169,13 +169,6 @@ Os donos do bot são fixos pelo **ID do Discord** em `src/licensing.js` (`681164
 1. O link com anúncio é fixo no código (`https://work.ink/3cAn/vantis-key`, em `src/licensing.js`). No work.ink, o **destino** dele precisa ser `https://vantis-security.onrender.com/key/claim`.
 2. A aba **Pagamento** só liga/desliga a key grátis e o tempo mínimo; o link não aparece nem pode ser trocado pelo painel.
 3. O bot só entrega a key para quem começou pelo botão no painel, está logado com o Discord e ficou o tempo mínimo configurado no anúncio. Ainda assim, alguém determinado consegue pular o anúncio: o limite de uma key por conta a cada 24h é o que segura o abuso.
-
-**Venda pelo Discord:**
-1. Na aba **Pagamento**, cole o **convite do servidor de vendas** (um convite que não expira).
-2. O cliente sem assinatura vê o botão **Comprar pelo Discord**, no painel e nas mensagens do bot, e cai no servidor de vocês.
-3. Lá, vocês atendem, mandam o Pix e, quando o pagamento cair, geram a key na aba Pagamento e entregam ao cliente.
-
-Não tem taxa nem integração com banco.
 
 ## Dados
 - **No seu PC** (sem `DATABASE_URL`): ficam na pasta `data/`, em JSON. Essa pasta está no `.gitignore`.

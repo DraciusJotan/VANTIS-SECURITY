@@ -310,7 +310,7 @@ async function handleModCommand(interaction) {
     if (name === 'serverinfo') {
       const e = ui.base('Servidor').setTitle(truncate(guild.name, 100)).setThumbnail(guild.iconURL({ size: 256 }))
         .addFields(
-          ...ui.row(ui.field('Dono', `<@${guild.ownerId}>`), ui.field('Criado', ts(guild.createdTimestamp, 'R')), ui.field('Membros', `**${guild.memberCount}**`)),
+          ...ui.row(ui.field('Owner do Servidor', `<@${guild.ownerId}>`), ui.field('Criado', ts(guild.createdTimestamp, 'R')), ui.field('Membros', `**${guild.memberCount}**`)),
           ...ui.row(ui.field('Canais', `**${guild.channels.cache.size}**`), ui.field('Cargos', `**${guild.roles.cache.size}**`), ui.field('Boosts', `**${guild.premiumSubscriptionCount || 0}**`)),
           ...ui.row(ui.field('Casos de moderação', `**${C.cases(state).length}**`), ui.field('Banimentos temporários', `**${(state.modTempBans || []).length}**`), ui.field('ID', `\`${guild.id}\``)),
         );

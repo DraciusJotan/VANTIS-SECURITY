@@ -85,7 +85,7 @@ const CONFIG_SPEC = {
     options: [
       { opt: 'ativo', key: 'enabled', type: 'bool', label: 'Proteção ativa', help: 'Liga ou desliga toda a detecção automática. Os comandos continuam funcionando.' },
       { opt: 'canal_logs', key: 'logChannelId', type: 'channel', label: 'Canal de logs/alertas', help: 'Onde o bot publica alertas e o histórico de ações. Recomendo um canal privado da staff.' },
-      { opt: 'cargo_alerta', key: 'alertRoleId', type: 'role', label: 'Cargo mencionado nos alertas', help: 'Cargo marcado quando um ataque é detectado (ex.: @Staff). Sem ele, só o dono recebe DM.' },
+      { opt: 'cargo_alerta', key: 'alertRoleId', type: 'role', label: 'Cargo mencionado nos alertas', help: 'Cargo marcado quando um ataque é detectado (ex.: @Staff). Sem ele, só o Owner do Servidor recebe DM.' },
       { opt: 'lockdown_automatico', key: 'autoLockdown', type: 'bool', label: 'Emergência automática ao detectar ataque', help: 'Ao detectar um ataque, o bot bloqueia o servidor sozinho, sem esperar um admin.' },
       { opt: 'desbloqueio_auto_min', key: 'autoUnlockMin', dependsOn: { key: 'autoLockdown' }, type: 'int', min: 0, max: 10080, label: 'Desbloqueio automático (min, 0 = manual)', help: 'Depois de quantos minutos o bloqueio automático é desfeito. 0 = só um admin desbloqueia.' },
       { opt: 'bloquear_entradas', key: 'blockJoinsInLockdown', type: 'bool', label: 'Impedir entradas durante o bloqueio', help: 'Durante o bloqueio, pausa os convites e expulsa quem conseguir entrar.' },

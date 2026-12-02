@@ -78,7 +78,7 @@ const INCIDENT_INFO = {
     label: 'Ataque contra o próprio VANTIS',
     meaning: 'Alguém tentou desarmar o bot de segurança, tirando permissões ou cargos dele. Atacantes fazem isso logo antes de destruir o servidor.',
     next: [
-      'Deixe o cargo do VANTIS no **topo** da lista de cargos: assim só o dono do servidor consegue mexer nele',
+      'Deixe o cargo do VANTIS no **topo** da lista de cargos: assim só o Owner do Servidor consegue mexer nele',
       'Se as permissões não voltaram sozinhas, devolva **Administrador** ao cargo do VANTIS',
       'Revise quem tem Administrador e troque senhas de contas suspeitas',
     ],
@@ -182,7 +182,7 @@ const INCIDENT_INFO = {
   access_role: {
     emoji: '',
     label: 'Cargo autorizado recebido',
-    meaning: 'Um membro passou a ter um cargo que o dono escolheu para ligar e desligar a proteção. Ele só vale depois que o dono confirmar a pessoa.',
+    meaning: 'Um membro passou a ter um cargo que o Owner do Servidor escolheu para ligar e desligar a proteção. Ele só vale depois que o Owner do Servidor confirmar a pessoa.',
     next: ['Se foi você, confirme a pessoa em **Hub → Configuração → Acesso**', 'Se não foi, tire o cargo e revise quem pode dar cargos'],
   },
   backup_restore: {

@@ -809,7 +809,7 @@ async function onSelfUpdate(oldMember, newMember) {
     .setDescription(`Em **${guild.name}**, o VANTIS não consegue mais bloquear o servidor nem desfazer ataques.`)
     .addFields(ui.field('Se não foi você', ui.steps([
       'Devolva **Administrador** ao cargo do VANTIS',
-      'Deixe o cargo dele no **topo** da lista (assim só o dono mexe nele)',
+      'Deixe o cargo dele no **topo** da lista (assim só o Owner do Servidor mexe nele)',
       'Revise quem tem Administrador',
     ])));
   await owner?.send({ embeds: [embed] }).catch(() => {});

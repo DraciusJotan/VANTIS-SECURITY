@@ -324,7 +324,7 @@ function assignServer(userId, guild, product = 'security') {
   const lic = userLicenses(product)[userId];
   if (!liveLic(lic)) throw new Error('Sua conta não tem plano ativo.');
   if (isOwnerGuild(guild)) throw new Error('Este servidor já é liberado pelo dono do bot; não gaste uma vaga.');
-  if (!isAdminOf(guild, userId)) throw new Error('Você precisa ser dono ou administrador do servidor.');
+  if (!isAdminOf(guild, userId)) throw new Error('Você precisa ser Owner do Servidor ou administrador.');
   lic.released = (lic.released || []).filter((id) => id !== guild.id);
   if (coveredServers(lic).includes(guild.id)) { saveGlobal(); return lic; }
   if (!claimSlot(lic, guild.id)) {

@@ -622,7 +622,7 @@
         el('a', { class: 'gate-mark gate-mark-mobile', href: '/loja', 'aria-hidden': 'true', tabindex: '-1' }, LOGO(), el('span', {}, 'VANTIS'), el('small', {}, 'Security')),
         el('div', { class: 'gate-card' },
           el('h2', {}, 'Entrar no Hub'),
-          el('p', { class: 'sub' }, 'Use sua conta do Discord. Você verá os servidores em que é ', el('strong', {}, 'dono ou administrador'), '.'),
+          el('p', { class: 'sub' }, 'Use sua conta do Discord. Você verá os servidores em que é ', el('strong', {}, 'Owner do Servidor ou administrador'), '.'),
           errText ? el('div', { class: 'form-msg error', role: 'alert' }, errText) : null,
           el('a', { class: 'btn block discord', href: '/login' }, discordIco(), 'Entrar com Discord'),
           el('div', { class: 'gate-alt' },
@@ -1361,7 +1361,7 @@
       !master ? el('div', { class: 'signal-card alert' },
         el('h2', {}, 'A proteção geral está desligada'),
         el('p', {}, 'Nenhum módulo age enquanto ela estiver desligada. Ligue para voltar a proteger o servidor.'),
-        el('div', { class: 'signal-facts' }, d.access.canToggle ? el('button', { class: 'btn', type: 'button', onclick: (e) => toggleModule(MODULES[0].items[0], true, e.currentTarget) }, 'Ligar proteção geral') : el('span', {}, 'Só o dono do servidor, ou quem ele autorizou, pode ligar.'))) : null,
+        el('div', { class: 'signal-facts' }, d.access.canToggle ? el('button', { class: 'btn', type: 'button', onclick: (e) => toggleModule(MODULES[0].items[0], true, e.currentTarget) }, 'Ligar proteção geral') : el('span', {}, 'Só o Owner do Servidor, ou quem ele autorizou, pode ligar.'))) : null,
       MODULES.map((g) => el('section', { class: 'module-area' },
         el('h2', {}, g.area),
         el('div', { class: 'module-grid' }, g.items.map(tile)))),
@@ -1562,7 +1562,7 @@
     const d = S.data;
     const flip = async (e) => {
       const btn = e.currentTarget;
-      if (d.enabled && !(await confirmBox({ title: 'Desligar a proteção?', text: `O VANTIS deixa de reagir a ataques em **${d.guild.name}**. O dono será avisado.`, ok: 'Desligar' }))) return;
+      if (d.enabled && !(await confirmBox({ title: 'Desligar a proteção?', text: `O VANTIS deixa de reagir a ataques em **${d.guild.name}**. O Owner do Servidor será avisado.`, ok: 'Desligar' }))) return;
       btn.disabled = true;
       try {
         S.data = await api('PATCH', `/api/guilds/${S.guildId}/config`, { enabled: !d.enabled });
@@ -1570,12 +1570,12 @@
         renderGuild();
       } catch (err) { toast(err.message, 'error'); btn.disabled = false; }
     };
-    return [pageHead(d.guild.name, 'O dono autorizou você a ligar e desligar a proteção deste servidor.'),
+    return [pageHead(d.guild.name, 'O Owner do Servidor autorizou você a ligar e desligar a proteção deste servidor.'),
       !d.active
         ? el('div', { class: 'signal-card alert' }, el('h2', {}, 'Este servidor não tem assinatura'), el('p', {}, 'A proteção está parada até um administrador ativar um plano.'))
         : el('div', { class: `signal-card${d.enabled ? '' : ' alert'}` },
             el('h2', {}, d.enabled ? 'A proteção está ligada' : 'A proteção está desligada'),
-            el('p', {}, 'O dono recebe uma mensagem a cada mudança.'),
+            el('p', {}, 'O Owner do Servidor recebe uma mensagem a cada mudança.'),
             el('div', { class: 'signal-facts' }, el('button', { class: d.enabled ? 'btn danger' : 'btn', type: 'button', onclick: flip }, d.enabled ? 'Desligar proteção' : 'Ligar proteção')))];
   }
 
@@ -1646,7 +1646,7 @@
     } else if (acc.active) {
       statusCard = el('div', { class: 'signal-card' },
         el('h2', {}, `${pname} ativo · ${acc.label}`),
-        el('p', {}, `Válida até ${fmtDay(acc.expiresAt)} (${daysLeft(acc.expiresAt)} dia(s) restantes). Protege até ${acc.slots} servidores em que você é dono ou administrador: ${slotsLine}.`),
+        el('p', {}, `Válida até ${fmtDay(acc.expiresAt)} (${daysLeft(acc.expiresAt)} dia(s) restantes). Protege até ${acc.slots} servidores em que você é Owner do Servidor ou administrador: ${slotsLine}.`),
         el('div', { class: 'signal-facts' },
           el('a', { class: 'btn ghost small', href: '/loja' }, 'Renovar na Loja'),
           el('button', { class: 'btn danger small', type: 'button', onclick: cancelPlan }, 'Cancelar plano')));
@@ -1655,7 +1655,7 @@
         el('h2', {}, acc.expiresAt ? `${pname}: assinatura expirada` : `Você ainda não tem o ${pname}`),
         el('p', {}, product === 'mod'
           ? 'Com o VANTIS Mod, a moderação completa (comandos, automod, anti-NSFW e logs) funciona em até 3 servidores seus. Compre na Loja ou ative uma key abaixo.'
-          : 'Com a assinatura, o VANTIS protege até 3 servidores em que você é dono ou administrador. Compre na Loja ou ative uma key abaixo.'),
+          : 'Com a assinatura, o VANTIS protege até 3 servidores em que você é Owner do Servidor ou administrador. Compre na Loja ou ative uma key abaixo.'),
         el('div', { class: 'signal-facts' }, el('a', { class: 'btn', href: '/loja' }, 'Ver planos na Loja')));
     }
 
@@ -1740,7 +1740,7 @@
           }, label)))
       : null;
     return [
-      pageHead('Assinatura', 'Cada produto tem a própria assinatura, que protege até 3 servidores em que você é dono ou administrador. Servidores a mais entram como adicionais.', tabs),
+      pageHead('Assinatura', 'Cada produto tem a própria assinatura, que protege até 3 servidores em que você é Owner do Servidor ou administrador. Servidores a mais entram como adicionais.', tabs),
       statusCard, keyCard, slotsCard, redeemCard, freeCard, history,
     ];
   }
@@ -2298,7 +2298,7 @@
     }
     const select = (opts) => el('select', { id, onchange: (e) => setDirty(spec.key, e.target.value || null) }, opts);
     if (spec.type === 'choice') return select(spec.choices.map((c) => el('option', { value: c.value, selected: c.value === v }, c.name)));
-    if (spec.type === 'channel') return select([el('option', { value: '' }, 'Nenhum (DM ao dono)'), ...d.channels.map((c) => el('option', { value: c.id, selected: c.id === v }, `#${c.name}${c.parent ? ` · ${c.parent}` : ''}`))]);
+    if (spec.type === 'channel') return select([el('option', { value: '' }, 'Nenhum (DM ao Owner do Servidor)'), ...d.channels.map((c) => el('option', { value: c.id, selected: c.id === v }, `#${c.name}${c.parent ? ` · ${c.parent}` : ''}`))]);
     if (spec.type === 'role') return select([el('option', { value: '' }, 'Nenhum'), ...d.roles.map((r) => el('option', { value: r.id, selected: r.id === v }, `@${r.name}`))]);
     return el('span', {}, String(v));
   }
@@ -2317,7 +2317,7 @@
         el('div', { class: 'set-body wide' },
           group.options.map((spec) =>
             el('div', { class: `cfg-row${spec.key in S.dirty ? ' dirty' : ''}`, 'data-key': spec.key },
-              el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help, spec.key === 'enabled' && !d.access.canToggle ? ' Só o dono do servidor, ou quem ele autorizou, pode mudar.' : '')),
+              el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help, spec.key === 'enabled' && !d.access.canToggle ? ' Só o Owner do Servidor, ou quem ele autorizou, pode mudar.' : '')),
               el('div', { class: 'cfg-ctl' }, control(spec)))))));
     if (only) return [pageHead(d.spec[only]?.title || 'Configuração', GROUP_INTRO[only] || ''), cards];
     return [pageHead('Configuração', 'Ajuste como o bot detecta e responde a ataques. As mudanças valem na hora em que você salva. Escolha uma área no Hub para ver só ela.'),
@@ -2352,10 +2352,10 @@
             : el('button', { class: 'btn small', type: 'button', onclick: () => call('POST', `${base}/${m.id}`, {}, 'Pessoa autorizada.') }, 'Confirmar')))) : null));
     };
     if (d.access.isOwner) { body.append(el('p', { class: 'hint' }, 'Carregando…')); call('GET', base); }
-    else body.append(el('p', { class: 'hint' }, 'Só o dono do servidor pode escolher.'));
+    else body.append(el('p', { class: 'hint' }, 'Só o Owner do Servidor pode escolher.'));
     return el('section', { class: 'set-card', id: 'grp-access' },
       el('div', { class: 'set-desc' }, el('h2', {}, 'Quem liga e desliga'),
-        el('p', {}, 'O dono sempre pode. Para autorizar outras pessoas, escolha os cargos e confirme cada uma. Ter só o cargo não basta.')),
+        el('p', {}, 'O Owner do Servidor sempre pode. Para autorizar outras pessoas, escolha os cargos e confirme cada uma. Ter só o cargo não basta.')),
       body);
   }
 
@@ -2364,9 +2364,9 @@
     const input = el('input', { id: 'trust-id', inputmode: 'numeric', placeholder: 'ID do usuário ou bot', 'aria-label': 'ID do usuário ou bot' });
     return el('section', { class: 'set-card', id: 'grp-trusted' },
       el('div', { class: 'set-desc' }, el('h2', {}, 'Confiáveis'),
-        el('p', {}, 'Ignorados pelo anti-raid: podem mexer em canais, cargos e permissões sem disparar alarmes. Use só para admins e bots de confiança. O dono é sempre confiável.')),
+        el('p', {}, 'Ignorados pelo anti-raid: podem mexer em canais, cargos e permissões sem disparar alarmes. Use só para admins e bots de confiança. O Owner do Servidor é sempre confiável.')),
       el('div', { class: 'set-body wide' },
-        !d.access.isOwner ? el('p', { class: 'hint' }, 'Só o dono do servidor pode mudar esta lista.') : el('form', { class: 'trusted-form', onsubmit: async (e) => {
+        !d.access.isOwner ? el('p', { class: 'hint' }, 'Só o Owner do Servidor pode mudar esta lista.') : el('form', { class: 'trusted-form', onsubmit: async (e) => {
           e.preventDefault();
           try { await api('POST', `/api/guilds/${S.guildId}/trusted`, { userId: input.value.trim() }); toast('Adicionado aos confiáveis.'); await refresh(); }
           catch (err) { toast(err.message, 'error'); }

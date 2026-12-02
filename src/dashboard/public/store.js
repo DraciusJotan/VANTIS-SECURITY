@@ -71,7 +71,7 @@
           el('div', { class: 'hero-copy' },
             el('p', { class: 'hero-hello' }, 'VANTIS SECURITY'),
             el('h1', { class: 'hero-title' }, 'Proteção para os seus servidores do Discord'),
-            el('p', { class: 'hero-lead' }, el('span', { class: 'hero-next' }, 'Cada plano protege até 3 servidores do Discord em que você é dono ou administrador. Precisa de mais? Adicione servidores pagando menos por cada um.'))))),
+            el('p', { class: 'hero-lead' }, el('span', { class: 'hero-next' }, 'Cada plano protege até 3 servidores do Discord em que você é Owner do Servidor ou administrador. Precisa de mais? Adicione servidores pagando menos por cada um.'))))),
     );
 
     if (blockedUntil) nodes.push(el('div', { class: 'signal-card attention' }, el('h2', {}, 'Compras bloqueadas por enquanto'), el('p', {}, blockedText())));
@@ -204,7 +204,7 @@
         box.className = 'signal-card order-box';
         box.replaceChildren(
           el('h2', {}, `Pagamento aprovado · Plano ${order.planName}`),
-          el('p', {}, order.activated ? 'O plano já está ativo na sua conta e protege sozinho até 3 servidores em que você é dono ou administrador. Sua key fica no Hub (seu perfil → Assinatura) e também foi enviada por DM.' : 'Ative a key abaixo no Hub: seu perfil → Assinatura.'),
+          el('p', {}, order.activated ? 'O plano já está ativo na sua conta e protege sozinho até 3 servidores em que você é Owner do Servidor ou administrador. Sua key fica no Hub (seu perfil → Assinatura) e também foi enviada por DM.' : 'Ative a key abaixo no Hub: seu perfil → Assinatura.'),
           el('div', { class: 'key-box' }, order.keyCode),
           el('a', { class: 'btn', href: '/#/assinatura' }, 'Ver minha assinatura'));
         return;

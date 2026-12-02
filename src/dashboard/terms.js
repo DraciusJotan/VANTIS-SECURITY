@@ -27,11 +27,11 @@ function termsHtml() {
 <p class="lead">Estas regras valem para quem compra, ativa ou usa o VANTIS (Security e Mod). Ao comprar ou ativar uma key, você concorda com elas.</p>
 
 <h2>1. O que você compra</h2>
-<p>Uma assinatura para a <strong>sua conta do Discord</strong>. Cada produto tem a própria assinatura e protege <strong>até 3 servidores em que você é dono ou administrador</strong>, pelo período do plano:</p>
+<p>Uma assinatura para a <strong>sua conta do Discord</strong>. Cada produto tem a própria assinatura e protege <strong>até 3 servidores em que você é Owner do Servidor ou administrador</strong>, pelo período do plano:</p>
 <ul>
 ${products}
 </ul>
-<p>O período começa quando o plano é ativado na sua conta. Um novo plano do mesmo produto soma o tempo dele ao que ainda resta. Se você deixar de ser dono ou administrador de um servidor, ele deixa de ser coberto. Servidores em que você é só membro não são cobertos.</p>
+<p>O período começa quando o plano é ativado na sua conta. Um novo plano do mesmo produto soma o tempo dele ao que ainda resta. Se você deixar de ser Owner do Servidor ou administrador de um servidor, ele deixa de ser coberto. Servidores em que você é só membro não são cobertos.</p>
 <p>Seus servidores ocupam as 3 vagas sozinhos, na ordem em que o bot os encontra. Você pode liberar uma vaga no painel para usar em outro servidor. O <strong>servidor adicional</strong> libera mais uma vaga pelo período comprado, só pode ser comprado na loja com um plano pago ativo (a key grátis não conta) e só funciona enquanto a conta tiver um plano ativo daquele produto.</p>
 
 <h2>2. Keys</h2>

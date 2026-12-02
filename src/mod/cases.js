@@ -110,7 +110,7 @@ function activeWarns(state, userId) {
 /** Pode `actor` agir sobre `target`? Devolve o motivo se não puder. */
 function hierarchyError(guild, actorMember, targetMember) {
   if (!targetMember) return null;
-  if (targetMember.id === guild.ownerId) return 'Não dá para punir o dono do servidor.';
+  if (targetMember.id === guild.ownerId) return 'Não dá para punir o Owner do Servidor.';
   if (targetMember.id === guild.client?.user?.id) return 'Não dá para me punir.';
   if (actorMember && actorMember.id !== guild.ownerId && targetMember.roles.highest.position >= actorMember.roles.highest.position) {
     return 'Essa pessoa tem um cargo igual ou acima do seu.';

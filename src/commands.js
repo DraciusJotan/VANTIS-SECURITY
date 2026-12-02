@@ -236,7 +236,7 @@ async function securityStatus(interaction) {
 /** Onde chegam os alertas. Canal apagado ou invisível para o bot vira um aviso em vez de "# unknown". */
 function alertTarget(guild, config) {
   let where;
-  if (!config.logChannelId) where = 'DM do dono\n-# escolha um canal no Hub';
+  if (!config.logChannelId) where = 'DM do Owner do Servidor\n-# escolha um canal no Hub';
   else if (guild.channels.cache.has(config.logChannelId)) where = `<#${config.logChannelId}>`;
   else where = '`CANAL NÃO ENCONTRADO`\n-# foi apagado ou o bot não vê; escolha outro no Hub';
   const role = config.alertRoleId && guild.roles.cache.has(config.alertRoleId) ? `\n-# marca <@&${config.alertRoleId}>` : '';
@@ -254,7 +254,7 @@ async function securityDashboard(interaction) {
     return reply(interaction, ui.warn('O Hub não está ligado', 'O painel web ainda não foi configurado neste bot.')
       .addFields(ui.field('Como ligar', 'Quem hospeda o bot precisa definir `DISCORD_CLIENT_SECRET` e reiniciar o bot.')));
   }
-  const embed = ui.info('VANTIS Hub', 'Toda a configuração do VANTIS fica no Hub. Entre com a sua conta do Discord: você vê os servidores em que é dono ou administrador.')
+  const embed = ui.info('VANTIS Hub', 'Toda a configuração do VANTIS fica no Hub. Entre com a sua conta do Discord: você vê os servidores em que é Owner do Servidor ou administrador.')
     .addFields(...ui.row(
       ui.field('Módulos', 'Ligue e desligue cada proteção'),
       ui.field('Configuração', 'Limites, alertas e confiáveis'),
@@ -510,7 +510,7 @@ async function backupRestore(interaction) {
 
 async function backupDelete(interaction) {
   if (!access.isOwner(interaction.guild, interaction.user.id)) {
-    return reply(interaction, ui.error('Só o dono pode apagar backups', 'Sem backup não dá para recuperar o servidor depois de um ataque, por isso só o dono do servidor pode apagá-los.', 'Peça ao dono do servidor.'));
+    return reply(interaction, ui.error('Só o Owner do Servidor pode apagar backups', 'Sem backup não dá para recuperar o servidor depois de um ataque, por isso só o Owner do Servidor pode apagá-los.', 'Peça ao Owner do Servidor.'));
   }
   const id = interaction.options.getString('id', true).trim();
   const ok = await storage.deleteBackup(interaction.guild.id, id);

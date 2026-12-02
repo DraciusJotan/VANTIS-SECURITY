@@ -50,11 +50,11 @@ async function denyConfig(guild, partial, userId) {
   const { config } = storage.getGuildState(guild.id);
   const p = partial || {};
   if ('enabled' in p && p.enabled !== config.enabled && !(await canToggle(guild, userId))) {
-    return 'Só o dono do servidor, ou quem ele autorizou, pode ligar ou desligar a proteção.';
+    return 'Só o Owner do Servidor, ou quem ele autorizou, pode ligar ou desligar a proteção.';
   }
   // Guardar menos backups apaga os mais antigos.
   if ('maxBackups' in p && Number(p.maxBackups) < config.maxBackups && !isOwner(guild, userId)) {
-    return 'Só o dono do servidor pode diminuir a quantidade de backups guardados, porque isso apaga os mais antigos.';
+    return 'Só o Owner do Servidor pode diminuir a quantidade de backups guardados, porque isso apaga os mais antigos.';
   }
   return null;
 }
@@ -131,7 +131,7 @@ function setRoles(guild, roleIds, byId) {
   acc.confirmedIds = acc.confirmedIds.filter((uid) => hasRole(acc, guild.members.cache.get(uid)));
   storage.saveGuildState(guild.id);
   return recordOwnerAction(guild, byId, `<@${byId}> mudou os cargos que podem ligar e desligar a proteção.`,
-    [ids.length ? ids.map((id) => `<@&${id}>`).join(', ') : 'Nenhum: só o dono pode']);
+    [ids.length ? ids.map((id) => `<@&${id}>`).join(', ') : 'Nenhum: só o Owner do Servidor pode']);
 }
 
 async function confirm(guild, userId, byId) {
@@ -181,7 +181,7 @@ async function onMemberUpdate(before, after) {
     severity: 'medium',
     summary: `<@${after.id}> recebeu um cargo autorizado: ${gained.map((id) => `<@&${id}>`).join(', ')}.`,
     executorId: after.id,
-    actions: ['A pessoa ainda não pode ligar nem desligar a proteção: falta o dono confirmar'],
+    actions: ['A pessoa ainda não pode ligar nem desligar a proteção: falta o Owner do Servidor confirmar'],
   }, { dmOwner: true });
 }
 

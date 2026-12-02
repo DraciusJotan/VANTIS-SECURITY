@@ -628,7 +628,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
     // POST /api/guilds/:id/trusted  |  DELETE /api/guilds/:id/trusted/:userId
     if (rest[0] === 'trusted') {
-      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o dono do servidor pode mudar a lista de confiáveis.');
+      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o Owner do Servidor pode mudar a lista de confiáveis.');
       const userId = method === 'DELETE' ? rest[1] : String(body.userId || '').trim();
       if (!SNOWFLAKE.test(userId || '')) return fail(res, 400, 'ID de usuário inválido. Ele tem 17 a 20 dígitos.');
       if (method === 'POST') {
@@ -645,7 +645,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
     // GET|PATCH /api/guilds/:id/access  |  POST|DELETE /api/guilds/:id/access/:userId — cargos autorizados
     if (rest[0] === 'access') {
-      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o dono do servidor pode escolher quem liga e desliga a proteção.');
+      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o Owner do Servidor pode escolher quem liga e desliga a proteção.');
       try {
         if (rest.length === 1 && method === 'PATCH') await access.setRoles(guild, body.roleIds, by);
         else if (rest[1] && SNOWFLAKE.test(rest[1]) && method === 'POST') await access.confirm(guild, rest[1], by);
@@ -682,7 +682,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       const data = rest[1] && (await storage.loadBackup(guild.id, rest[1]));
       if (!data) return fail(res, 404, 'Backup não encontrado.');
       if (rest.length === 2 && method === 'DELETE') {
-        if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o dono do servidor pode apagar backups.');
+        if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o Owner do Servidor pode apagar backups.');
         await storage.deleteBackup(guild.id, data.id);
         access.recordOwnerAction(guild, by, `<@${by}> apagou o backup \`${data.id}\` (**${data.name}**).`).catch(() => {});
         return json(res, 200, { ok: true });
@@ -994,7 +994,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
             ? 'Sua assinatura ganhou **mais uma vaga de servidor**. Ela entra sozinha no próximo servidor seu sem proteção.'
             : meta.product === 'combo'
               ? 'O **Security** e o **Mod** já estão **ativos na sua conta**, cada um protegendo até **3 servidores**.'
-              : 'O plano já está **ativo na sua conta** e protege até **3 servidores** em que você é dono ou administrador.')
+              : 'O plano já está **ativo na sua conta** e protege até **3 servidores** em que você é Owner do Servidor ou administrador.')
         .addFields(
           ...ui.row(
             ui.field('Produto', `${productName}

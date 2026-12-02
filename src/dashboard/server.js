@@ -268,7 +268,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   const MUSIC_GROUPS = [
     ['Tocar', ['play', 'search', 'playlist']],
     ['Controles', ['pause', 'resume', 'skip', 'back', 'stop', 'seek', 'volume', 'nowplaying']],
-    ['Fila', ['queue', 'loop', 'shuffle', 'remove', 'move', 'clear', 'jump']],
+    ['Fila', ['queue', 'loop', 'shuffle', 'remove', 'moverfila', 'limparfila', 'jump']],
   ];
   let catalogCache = null;
   function commandCatalog() {

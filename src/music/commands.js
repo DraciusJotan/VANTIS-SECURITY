@@ -38,9 +38,9 @@ function buildMusicCommands() {
       .addChoices({ name: 'Desligado', value: 'off' }, { name: 'Faixa atual', value: 'track' }, { name: 'Fila toda', value: 'queue' })),
     cmd('shuffle', 'Embaralhar a fila'),
     cmd('remove', 'Tirar uma música da fila pela posição').addIntegerOption((o) => posOpt(o, 'posicao', 'Posição na fila')),
-    cmd('move', 'Mudar uma música de lugar na fila')
+    cmd('moverfila', 'Mudar uma música de lugar na fila')
       .addIntegerOption((o) => posOpt(o, 'de', 'Posição atual')).addIntegerOption((o) => posOpt(o, 'para', 'Nova posição')),
-    cmd('clear', 'Limpar a fila (sem parar a música atual)'),
+    cmd('limparfila', 'Limpar a fila (sem parar a música atual)'),
     cmd('jump', 'Pular direto para uma posição da fila').addIntegerOption((o) => posOpt(o, 'posicao', 'Posição na fila')),
     cmd('volume', 'Ajustar o volume (0 a 100)').addIntegerOption((o) => o.setName('nivel').setDescription('0 a 100').setRequired(true).setMinValue(0).setMaxValue(100)),
     cmd('seek', 'Ir para um ponto da música (ex.: 1:30)').addStringOption((o) => o.setName('tempo').setDescription('Ex.: 90, 1:30, 2m10s').setRequired(true)),
@@ -139,7 +139,7 @@ async function handleMusicCommand(interaction) {
     }
 
     // --- controles: mesmo canal do bot ---
-    if (['skip', 'back', 'pause', 'resume', 'stop', 'loop', 'shuffle', 'remove', 'move', 'clear', 'jump', 'volume', 'seek'].includes(name)) {
+    if (['skip', 'back', 'pause', 'resume', 'stop', 'loop', 'shuffle', 'remove', 'moverfila', 'limparfila', 'jump', 'volume', 'seek'].includes(name)) {
       const gp = requireSamePlayer(interaction); if (!gp) return;
 
       if (name === 'skip') { const n = o.getInteger('quantas') || 1; const next = await gp.skip(n); return reply(interaction, ui.titled('Música', next ? 'Música pulada' : 'Fila encerrada', next ? `Tocando agora: **${truncate(next.title, 100)}**` : 'Não havia mais nada na fila.')); }
@@ -149,9 +149,9 @@ async function handleMusicCommand(interaction) {
       if (name === 'stop') { gp.destroy('parado pelo comando'); return reply(interaction, ui.info('Parado', 'Fila limpa e saí do canal.')); }
       if (name === 'loop') { const mode = o.getString('modo', true); gp.queue.setLoop(mode); return reply(interaction, ui.info('Repetição', `Agora: **${LOOP_LABEL[mode]}**.`)); }
       if (name === 'shuffle') { const n = gp.queue.shuffle(); return n ? reply(interaction, ui.info('Embaralhado', `${n} faixa(s) em ordem nova.`)) : fail(interaction, 'Fila vazia', 'Não há o que embaralhar.'); }
-      if (name === 'clear') { const n = gp.queue.clear(); return reply(interaction, ui.info('Fila limpa', `${n} faixa(s) removida(s). A música atual continua.`)); }
+      if (name === 'limparfila') { const n = gp.queue.clear(); return reply(interaction, ui.info('Fila limpa', `${n} faixa(s) removida(s). A música atual continua.`)); }
       if (name === 'remove') { const t = gp.queue.remove(o.getInteger('posicao', true)); return t ? reply(interaction, ui.info('Removida', `Tirei **${truncate(t.title, 100)}** da fila.`)) : fail(interaction, 'Posição inválida', 'Não há faixa nessa posição.'); }
-      if (name === 'move') { const ok = gp.queue.move(o.getInteger('de', true), o.getInteger('para', true)); return ok ? reply(interaction, ui.info('Movida', 'Fila reorganizada.')) : fail(interaction, 'Posições inválidas', 'Confira os números.'); }
+      if (name === 'moverfila') { const ok = gp.queue.move(o.getInteger('de', true), o.getInteger('para', true)); return ok ? reply(interaction, ui.info('Movida', 'Fila reorganizada.')) : fail(interaction, 'Posições inválidas', 'Confira os números.'); }
       if (name === 'jump') { const t = await gp.jump(o.getInteger('posicao', true)); return t ? reply(interaction, ui.titled('Música', 'Pulando', `Tocando: **${truncate(t.title, 100)}**`)) : fail(interaction, 'Posição inválida', 'Não há faixa nessa posição.'); }
       if (name === 'volume') { const v = gp.setVolume(o.getInteger('nivel', true)); return reply(interaction, ui.info('Volume', `Agora em **${v}%**.`)); }
       if (name === 'seek') { const sec = parseTime(o.getString('tempo', true)); if (sec == null) return fail(interaction, 'Tempo inválido', 'Use algo como `90`, `1:30` ou `2m10s`.'); const cur = gp.queue.current; if (cur?.durationSec && sec > cur.durationSec) return fail(interaction, 'Além do fim', `Essa música tem ${fmtDur(cur.durationSec)}.`); await interaction.deferReply(); await gp.seek(sec); return reply(interaction, ui.info('Avançado', `Fui para **${fmtDur(sec)}**.`)); }

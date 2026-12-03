@@ -272,7 +272,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     ['Warns e casos', ['warn', 'warnings', 'delwarn', 'clearwarns', 'note', 'case', 'history', 'reason']],
     ['Mensagens e canais', ['clear', 'purge', 'slowmode', 'lock', 'unlock', 'hide', 'unhide', 'announce']],
     ['Membros', ['nick', 'role', 'voicekick', 'move']],
-    ['Informações', ['userinfo', 'serverinfo', 'avatar', 'roleinfo']],
+    ['Informações', ['userinfo', 'serverinfo', 'avatar', 'roleinfo', 'invites']],
   ];
   let catalogCache = null;
   function commandCatalog() {
@@ -301,6 +301,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   const modEvents = require('../mod/events');
   const modAi = require('../mod/ai');
   const modAppeals = require('../mod/appeals');
+  const modInvites = require('../mod/invites');
   const modStats = require('../mod/stats');
 
   const channelList = (guild) => [...guild.channels.cache.values()]
@@ -416,6 +417,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     if (!rest.length && method === 'PATCH') {
       try {
         const changed = modConfig.updateMod(state, body);
+        if (changed.includes('invEnabled') && modConfig.getMod(state).invEnabled) modInvites.load(guild);
         if (changed.length) {
           storage.saveGuildState(guild.id);
           console.log(`[mod] ${session.user.username} alterou ${changed.join(', ')} em ${guild.name}`);
@@ -432,6 +434,25 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         storage.saveGuildState(guild.id);
         console.log(`[mod] ${session.user.username} aplicou o pacote ${body.name} em ${guild.name}`);
         return json(res, 200, { ok: true, changed: changed.length, mod: modConfig.getMod(state) });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+    // /api/guilds/:id/mod/invites — ranking, prêmios e nomes dos convites
+    if (rest[0] === 'invites') {
+      const names = (v) => {
+        const ids = new Set([...v.ranking, ...v.month].map((r) => r.id).concat(v.recent.flatMap((p) => [p.id, p.by]), v.codes.map((c) => c.by)).filter(Boolean));
+        return Object.fromEntries([...ids].map((id) => [id, client.users.cache.get(id)?.username || null]).filter(([, n]) => n));
+      };
+      const send = async (extra = {}) => { const v = await modInvites.view(guild); return json(res, 200, { ...v, ...extra, names: names(v) }); };
+      const did = (what) => console.log(`[convites] ${session.user.username} ${what} em ${guild.name}`);
+      try {
+        if (!rest[1] && method === 'GET') return await send();
+        if (rest[1] === 'rewards' && method === 'PUT') { modInvites.setRewards(guild, body.rewards); did('mudou os prêmios'); const given = await modInvites.syncAll(guild); return await send({ given }); }
+        if (rest[1] === 'label' && method === 'PUT') { modInvites.setLabel(guild, body.code, body.label); return await send(); }
+        if (rest[1] === 'bonus' && method === 'POST') { await modInvites.addBonus(guild, String(body.userId || ''), body.amount); did('deu bônus'); return await send(); }
+        if (rest[1] === 'import' && method === 'POST') { const imported = await modInvites.importUses(guild); did('importou os usos'); return await send({ imported }); }
+        if (rest[1] === 'reset' && method === 'POST') { modInvites.reset(guild); did('zerou os convites'); return await send(); }
       } catch (e) {
         return fail(res, 400, e.message);
       }

@@ -9,9 +9,9 @@
   const root = document.getElementById('app');
   const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
   // VANTIS Mod: área separada, com assinatura própria
-  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['config', 'Configuração']];
-  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', messages: 'msg', replies: 'bot', config: 'sliders' };
-  const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['entrada', 'Entrada de membros']];
+  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Configuração']];
+  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', messages: 'msg', replies: 'bot', invites: 'link', config: 'sliders' };
+  const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['convites', 'Convites'], ['entrada', 'Entrada de membros']];
   const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
   const isMod = () => S.product === 'mod' && canSeeMod();
 
@@ -1089,7 +1089,7 @@
     if (card) card.style.borderLeftColor = body.color || style.color || '#8a0f1d';
     return el('div', { class: 'dmsg' }, el('div', { class: 'dmsg-who' }, el('b', {}, 'VANTIS'), el('span', {}, 'APP')), body.content ? el('div', { class: 'dmsg-text' }, lines(body.content)) : null, card, body.button ? el('span', { class: 'dmsg-btn' }, body.button) : null);
   }
-  const SAMPLE_VARS = () => ({ user: '@Ana', username: 'Ana', server: S.data.guild.name, count: S.data.guild.memberCount ?? 100, reason: 'Exemplo de motivo', duration: '30min', case: 12, rule: 'Flood', warning: 'Se repetir, o castigo é de 5min.', answer: 'Resposta da equipe', days: 7, link: 'exemplo.com', appeal: 'Pedir revisão' });
+  const SAMPLE_VARS = () => ({ user: '@Ana', username: 'Ana', server: S.data.guild.name, count: S.data.guild.memberCount ?? 100, reason: 'Exemplo de motivo', duration: '30min', case: 12, rule: 'Flood', warning: 'Se repetir, o castigo é de 5min.', answer: 'Resposta da equipe', days: 7, link: 'exemplo.com', inviter: '@Carlos', invitername: 'Carlos', invites: 10, code: 'abc123', source: 'YouTube', role: 'Divulgador', appeal: 'Pedir revisão' });
 
   /** Campos de uma mensagem + prévia ao vivo. Devolve { nodes, read }. */
   function bodyEditor(start, { vars, style, button = false }) {
@@ -1198,6 +1198,85 @@
           } }, 'Apagar'))))) : el('div', { class: 'empty mt-16' }, 'Nenhuma resposta ainda.')])];
   }
 
+  // ---------------------------------------------------------------- convites
+  function viewInvites() {
+    const box = el('div', {}, el('p', { class: 'hint' }, 'Carregando…'));
+    const gid = S.guildId;
+    let D = null;
+    S.invPeriod = S.invPeriod || 'all';
+    const call = async (method, path, body, text) => {
+      try { D = await api(method, `/api/guilds/${gid}/mod/invites${path}`, body); if (text) toast(typeof text === 'function' ? text(D) : text); paint(); return true; }
+      catch (e) { toast(e.message, 'error'); if (!D) box.replaceChildren(el('div', { class: 'empty' }, e.message)); return false; }
+    };
+    const who = (id) => (id ? `@${D.names[id] || id}` : 'desconhecido');
+    const roleName = (id) => { const r = S.data.roles.find((x) => x.id === id); return r ? `@${r.name}` : 'cargo apagado'; };
+
+    function rankCard() {
+      const list = S.invPeriod === 'all' ? D.ranking : D.month;
+      return el('section', { class: 'section' },
+        el('div', { class: 'section-head' }, el('div', {}, el('h2', {}, 'Ranking')), el('div', { class: 'chips' }, [['all', 'Desde sempre'], ['month', '30 dias']].map(([id, l]) => el('button', { class: 'chip', type: 'button', 'aria-selected': String(S.invPeriod === id), 'aria-pressed': String(S.invPeriod === id), onclick: () => { S.invPeriod = id; paint(); } }, l)))),
+        list.length ? el('ol', { class: 'staff-list inv-rank' }, list.slice(0, 25).map((r, n) => {
+          const bar = el('i', {}); requestAnimationFrame(() => { bar.style.width = `${Math.max(0, Math.round((r.total / Math.max(1, list[0].total)) * 100))}%`; });
+          return el('li', {}, el('div', { class: 'staff-top' }, el('b', {}, `${n + 1}. ${who(r.id)}`), el('span', {}, `${r.total} convite(s)`)), el('div', { class: 'staff-bar', 'aria-hidden': 'true' }, bar),
+            el('small', {}, `${r.real} no servidor · ${r.left} saíram · ${r.fake} não contaram`, r.bonus ? ` · ${r.bonus > 0 ? '+' : ''}${r.bonus} da equipe` : '', r.imported ? ` · ${r.imported} de antes do bot` : ''));
+        })) : el('div', { class: 'empty' }, 'Ninguém convidou ainda.'));
+    }
+    function rewardCard() {
+      const at = el('input', { type: 'number', min: '1', max: '100000', value: '5', 'aria-label': 'Convites' });
+      const role = el('select', { 'aria-label': 'Cargo' }, S.data.roles.map((r) => el('option', { value: r.id }, `@${r.name}`)));
+      const put = (rewards, text) => call('PUT', '/rewards', { rewards }, text);
+      return el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Prêmios'), el('p', {}, 'Quem chega ao número ganha o cargo sozinho. Cargos de staff não podem ser prêmio.')),
+        el('div', { class: 'set-body' },
+          D.rewards.length ? el('ul', { class: 'trust-list' }, D.rewards.map((r) => el('li', {}, el('div', { class: 'grow' }, el('b', {}, `${r.at} convites`), el('small', {}, roleName(r.roleId))),
+            el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Tirar o prêmio de ${r.at} convites`, onclick: () => put(D.rewards.filter((x) => x !== r), 'Prêmio retirado. Quem já tem o cargo continua com ele.') }, 'Tirar')))) : el('p', { class: 'hint' }, 'Nenhum prêmio ainda.'),
+          el('div', { class: 'inv-form' }, at, role, el('button', { class: 'btn small', type: 'button', onclick: () => put([...D.rewards, { at: Number(at.value), roleId: role.value }], (d) => (d.given ? `Prêmio criado. ${d.given} cargo(s) já entregue(s).` : 'Prêmio criado.')) }, 'Adicionar'))));
+    }
+    function codesCard() {
+      return el('section', { class: 'section' }, el('div', { class: 'section-head' }, el('div', {}, el('h2', {}, 'Convites'), el('p', {}, 'Dê um nome a cada convite para saber de onde as pessoas vêm, como YouTube ou TikTok.'))),
+        D.codes.length ? el('ul', { class: 'trust-list' }, D.codes.map((c) => {
+          const name = el('input', { type: 'text', maxlength: '40', placeholder: 'Nome da divulgação', 'aria-label': `Nome do convite ${c.code}` }); name.value = c.label;
+          name.addEventListener('change', () => call('PUT', '/label', { code: c.code, label: name.value }, 'Nome salvo.'));
+          const pct = c.joins ? ` (${Math.round((c.stayed / c.joins) * 100)}%)` : '';
+          return el('li', { class: 'inv-code' }, el('div', { class: 'grow' }, el('b', {}, c.code), el('small', {}, `${c.live ? `de ${who(c.by)}` : 'não existe mais'} · ${c.joins} entrada(s) · ${c.stayed} ficaram${pct}${c.uses != null ? ` · ${c.uses} usos no Discord` : ''}`)), name);
+        })) : el('div', { class: 'empty' }, 'Nenhum convite ainda.'));
+    }
+    function staffCard() {
+      const id = el('input', { type: 'text', placeholder: 'ID da pessoa', inputmode: 'numeric', maxlength: '20', 'aria-label': 'ID da pessoa' });
+      const n = el('input', { type: 'number', value: '1', min: '-10000', max: '10000', 'aria-label': 'Quantidade' });
+      return el('section', { class: 'set-card' }, el('div', { class: 'set-desc' }, el('h2', {}, 'Ajustes da equipe'), el('p', {}, 'Dar ou tirar convites, trazer os números antigos ou começar do zero.')),
+        el('div', { class: 'set-body' },
+          el('div', { class: 'inv-form' }, id, n, el('button', { class: 'btn small', type: 'button', onclick: () => call('POST', '/bonus', { userId: id.value.trim(), amount: Number(n.value) }, 'Convites ajustados.') }, 'Aplicar')),
+          el('p', { class: 'hint' }, 'Use um número negativo para tirar.'),
+          el('div', { class: 'row-actions' },
+            el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+              if (await confirmBox({ title: 'Trazer os usos antigos?', text: 'Soma os usos que os convites atuais já tinham antes do bot. O Discord não diz se essas pessoas ainda estão no servidor.', ok: 'Trazer', danger: false })) call('POST', '/import', {}, (d) => `${d.imported.uses} uso(s) de ${d.imported.people} pessoa(s).`);
+            } }, 'Trazer usos antigos'),
+            el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
+              if (await confirmBox({ title: 'Zerar todos os convites?', text: 'O ranking inteiro volta a zero. **Isso não pode ser desfeito.**', ok: 'Zerar tudo' })) call('POST', '/reset', {}, 'Convites zerados.');
+            } }, 'Zerar tudo'))));
+    }
+    function paint() {
+      const max = Math.max(1, ...D.days);
+      const chart = el('div', { class: 'inv-days', role: 'img', 'aria-label': `Entradas nos últimos 14 dias: ${D.days.join(', ')}` }, D.days.map((v, n) => { const b = el('i', { title: `${v} entrada(s), ${13 - n ? `há ${13 - n} dia(s)` : 'hoje'}` }); b.style.height = `${Math.max(4, Math.round((v / max) * 100))}%`; return b; }));
+      box.replaceChildren(...[
+        !D.enabled ? el('div', { class: 'signal-card attention' }, el('h2', {}, 'O rastreador está desligado'), el('p', {}, 'Ligue para saber quem convidou cada pessoa. Só conta quem entrar depois de ligar.'),
+          el('div', { class: 'signal-facts' }, el('button', { class: 'btn', type: 'button', onclick: async () => { await saveMod({ invEnabled: true }); } }, 'Ligar rastreador'))) : null,
+        !D.readable ? el('div', { class: 'signal-card alert' }, el('h2', {}, 'Não consigo ler os convites'), el('p', {}, 'Dê ao VANTIS a permissão Gerenciar servidor. Sem ela, não dá para saber quem convidou.')) : null,
+        el('div', { class: 'mini-stats' },
+          el('div', { class: 'mini-stat' }, el('span', {}, 'Entradas em 7 dias'), el('b', {}, String(D.stats.joins7))),
+          el('div', { class: 'mini-stat' }, el('span', {}, 'Ainda no servidor'), el('b', {}, String(D.stats.stayed7))),
+          el('div', { class: 'mini-stat' }, el('span', {}, 'Sem convite descoberto'), el('b', {}, String(D.stats.unknown7)))),
+        el('p', { class: 'hint mt-16' }, 'Entradas por dia, nas últimas duas semanas'), chart,
+        rankCard(), rewardCard(), codesCard(),
+        el('section', { class: 'section' }, el('div', { class: 'section-head' }, el('h2', {}, 'Últimas entradas')),
+          D.recent.length ? el('ul', { class: 'trust-list' }, D.recent.map((p) => el('li', {}, el('div', { class: 'grow' }, el('b', {}, who(p.id)), el('small', {}, p.by ? `convite de ${who(p.by)} (${p.code})` : p.code ? `convite ${p.code}` : 'não descobri o convite', ` · ${ago(p.at)}`)),
+            p.fake ? el('span', { class: 'sig attention' }, p.fake === 'new' ? 'conta nova' : 'próprio convite') : p.left ? el('span', { class: 'sig idle' }, 'saiu') : null))) : el('div', { class: 'empty' }, 'Ninguém entrou desde que o rastreador foi ligado.')),
+        staffCard()].filter(Boolean));
+    }
+    call('GET', '');
+    return [pageHead('Convites', 'Quem convidou cada pessoa, o ranking e os prêmios.', el('a', { class: 'btn ghost small', href: `#/g/${gid}/m/convites` }, 'Configurar')), box];
+  }
+
   /** "Configurar para mim": mostra o que vai fazer e só age com o clique. */
   function setupCard() {
     return customBox((D, redraw) => (D.setup.length ? el('section', { class: 'preset-card' },
@@ -1250,7 +1329,7 @@
   function renderModGuild() {
     clearTimeout(S.poll);
     const d = S.data;
-    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, messages: viewMessages, replies: viewReplies, config: viewModConfig }[S.modTab];
+    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, messages: viewMessages, replies: viewReplies, invites: viewInvites, config: viewModConfig }[S.modTab];
     mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
     if (!d.locked && S.modTab === 'config') applyDeps(modSpecs(), modValue);
     flashPending();
@@ -1501,6 +1580,7 @@
     ] },
     { area: 'Entrada e moderação', items: [
       { key: 'verifyEnabled', name: 'Verificação', desc: 'Botão "Verificar" para liberar o servidor.', icon: 'lock', go: 'entrada' },
+      { key: 'invEnabled', name: 'Convites', desc: 'Descobre quem convidou cada pessoa.', icon: 'link', go: 'convites' },
       { key: 'welcomeEnabled', name: 'Boas-vindas', desc: 'Mensagem para quem entra.', icon: 'door', go: 'entrada' },
       { key: 'leaveEnabled', name: 'Saída', desc: 'Aviso quando alguém sai.', icon: 'undo', go: 'entrada' },
       { key: 'appealsEnabled', name: 'Recursos', desc: 'Quem foi punido pode pedir revisão pelo site.', icon: 'undo', go: 'moderacao' },

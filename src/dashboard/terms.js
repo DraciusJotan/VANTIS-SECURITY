@@ -77,7 +77,7 @@ ${products}
 <p>Guardamos só o necessário para o bot funcionar:</p>
 <ul>
 <li><strong>Do servidor:</strong> as configurações, o histórico de incidentes (com o ID e o nome das pessoas envolvidas) e os backups da estrutura. Eles continuam guardados se o bot for removido, para você poder restaurar.</li>
-<li><strong>Do Mod:</strong> as punições (quem recebeu, quem aplicou, o motivo e a data) e o registro de quais filtros agiram.</li>
+<li><strong>Do Mod:</strong> as punições (quem recebeu, quem aplicou, o motivo e a data) e o registro de quais filtros agiram. Se o servidor ligar o rastreador de convites, também quem convidou cada pessoa e quando ela entrou ou saiu.</li>
 <li><strong>Da sua conta:</strong> o ID e o nome do Discord, as compras, as keys e as assinaturas. Do painel, recebemos apenas o seu nome e avatar do Discord.</li>
 </ul>
 <p><strong>Recursos e cópias.</strong> Se o servidor aceitar recursos, guardamos o pedido de revisão e a resposta da equipe. Também fazemos cópias de segurança diárias desses dados e guardamos as 14 mais recentes.</p>

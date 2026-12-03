@@ -13,6 +13,7 @@ const M = require('../messages');
 const { ts, truncate, errMsg, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
 const C = require('./cases');
+const invites = require('./invites');
 
 const EPHEMERAL = { flags: MessageFlags.Ephemeral };
 const NO_PINGS = { allowedMentions: { parse: [] } };
@@ -82,6 +83,13 @@ function buildModCommands() {
       .addStringOption((o) => o.setName('intervalo').setDescription('Ex.: 5s, 1m, 2h; 0 desliga').setRequired(true)),
     cmd('lock', 'Trancar este canal (só a staff fala)', P.ManageChannels).addStringOption(reasonOpt),
     cmd('unlock', 'Destrancar este canal', P.ManageChannels),
+    new SlashCommandBuilder().setName('invites').setDescription('Convites do servidor').setDMPermission(false)
+      .addSubcommand((sc) => sc.setName('ver').setDescription('Quantos convites alguém tem').addUserOption((o) => o.setName('membro').setDescription('Membro (vazio = você)')))
+      .addSubcommand((sc) => sc.setName('ranking').setDescription('Quem mais convidou').addStringOption((o) => o.setName('periodo').setDescription('Período').addChoices({ name: 'Desde sempre', value: '0' }, { name: 'Últimos 7 dias', value: '7' }, { name: 'Últimos 30 dias', value: '30' })))
+      .addSubcommand((sc) => sc.setName('quem').setDescription('Quem convidou este membro').addUserOption(userOpt))
+      .addSubcommand((sc) => sc.setName('lista').setDescription('Pessoas que um membro convidou').addUserOption((o) => o.setName('membro').setDescription('Membro (vazio = você)')))
+      .addSubcommand((sc) => sc.setName('bonus').setDescription('Equipe: dar ou tirar convites de um membro').addUserOption(userOpt).addIntegerOption((o) => o.setName('quantidade').setDescription('Quantos (negativo tira)').setRequired(true).setMinValue(-10000).setMaxValue(10000)))
+      .addSubcommand((sc) => sc.setName('zerar').setDescription('Equipe: zerar os convites de um membro').addUserOption(userOpt)),
   ];
 }
 const MOD_COMMANDS = new Set(buildModCommands().map((c) => c.name));
@@ -350,6 +358,42 @@ async function handleModCommand(interaction) {
       if (ms === null || ms > 6 * 36e5) return reply(interaction, ui.error('Intervalo inválido', 'Use de `1s` até `6h`, ou `0` para desligar.'));
       await interaction.channel.setRateLimitPerUser(Math.round(ms / 1000), `${BOT_NAME}: /slowmode por ${interaction.user.username}`);
       return reply(interaction, ui.success(ms ? 'Modo lento ligado' : 'Modo lento desligado', ms ? `Cada pessoa pode mandar uma mensagem a cada **${C.fmtDuration(ms)}** em <#${interaction.channelId}>.` : `<#${interaction.channelId}> voltou ao normal.`));
+    }
+
+    if (name === 'invites') {
+      const sub = o.getSubcommand();
+      const mod = getMod(state);
+      if (!mod.enabled || !mod.invEnabled) return reply(interaction, ui.error('Convites desligados', 'Um administrador pode ligar no site: **Mod → Configuração → Convites**.'));
+      const user = o.getUser('membro') || interaction.user;
+      const line = (s) => `**${s.total}** convite(s)\n-# ${s.real} no servidor · ${s.left} saíram · ${s.fake} não contaram${s.bonus ? ` · ${s.bonus > 0 ? '+' : ''}${s.bonus} da equipe` : ''}${s.imported ? ` · ${s.imported} de antes do bot` : ''}`;
+      const open = { embeds: [], allowedMentions: { parse: [] } };
+      const show = (e) => interaction.reply({ ...open, embeds: [M.restyle(guild, e)] });
+      if (['bonus', 'zerar'].includes(sub)) {
+        if (!actor.permissions.has(P.ManageGuild)) return reply(interaction, ui.error('Sem permissão', 'Só quem tem Gerenciar servidor pode fazer isso.'));
+        if (sub === 'zerar') invites.reset(guild, user.id);
+        else await invites.addBonus(guild, user.id, o.getInteger('quantidade', true));
+        if (sub === 'zerar') await invites.syncRewards(guild, user.id);
+        return reply(interaction, ui.success('Convites atualizados', `<@${user.id}>: ${line(invites.stats(guild, user.id))}`));
+      }
+      if (sub === 'ver') {
+        const s = invites.stats(guild, user.id);
+        const next = invites.data(guild).rewards.find((r) => r.at > s.total);
+        return show(ui.base('Convites').setTitle(`Convites de ${truncate(user.username, 80)}`).setThumbnail(user.displayAvatarURL({ size: 128 })).setDescription(`${line(s)}${next ? `\n\nFaltam **${next.at - s.total}** para ganhar <@&${next.roleId}>.` : ''}`));
+      }
+      if (sub === 'ranking') {
+        const days = Number(o.getString('periodo') || 0);
+        const list = invites.ranking(guild, { since: days ? Date.now() - days * 864e5 : 0 }).filter((r) => r.total > 0);
+        const mine = list.findIndex((r) => r.id === interaction.user.id);
+        return show(ui.base('Convites').setTitle(`Ranking de convites${days ? ` · ${days} dias` : ''}`)
+          .setDescription(list.length ? `${list.slice(0, 10).map((r, n) => `**${n + 1}.** <@${r.id}>: **${r.total}**`).join('\n')}${mine >= 10 ? `\n\nVocê está em **${mine + 1}º**, com **${list[mine].total}**.` : ''}` : 'Ninguém convidou ainda.'));
+      }
+      const people = invites.data(guild).people;
+      if (sub === 'quem') {
+        const p = people[user.id];
+        return show(ui.base('Convites').setTitle(`Quem convidou ${truncate(user.username, 80)}`).setDescription(p?.by ? `<@${p.by}>, com o convite \`${p.code}\`, ${ts(p.at, 'R')}.` : 'Não sei quem convidou. A pessoa pode ter entrado antes do rastreador ou pelo link do servidor.'));
+      }
+      const list = Object.entries(people).filter(([, p]) => p.by === user.id).sort((a, b) => b[1].at - a[1].at);
+      return show(ui.base('Convites').setTitle(`Convidados de ${truncate(user.username, 80)}`).setDescription(list.length ? `${list.slice(0, 20).map(([id, p]) => `<@${id}> ${ts(p.at, 'R')}${p.fake ? ' · não contou' : p.left ? ' · saiu' : ''}`).join('\n')}${list.length > 20 ? `\n-# e mais ${list.length - 20}` : ''}` : 'Ninguém ainda.'));
     }
 
     if (name === 'lock' || name === 'unlock') {

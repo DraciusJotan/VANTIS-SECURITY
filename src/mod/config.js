@@ -83,6 +83,14 @@ const MOD_DEFAULTS = {
   verifyRoleId: null,
   minAccountAgeDays: 0,
   autoRoleIds: [],
+  // Convites
+  invEnabled: false,
+  invMinAgeDays: 7,
+  invChannelId: null,
+  invJoinMsg: false,
+  invLeaveMsg: false,
+  invRemoveRoles: false,
+
   welcomeEnabled: false,
   welcomeChannelId: null,
   welcomeMessage: 'Bem-vindo(a), {user}! Você é o membro número {count} de **{server}**.',
@@ -203,6 +211,19 @@ const MOD_SPEC = {
       { key: 'logMembers', type: 'bool', label: 'Entradas, saídas e banimentos', help: 'Inclui a idade da conta de quem entra.', dependsOn: on('logChannelId') },
       { key: 'logRoles', type: 'bool', label: 'Cargos e apelidos', help: 'Cargos dados ou tirados e trocas de apelido.', dependsOn: on('logChannelId') },
       { key: 'logVoice', type: 'bool', label: 'Canais de voz', help: 'Quem entrou, saiu ou trocou de canal de voz.', dependsOn: on('logChannelId') },
+    ],
+  },
+  convites: {
+    title: 'Convites',
+    description: 'Descobre quem convidou cada pessoa e conta os convites de cada um.',
+    guide: 'Ligue o rastreador e pronto. O ranking e os prêmios ficam na aba Convites. O VANTIS precisa da permissão Gerenciar servidor.',
+    options: [
+      { key: 'invEnabled', type: 'bool', label: 'Rastrear convites', help: 'Guarda quem convidou cada pessoa que entrar a partir de agora.' },
+      { key: 'invMinAgeDays', type: 'int', min: 0, max: 365, label: 'Idade mínima da conta (dias)', help: 'Contas mais novas não contam como convite, para ninguém ganhar com conta falsa. Use 0 para contar todas.', dependsOn: on('invEnabled') },
+      { key: 'invChannelId', type: 'channel', label: 'Canal dos convites', help: 'Onde saem os avisos de convite e de prêmio.', dependsOn: on('invEnabled') },
+      { key: 'invJoinMsg', type: 'bool', label: 'Avisar quem convidou', help: 'Uma mensagem a cada entrada. O texto muda na aba Mensagens.', dependsOn: on('invChannelId') },
+      { key: 'invLeaveMsg', type: 'bool', label: 'Avisar quando sair', help: 'Mostra de quem era o convite.', dependsOn: on('invChannelId') },
+      { key: 'invRemoveRoles', type: 'bool', label: 'Tirar o prêmio de quem perder convites', help: 'Se os convidados saírem e o número cair, o cargo sai junto.', dependsOn: on('invEnabled') },
     ],
   },
   entrada: {

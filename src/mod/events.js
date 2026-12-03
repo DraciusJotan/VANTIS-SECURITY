@@ -12,6 +12,8 @@ const M = require('../messages');
 const { ts, truncate, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
 
+const invites = require('./invites');
+
 const VERIFY_ID = 'vantis_verify';
 
 function modOf(guild) {
@@ -68,7 +70,8 @@ async function onMessageBulkDelete(messages, channel) {
 }
 
 // ------------------------------------------------------------------ membros
-async function onMemberAdd(member) {
+/** `info`: promessa com quem convidou (só se espera por ela na hora das boas-vindas). */
+async function onMemberAdd(member, info = null) {
   const guild = member.guild;
   const mod = modOf(guild);
   if (!mod || member.user.bot) return;
@@ -93,7 +96,7 @@ async function onMemberAdd(member) {
   }
   if (mod.welcomeEnabled && mod.welcomeChannelId) {
     const ch = await guild.channels.fetch(mod.welcomeChannelId).catch(() => null);
-    const out = M.build(guild, 'welcome', M.varsOf(guild, member), { content: fill(mod.welcomeMessage, member, guild) });
+    const out = M.build(guild, 'welcome', M.varsOf(guild, member, invites.vars(guild, await info)), { content: fill(mod.welcomeMessage, member, guild) });
     if (out && ch?.isTextBased()) await ch.send({ ...out, allowedMentions: { users: [member.id] } }).catch(() => {});
   }
   const dm = M.build(guild, 'welcomeDm', M.varsOf(guild, member));

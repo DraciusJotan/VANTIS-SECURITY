@@ -1472,3 +1472,12 @@ g:hover > .rev-slot { fill: rgba(255,255,255,.05); }
 .dmsg-btn { display: inline-block; margin-top: 8px; padding: 6px 14px; border-radius: 5px; background: #248046; color: #fff; font-size: 13px; }
 @media (max-width: 800px) { .msg-edit { grid-template-columns: 1fr; } .msg-side { position: static; } }
 dialog.wide:has(.msg-edit) { max-width: 940px; }
+
+/* ---------- convites ---------- */
+.inv-days { display: flex; align-items: flex-end; gap: 5px; height: 90px; margin: 8px 0 24px; }
+.inv-days i { flex: 1; border-radius: 4px 4px 0 0; background: rgba(226,59,72,.6); }
+.inv-rank { padding: 0; list-style: none; }
+.inv-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.inv-form input, .inv-form select { flex: 1 1 130px; width: auto; min-width: 0; }
+.inv-code { flex-wrap: wrap; }
+.inv-code input { flex: 0 1 220px; width: auto; min-width: 0; }

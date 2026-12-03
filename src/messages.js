@@ -8,13 +8,17 @@ const { EmbedBuilder } = require('discord.js');
 const storage = require('./storage');
 const { truncate } = require('./util');
 
+const INV = { inviter: 'quem convidou', invitername: 'nome de quem convidou', invites: 'convites de quem convidou', code: 'código do convite', source: 'nome da divulgação' };
 const COMMON = { user: 'marca a pessoa', username: 'nome da pessoa', server: 'nome do servidor', count: 'número de membros' };
 const PUNISH = { ...COMMON, reason: 'motivo', duration: 'duração', case: 'número do caso', appeal: 'link para pedir revisão' };
 const dm = (label, text) => ({ product: 'mod', label, where: 'DM', vars: PUNISH, needs: 'Ligue o aviso por DM em Configuração → Moderação.', def: { description: text } });
 
 const CATALOG = {
   // Mod
-  welcome: { product: 'mod', label: 'Boas-vindas', where: 'Canal de boas-vindas', vars: COMMON, needs: 'Ligue as boas-vindas em Configuração → Entrada.', def: { content: 'Bem-vindo(a), {user}! Você é o membro número {count} de **{server}**.' } },
+  welcome: { product: 'mod', label: 'Boas-vindas', where: 'Canal de boas-vindas', vars: { ...COMMON, ...INV }, needs: 'Ligue as boas-vindas em Configuração → Entrada.', def: { content: 'Bem-vindo(a), {user}! Você é o membro número {count} de **{server}**.' } },
+  inviteJoin: { product: 'mod', label: 'Entrada com convite', where: 'Canal dos convites', vars: { ...COMMON, ...INV }, needs: 'Ligue em Configuração → Convites.', def: { content: '{user} entrou. Convite de **{invitername}**, que agora tem **{invites}** convite(s).' } },
+  inviteLeave: { product: 'mod', label: 'Saída com convite', where: 'Canal dos convites', vars: { ...COMMON, ...INV }, needs: 'Ligue em Configuração → Convites.', def: { content: '**{username}** saiu. Tinha sido convite de **{invitername}**, que agora tem **{invites}** convite(s).' } },
+  inviteReward: { product: 'mod', label: 'Prêmio por convites', where: 'Canal dos convites', vars: { ...COMMON, invites: 'convites da pessoa', role: 'cargo ganho' }, needs: 'Escolha o canal em Configuração → Convites.', def: { content: '{user} chegou a **{invites}** convites e ganhou {role}!' } },
   welcomeDm: { product: 'mod', label: 'Boas-vindas por DM', where: 'DM', vars: COMMON, optIn: true, def: { title: 'Bem-vindo(a) a {server}!', description: 'Oi, {username}! Leia as regras e aproveite.' } },
   leave: { product: 'mod', label: 'Saída', where: 'Canal de saída', vars: COMMON, needs: 'Ligue a saída em Configuração → Entrada.', def: { content: '**{username}** saiu do servidor.' } },
   verifyPanel: { product: 'mod', label: 'Painel de verificação', where: 'Canal de verificação', vars: { server: COMMON.server, count: COMMON.count }, fixed: true, button: 'Verificar', def: { title: 'Bem-vindo(a) a {server}', description: 'Clique em **Verificar** para liberar o acesso ao servidor.' } },
@@ -152,7 +156,7 @@ function view(guild, products) {
   };
 }
 
-const SAMPLE = { reason: 'Exemplo de motivo', duration: '30min', case: 12, rule: 'Flood', warning: 'Se repetir, o castigo é de 5 min.', answer: 'Resposta de exemplo da equipe', days: 7, link: 'exemplo.com', appeal: '[Pedir revisão](https://discord.com)' };
+const SAMPLE = { reason: 'Exemplo de motivo', duration: '30min', case: 12, rule: 'Flood', warning: 'Se repetir, o castigo é de 5 min.', answer: 'Resposta de exemplo da equipe', days: 7, link: 'exemplo.com', inviter: '@Carlos', invitername: 'Carlos', invites: 10, code: 'abc123', source: 'YouTube', role: 'Divulgador', appeal: '[Pedir revisão](https://discord.com)' };
 const sample = (guild, user, raw) => payload(guild, cleanBody(raw), varsOf(guild, user, SAMPLE));
 
 module.exports = { restyle, CATALOG, cleanBody, set, reset, setStyle, style, fill, varsOf, payload, build, buttonOf, view, sample };

@@ -36,6 +36,7 @@ const client = new Client({
     GatewayIntentBits.GuildModeration, // registro de auditoria em tempo real
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent, // privilegiado: detectar mensagens repetidas
+    GatewayIntentBits.GuildInvites, // VANTIS Mod: rastreador de convites
     GatewayIntentBits.GuildVoiceStates, // VANTIS Mod: logs de canais de voz
   ],
   partials: [Partials.GuildMember, Partials.Message, Partials.Channel],
@@ -45,6 +46,7 @@ const client = new Client({
 const modCommands = require('./mod/commands');
 const automod = require('./mod/automod');
 const replies = require('./mod/replies');
+const invites = require('./mod/invites');
 const modEvents = require('./mod/events');
 const modCases = require('./mod/cases');
 
@@ -220,6 +222,7 @@ client.once(Events.ClientReady, async (c) => {
   } catch (e) {
     console.warn('[assinatura] Não consegui procurar o dono nos servidores:', e.message);
   }
+  invites.loadAll(c).catch((e) => console.error('[convites]', e));
   for (const guild of c.guilds.cache.values()) {
     await registerCommands(guild);
     storage.getGuildState(guild.id);
@@ -343,8 +346,11 @@ client.on(Events.MessageUpdate, safe('log: mensagem editada', modEvents.onMessag
 client.on(Events.MessageUpdate, safe('automod: edição', automod.onEdit));
 client.on(Events.MessageUpdate, safe('links: edição', antiraid.onMessageEdit));
 client.on(Events.MessageBulkDelete, safe('log: apagadas em massa', modEvents.onMessageBulkDelete));
-client.on(Events.GuildMemberAdd, safe('mod: entrada', modEvents.onMemberAdd));
+client.on(Events.GuildMemberAdd, safe('mod: entrada', (member) => modEvents.onMemberAdd(member, invites.onJoin(member).catch((e) => { console.error('[convites]', e); return null; }))));
 client.on(Events.GuildMemberRemove, safe('mod: saída', modEvents.onMemberRemove));
+client.on(Events.GuildMemberRemove, safe('convites: saída', invites.onLeave));
+client.on(Events.InviteCreate, safe('convite criado', invites.onInviteCreate));
+client.on(Events.InviteDelete, safe('convite apagado', invites.onInviteDelete));
 client.on(Events.GuildBanAdd, safe('log: ban', (ban) => modEvents.onBan(ban, true)));
 client.on(Events.GuildBanRemove, safe('log: unban', (ban) => modEvents.onBan(ban, false)));
 client.on(Events.GuildMemberUpdate, safe('log: membro', modEvents.onMemberUpdate));

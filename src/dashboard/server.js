@@ -323,8 +323,10 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const out = [];
     for (const c of require('../commands').buildCommands().map((x) => x.toJSON())) out.push(...view(c, 'security', c.name === 'backup' ? 'Backups' : 'Proteção'));
     const mod = require('../mod/commands').buildModCommands().map((x) => x.toJSON());
+    const extra = feat.all().filter((d) => d.commands).flatMap((d) => d.commands().map((c) => [d, c.toJSON()]));
     for (const [group, names] of COMMAND_GROUPS) for (const n of names) { const c = mod.find((x) => x.name === n); if (c) out.push(...view(c, 'mod', group)); }
     for (const c of mod) if (!COMMAND_GROUPS.some(([, ns]) => ns.includes(c.name))) out.push(...view(c, 'mod', 'Outros'));
+    for (const [d, c] of extra) out.push(...view(c, 'mod', d.name));
     catalogCache = out;
     return out;
   }
@@ -338,6 +340,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   const modInvites = require('../mod/invites');
   const modRules = require('../mod/rules');
   const modHistory = require('../mod/history');
+  const feat = require('../mod/feat');
+  const { canManage } = require('../mod/feat/staff');
   // o Hub mostra as etapas de warns já juntas, venham da lista nova ou das opções antigas
   const modView = (mod) => ({ ...mod, warnSteps: modConfig.stepsOf(mod) });
   const modSpecView = Object.fromEntries(Object.entries(modConfig.MOD_SPEC).map(([id, g]) => [id, { ...g, options: g.options.filter((o) => !o.hidden) }]));
@@ -348,6 +352,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     .filter((c) => c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement)
     .sort((a, b) => a.rawPosition - b.rawPosition)
     .map((c) => ({ id: c.id, name: c.name, parent: c.parent?.name || null }));
+  /** Canais de voz e categorias, para as funções que precisam. */
+  const otherChannels = (guild) => [...guild.channels.cache.values()].filter((c) => [ChannelType.GuildVoice, ChannelType.GuildStageVoice, ChannelType.GuildCategory].includes(c.type)).sort((a, b) => a.rawPosition - b.rawPosition).map((c) => ({ id: c.id, name: c.name, kind: c.type === ChannelType.GuildCategory ? 'category' : 'voice' }));
   const roleList = (guild) => [...guild.roles.cache.values()]
     .filter((r) => r.id !== guild.id && !r.managed)
     .sort((a, b) => b.position - a.position)
@@ -362,9 +368,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   });
 
   /** Mensagens, aparência, respostas automáticas e configuração com um clique. */
-  async function customApi(req, res, guild, rest, method, body, session) {
+  async function customApi(req, res, guild, rest, method, body, session, modOnly = false) {
     const modOn = licensing.isActive(guild, 'mod');
-    const products = [modOn && 'mod', licensing.isActive(guild) && 'security'].filter(Boolean);
+    const products = [modOn && 'mod', !modOnly && licensing.isActive(guild) && 'security'].filter(Boolean);
     if (!products.length) return fail(res, 402, 'Este servidor não tem assinatura ativa.');
     const state = storage.getGuildState(guild.id);
     const ok = (what, extra = {}) => { console.log(`[personalizar] ${session.user.username}: ${what} em ${guild.name}`); return json(res, 200, { ok: true, ...extra }); };
@@ -424,6 +430,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         aiAvailable: modAi.available(),
         channels: channelList(guild),
         roles: roleList(guild),
+        features: feat.view(guild).features.map(({ id, group, name, desc, icon, on, always, commands, items }) => ({ id, group, name, desc, icon, on, always, commands, n: items.length })),
+        featureGroups: feat.view(guild).groups,
         stats: {
           cases24h: all.filter((c) => c.at >= day).length,
           warnsActive: all.filter((c) => c.type === 'warn' && c.active).length,
@@ -525,6 +533,37 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         return fail(res, 400, e.message);
       }
     }
+    // /api/guilds/:id/mod/features — as funções: opções, itens e o que cada uma mostra
+    if (rest[0] === 'features') {
+      const [, id, part, itemId, action] = rest;
+      const u = session.user;
+      const all = async (extra = {}) => json(res, 200, { ...feat.view(guild), channels: channelList(guild), others: otherChannels(guild), roles: roleList(guild), style: messages.style(guild), ...extra });
+      const what = (t) => console.log(`[funções] ${u.username} ${t} ${id} em ${guild.name}`);
+      try {
+        if (!id && method === 'GET') return await all();
+        const def = feat.get(id);
+        if (!def) return fail(res, 404, 'Função não encontrada.');
+        if (def.adminOnly && method !== 'GET' && !(await isAdmin(guild, u.id))) return fail(res, 403, 'Só administradores mudam esta função.');
+        if (part === 'panel' && method === 'GET') {
+          const out = await feat.panel(guild, id, Object.fromEntries(new URL(req.url, baseUrl).searchParams));
+          const ids = [...new Set(JSON.stringify(out).match(/"\d{17,20}"/g) || [])].map((x) => x.slice(1, -1));
+          return json(res, 200, { ...out, names: Object.fromEntries(ids.map((x) => [x, client.users.cache.get(x)?.username]).filter(([, n]) => n)) });
+        }
+        if (part === 'on' && method === 'PUT') { await feat.setOn(guild, id, body.on === true, u); what(body.on ? 'ligou' : 'desligou'); return await all(); }
+        if (part === 'cfg' && method === 'PUT') { await feat.setCfg(guild, id, body, u); what('mudou'); return await all(); }
+        if (part === 'action' && method === 'POST') { const r = await feat.featAction(guild, id, itemId, u, body); what(`usou ${itemId} em`); return await all({ message: r?.message }); }
+        if (part === 'items') {
+          if (!itemId && method === 'POST') { const it = await feat.saveItem(guild, id, null, body, u); what('criou um item em'); return await all({ created: it.id }); }
+          if (itemId && !action && method === 'PUT') { await feat.saveItem(guild, id, itemId, body, u); what('mudou um item de'); return await all(); }
+          if (itemId && !action && method === 'DELETE') { await feat.removeItem(guild, id, itemId, u); what('apagou um item de'); return await all(); }
+          if (itemId && action === 'on' && method === 'PUT') { await feat.toggleItem(guild, id, itemId, body.on === true, u); return await all(); }
+          if (itemId && action && method === 'POST') { const r = await feat.itemAction(guild, id, itemId, action, u, body); what(`usou ${action} em`); return await all({ message: r?.message }); }
+        }
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+      return fail(res, 404, 'Rota não encontrada');
+    }
     // POST /api/guilds/:id/mod/verify-panel — publica a mensagem com o botão "Verificar"
     if (rest[0] === 'verify-panel' && method === 'POST') {
       try {
@@ -615,6 +654,8 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
               alerts.push({ guildId: g.id, guildName: g.name, at: i.at, severity: i.severity, label: INCIDENT_INFO[i.type]?.label || i.type });
             }
           }
+        } else if (feat.active(g, 'acesso') && canManage(g, await g.members.fetch(session.user.id).catch(() => null))) {
+          guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: false, license: licensing.status(g), modLicense: licensing.status(g, 'mod'), modOnly: true });
         } else if (await access.canToggle(g, session.user.id)) {
           // Autorizado pelo dono, sem ser admin: só vê a tela de ligar/desligar a proteção.
           guilds.push({ id: g.id, name: g.name, iconUrl: g.iconURL({ size: 128 }), memberCount: g.memberCount, lockdown: lockdown.isActive(g.id), license: licensing.status(g), modLicense: licensing.status(g, 'mod'), limited: true });
@@ -712,6 +753,12 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const guild = client.guilds.cache.get(parts[2]);
     if (!guild) return fail(res, 404, 'O bot não está nesse servidor');
     if (!(await isAdmin(guild, session.user.id))) {
+      // cargo com acesso ao Mod: só a área do Mod e as mensagens. Importar e apagar em massa continua com administradores.
+      const area = parts[3]; const member = ['mod', 'custom'].includes(area) ? await guild.members.fetch(session.user.id).catch(() => null) : null;
+      if (member && canManage(guild, member) && !(parts[4] === 'history' && parts[5] === 'import') && !(parts[4] === 'history' && parts[6] === 'undo') && parts[4] !== 'setup') {
+        const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req, 512_000);
+        return area === 'custom' ? customApi(req, res, guild, parts.slice(4), req.method, body, session, true) : modApi(req, res, guild, parts.slice(4), req.method, body, session);
+      }
       if (await access.canToggle(guild, session.user.id)) return limitedApi(req, res, guild, parts.slice(3), session);
       return fail(res, 403, 'Você precisa ser administrador desse servidor');
     }

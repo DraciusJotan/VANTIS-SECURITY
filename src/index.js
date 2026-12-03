@@ -38,8 +38,9 @@ const client = new Client({
     GatewayIntentBits.MessageContent, // privilegiado: detectar mensagens repetidas
     GatewayIntentBits.GuildInvites, // VANTIS Mod: rastreador de convites
     GatewayIntentBits.GuildVoiceStates, // VANTIS Mod: logs de canais de voz
+    GatewayIntentBits.GuildMessageReactions, // VANTIS Mod: cargos por reação e mural
   ],
-  partials: [Partials.GuildMember, Partials.Message, Partials.Channel],
+  partials: [Partials.GuildMember, Partials.Message, Partials.Channel, Partials.Reaction, Partials.User],
 });
 
 // VANTIS Mod (moderação: assinatura separada do Security)
@@ -49,12 +50,20 @@ const replies = require('./mod/replies');
 const invites = require('./mod/invites');
 const modEvents = require('./mod/events');
 const modCases = require('./mod/cases');
+const feat = require('./mod/feat');
 
 const securityCommandData = buildCommands().map((c) => c.toJSON());
 const modCommandData = modCommands.buildModCommands().map((c) => c.toJSON());
 const registeredWithMod = new Map(); // guildId -> se os comandos do Mod estão registrados
 
 /** Os comandos do Mod aparecem depois do lançamento, ou antes disso só onde o Mod já está ativo (ex.: dono). */
+/** Várias mudanças seguidas no site viram um registro só. */
+const commandTimers = new Map();
+feat.setOnCommands((guild) => {
+  clearTimeout(commandTimers.get(guild.id));
+  commandTimers.set(guild.id, setTimeout(() => { commandTimers.delete(guild.id); if (client.isReady() && wantsModCommands(guild)) registerCommands(guild); }, 4000));
+});
+
 const wantsModCommands = (guild) => Boolean(licensing.settings().modLaunched || licensing.isActive(guild, 'mod'));
 
 /** Registra os comandos por servidor: aparecem na hora (os globais podem levar até 1h). */
@@ -62,7 +71,9 @@ async function registerCommands(guild) {
   const withMod = wantsModCommands(guild);
   try {
     const extra = withMod && pings.allowed(guild) ? pings.buildCommands() : []; // só no servidor Normalize
-    await guild.commands.set(withMod ? [...securityCommandData, ...modCommandData, ...extra] : securityCommandData);
+    // comandos das funções ligadas, menos os que a equipe desligou (o Discord aceita até 100)
+    const own = withMod ? [...modCommandData, ...feat.commandsFor(guild).map((c) => c.toJSON())].filter((c) => !feat.commandOff(guild, c.name)) : [];
+    await guild.commands.set([...securityCommandData, ...own, ...extra].slice(0, 100));
     registeredWithMod.set(guild.id, withMod);
   } catch (e) {
     console.error(`[comandos] Falha ao registrar em ${guild.name}: ${e.message}`);
@@ -238,6 +249,7 @@ client.once(Events.ClientReady, async (c) => {
   setTimeout(refundCheck, 2 * 60_000).unref();
   setInterval(refundCheck, 60 * 60_000).unref();
   setInterval(() => tick().catch((e) => console.error('[tick]', e)), 60_000);
+  setInterval(() => { for (const guild of client.guilds.cache.values()) feat.tick(guild).catch((e) => console.error('[funções]', e)); }, 20_000);
   tick().catch((e) => console.error('[tick]', e));
 });
 
@@ -312,7 +324,8 @@ function startDashboardIfConfigured() {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
-    if (interaction.isAutocomplete()) return await handleAutocomplete(interaction);
+    if (interaction.isAutocomplete()) return (await modCommands.autocomplete(interaction)) || (await handleAutocomplete(interaction));
+    if ((interaction.isMessageComponent() || interaction.isModalSubmit()) && (await feat.component(interaction))) return;
     if (interaction.isButton() && ((await antiraid.onButton(interaction)) || (await modEvents.onButton(interaction)) || (await automod.onButton(interaction)) || (await pings.onButton(interaction)))) return;
     if (interaction.isChatInputCommand() && interaction.inGuild() && pings.COMMANDS.has(interaction.commandName)) return await pings.handle(interaction);
     if (interaction.isChatInputCommand() && interaction.inGuild() && modCommands.MOD_COMMANDS.has(interaction.commandName)) {
@@ -340,13 +353,30 @@ const safe = (name, fn) => async (...args) => {
 client.on(Events.GuildMemberAdd, safe('entrada', antiraid.onMemberAdd));
 // VANTIS Mod
 // a resposta automática só vem se o automod não tiver apagado a mensagem
-client.on(Events.MessageCreate, safe('automod', async (message) => { if (!(await automod.onMessage(message))) await replies.onMessage(message); }));
+client.on(Events.MessageCreate, safe('automod', async (message) => { const { guild } = message;
+  if (await automod.onMessage(message)) return;
+  if (!guild || message.system) return;
+  await feat.emit('anyMessage', guild, message);
+  if (message.author?.bot || message.webhookId || !message.member) return;
+  if (await feat.emit('message', guild, message)) return;
+  await replies.onMessage(message);
+}));
 client.on(Events.MessageDelete, safe('log: mensagem apagada', modEvents.onMessageDelete));
 client.on(Events.MessageUpdate, safe('log: mensagem editada', modEvents.onMessageUpdate));
 client.on(Events.MessageUpdate, safe('automod: edição', automod.onEdit));
 client.on(Events.MessageUpdate, safe('links: edição', antiraid.onMessageEdit));
 client.on(Events.MessageBulkDelete, safe('log: apagadas em massa', modEvents.onMessageBulkDelete));
-client.on(Events.GuildMemberAdd, safe('mod: entrada', (member) => modEvents.onMemberAdd(member, invites.onJoin(member).catch((e) => { console.error('[convites]', e); return null; }))));
+client.on(Events.GuildMemberAdd, safe('mod: entrada', async (member) => {
+  const info = invites.onJoin(member).catch((e) => { console.error('[convites]', e); return null; });
+  if (await feat.emit('memberAdd', member.guild, member)) return; // barrado na entrada: sem boas-vindas
+  await modEvents.onMemberAdd(member, info);
+}));
+for (const [event, name, guildOf] of [
+  [Events.MessageDelete, 'messageDelete', (m) => m.guild], [Events.MessageUpdate, 'messageUpdate', (_o, m) => m.guild], [Events.MessageBulkDelete, 'messageBulk', (_m, c) => c.guild],
+  [Events.GuildMemberRemove, 'memberRemove', (m) => m.guild], [Events.GuildMemberUpdate, 'memberUpdate', (_o, m) => m.guild], [Events.VoiceStateUpdate, 'voice', (_o, v) => v.guild],
+  [Events.MessageReactionAdd, 'reactionAdd', (r) => r.message.guild], [Events.MessageReactionRemove, 'reactionRemove', (r) => r.message.guild], [Events.ChannelDelete, 'channelDelete', (c) => c.guild],
+]) client.on(event, safe(`funções: ${name}`, (...args) => feat.emit(name, guildOf(...args), ...args)));
+client.on(Events.GuildAuditLogEntryCreate, safe('funções: auditoria', (entry, guild) => feat.emit('audit', guild, entry)));
 client.on(Events.GuildMemberRemove, safe('mod: saída', modEvents.onMemberRemove));
 client.on(Events.GuildMemberRemove, safe('convites: saída', invites.onLeave));
 client.on(Events.InviteCreate, safe('convite criado', invites.onInviteCreate));

@@ -40,7 +40,7 @@ const CATALOG = {
   inviteDm: { product: 'security', label: 'Convite apagado', where: 'DM', vars: { ...COMMON, link: 'convite apagado' }, def: { title: 'Sua mensagem foi apagada: convite', description: '**{server}** não permite convites para outros servidores.' } },
 };
 
-const LIMITS = { content: 1800, title: 250, description: 3500, footer: 300, image: 500, thumbnail: 500, button: 80 };
+const LIMITS = { content: 1800, title: 250, description: 3500, footer: 300, image: 500, thumbnail: 500, button: 80, author: 200, url: 500 };
 const isUrl = (u) => { try { return /^https:$/.test(new URL(u).protocol); } catch { return false; } };
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, max);
 const isColor = (c) => /^#[0-9a-f]{6}$/i.test(String(c || ''));
@@ -51,7 +51,10 @@ function cleanBody(raw) {
   for (const [k, max] of Object.entries(LIMITS)) { const v = clean(raw?.[k], max); if (v.trim()) out[k] = v; }
   for (const k of ['image', 'thumbnail']) if (out[k] && !/^\{(?:avatar|icon)\}$/.test(out[k].trim()) && !isUrl(out[k].trim())) throw new Error('As imagens precisam ser links que começam com https://');
   if (raw?.color) { if (!isColor(raw.color)) throw new Error('Cor inválida.'); out.color = raw.color.toLowerCase(); }
-  if (!out.content && !out.title && !out.description && !out.image) throw new Error('Escreva um texto, um título ou uma descrição.');
+  if (out.url && !isUrl(out.url.trim())) throw new Error('O link do título precisa começar com https://');
+  const fields = (Array.isArray(raw?.fields) ? raw.fields : []).slice(0, 15).map((x) => ({ name: clean(x?.name, 200).trim(), value: clean(x?.value, 1000).trim(), inline: Boolean(x?.inline) })).filter((x) => x.name && x.value);
+  if (fields.length) out.fields = fields;
+  if (!out.content && !out.title && !out.description && !out.image && !out.fields) throw new Error('Escreva um texto, um título ou uma descrição.');
   return out;
 }
 
@@ -101,17 +104,20 @@ function payload(guild, body, vars) {
   const put = (t, max) => truncate(fill(t, vars).replace(/\n{3,}/g, '\n\n').trim(), max);
   const out = { allowedMentions: { parse: [] } };
   if (body.content) out.content = put(body.content, 1990) || undefined;
-  if (body.title || body.description || body.image) {
+  if (body.title || body.description || body.image || body.fields) {
     const e = new EmbedBuilder().setColor(body.color || st.color || '#8a0f1d');
     const title = put(body.title, 256); const desc = put(body.description, 4000); const foot = put(body.footer || st.footer, 500);
     const pic = (k) => { const u = put(body[k], 500); return isUrl(u) ? u : null; };
     if (title) e.setTitle(title);
     if (desc) e.setDescription(desc);
-    if (st.name) e.setAuthor({ name: st.name });
+    if (body.author || st.name) e.setAuthor({ name: put(body.author || st.name, 250) });
+    if (title && body.url) { const u = put(body.url, 500); if (isUrl(u)) e.setURL(u); }
+    let room = 5400 - desc.length - title.length - foot.length; // o Discord aceita 6000 letras por quadro
+    for (const x of body.fields || []) { const name = put(x.name, 250); const value = put(x.value, 1000); room -= name.length + value.length; if (room > 0 && name && value) e.addFields({ name, value, inline: x.inline }); }
     if (foot) e.setFooter({ text: foot });
     if (pic('image')) e.setImage(pic('image'));
     if (pic('thumbnail')) e.setThumbnail(pic('thumbnail'));
-    if (title || desc || pic('image')) out.embeds = [e];
+    if (title || desc || pic('image') || e.data.fields?.length) out.embeds = [e];
   }
   if (!out.content && !out.embeds) out.content = '​';
   return out;

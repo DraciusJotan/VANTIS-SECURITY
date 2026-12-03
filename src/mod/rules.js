@@ -33,6 +33,14 @@ const CONDITIONS = {
   zalgo: { label: 'Tem texto corrompido', fields: [num('min', 'A partir de (marcas)', 3, 200, 10)] },
   flood: { label: 'Manda mensagens rápido demais', fields: [num('count', 'Mensagens', 2, 50, 6), num('sec', 'Em', 1, 600, 6, 'sec')] },
   repeat: { label: 'Repete a mesma mensagem', fields: [num('count', 'Vezes', 2, 50, 3), num('sec', 'Em', 1, 3600, 60, 'sec')] },
+  duplicate: { label: 'Repete o mesmo trecho dentro da mensagem', fields: [num('count', 'Vezes', 3, 100, 6)] },
+  spoiler: { label: 'Tem spoilers demais', fields: [num('min', 'A partir de', 1, 50, 5)] },
+  masked: { label: 'Tem link escondido atrás de um texto', fields: [] },
+  stickers: { label: 'Tem figurinha', fields: [] },
+  imageFlood: { label: 'Manda imagens rápido demais', fields: [num('count', 'Imagens', 2, 50, 5), num('sec', 'Em', 1, 600, 15, 'sec')] },
+  linkFlood: { label: 'Manda links rápido demais (em qualquer canal)', fields: [num('count', 'Mensagens com link', 2, 50, 3), num('sec', 'Em', 1, 3600, 30, 'sec')] },
+  mentionFlood: { label: 'Marca gente rápido demais', fields: [num('count', 'Marcações', 2, 100, 5), num('sec', 'Em', 1, 3600, 30, 'sec')] },
+  stickerFlood: { label: 'Manda figurinhas rápido demais', fields: [num('count', 'Figurinhas', 2, 50, 3), num('sec', 'Em', 1, 3600, 60, 'sec')] },
   accountAge: { label: 'Conta criada há menos de', fields: [num('days', 'Tempo', 1, 3650, 7, 'day')] },
   memberAge: { label: 'Entrou no servidor há menos de', fields: [num('min', 'Tempo', 1, 525_600, 60, 'min')] },
   hours: { label: 'Dentro de um horário', fields: [num('from', 'Das (hora)', 0, 23, 22), num('to', 'Até (hora)', 0, 24, 6), { key: 'tz', label: 'Fuso', type: 'choice', def: 'America/Sao_Paulo', choices: [['America/Sao_Paulo', 'Brasília'], ['America/Manaus', 'Manaus'], ['America/Rio_Branco', 'Rio Branco'], ['America/Noronha', 'Noronha'], ['Europe/Lisbon', 'Lisboa'], ['UTC', 'UTC']] }] },
@@ -206,7 +214,8 @@ function remember(message, now) {
   if (now - swept > 60_000) { swept = now; for (const [k, l] of recent) if (now - l[l.length - 1].at > 3_600_000) recent.delete(k); }
   const k = `${message.guild.id}:${message.author.id}`;
   const l = recent.get(k) || [];
-  l.push({ at: now, id: message.id, channelId: message.channelId, form: plain(message.content).replace(/\s+/g, ' ').trim().slice(0, 200) });
+  l.push({ at: now, id: message.id, channelId: message.channelId, imgs: [...(message.attachments?.values?.() || [])].filter((a) => /^image\//.test(a.contentType || '') || /\.(png|jpe?g|gif|webp)$/i.test(a.name || '')).length, links: /https?:\/\//i.test(message.content || '') ? 1 : 0, pings: message.mentions ? message.mentions.users.size + message.mentions.roles.size : 0, stick: message.stickers?.size || 0,
+    form: plain(message.content).replace(/\s+/g, ' ').trim().slice(0, 200) });
   if (l.length > 60) l.shift();
   recent.set(k, l);
   return l;
@@ -236,6 +245,11 @@ const CHECK = {
   zalgo: (c, x) => (x.text.match(ZALGO_RE) || []).length >= c.min,
   flood: (c, x) => x.history.filter((m) => x.now - m.at < c.sec * 1000).length >= c.count,
   repeat: (c, x) => { const f = x.history[x.history.length - 1]?.form; return Boolean(f) && x.history.filter((m) => m.form === f && x.now - m.at < c.sec * 1000).length >= c.count; },
+  duplicate: (c, x) => { const w = x.plain.split(/\s+/).filter(Boolean); const n = {}; for (const k of w) n[k] = (n[k] || 0) + 1; return Math.max(0, ...Object.entries(n).filter(([k]) => k.length > 2).map(([, v]) => v)) >= c.count || (x.plain.length < 2000 && new RegExp(`(.{4,40}?)\\1{${c.count - 1},}`, 's').test(x.plain)); },
+  spoiler: (c, x) => (x.text.match(/\|\|[^|]+\|\|/g) || []).length >= c.min,
+  masked: (c, x) => /\[[^\]\n]{1,200}\]\(\s*<?https?:\/\/[^)\s]+>?/i.test(x.text),
+  stickers: (c, x) => x.stickers > 0,
+  ...Object.fromEntries([['imageFlood', 'imgs'], ['linkFlood', 'links'], ['mentionFlood', 'pings'], ['stickerFlood', 'stick']].map(([t, k]) => [t, (c, x) => { const last = x.history[x.history.length - 1]; return Boolean(last?.[k]) && x.history.filter((m) => x.now - m.at < c.sec * 1000).reduce((a, m) => a + (m[k] || 0), 0) >= c.count; }])),
   accountAge: (c, x) => x.now - x.created < c.days * 864e5,
   memberAge: (c, x) => x.joined > 0 && x.now - x.joined < c.min * 6e4,
   hours: (c, x) => { const h = hourIn(c.tz, x.now); return c.from < c.to ? h >= c.from && h < c.to : h >= c.from || h < c.to; },
@@ -246,13 +260,15 @@ function facts(tools, f) {
   return {
     text, plain: plain(text), norm: tools.normalize(text), wordMatches: tools.wordMatches, preset: tools.preset, reaction: tools.isReaction(text),
     hosts: [...text.matchAll(LINK_RE)].map((m) => m[1].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '')),
-    letters: text.replace(/<[^>]+>|https?:\/\/\S+/g, '').replace(/[^\p{L}]/gu, ''), foreign: [], files: [], mentions: 0, history: [], created: 0, joined: 0, now: Date.now(), ...f.extra,
+    letters: text.replace(/<[^>]+>|https?:\/\/\S+/g, '').replace(/[^\p{L}]/gu, ''), foreign: [], files: [], stickers: 0, mentions: 0, history: [], created: 0, joined: 0, now: Date.now(), ...f.extra,
   };
 }
 const holds = (c, x) => Boolean(CHECK[c.type]?.(c, x)) !== Boolean(c.not);
 function matches(rule, x) { return rule.match === 'any' ? rule.conds.some((c) => holds(c, x)) : rule.conds.every((c) => holds(c, x)); }
 const inScope = (s, has) => (s.mode === 'all' ? true : s.mode === 'only' ? s.ids.some(has) : !s.ids.some(has));
 
+/** Condições que olham as mensagens anteriores, e quais delas fazem parte da rajada. */
+const BURST = { flood: () => true, repeat: (m, last) => m.form === last?.form, imageFlood: (m) => m.imgs > 0, linkFlood: (m) => m.links > 0, mentionFlood: (m) => m.pings > 0, stickerFlood: (m) => m.stick > 0 };
 const needs = (guild, type) => list(guild).some((r) => r.on && r.conds.some((c) => c.type === type));
 
 /** Primeira regra que a mensagem quebra, ou null. As que estão em teste vêm em `dry`. */
@@ -264,17 +280,18 @@ function judge(message, tools, { edited = false, foreign = [], now = Date.now() 
   const x = facts(tools, { text: message.content, extra: {
     foreign: foreign || [], history, now, created: message.author.createdTimestamp || 0, joined: message.member.joinedTimestamp || 0,
     files: [...(message.attachments?.values?.() || [])].map((a) => String(a.name || '').toLowerCase()),
+    stickers: message.stickers?.size || 0,
     mentions: message.mentions ? message.mentions.users.size + message.mentions.roles.size + (message.mentions.everyone ? 5 : 0) : 0,
   } });
   const dry = [];
   const ch = (id) => id === message.channelId || id === message.channel?.parentId || id === message.channel?.parent?.parentId;
   for (const r of rules) {
-    if (!r.on || (edited && (!r.edits || r.conds.some((c) => ['flood', 'repeat'].includes(c.type))))) continue;
+    if (!r.on || (edited && (!r.edits || r.conds.some((c) => BURST[c.type])))) continue;
     if (!inScope(r.channels, ch) || !inScope(r.roles, (id) => message.member.roles.cache.has(id)) || !matches(r, x)) continue;
     if (r.dry) { dry.push(r); continue; }
     // numa rajada, as mensagens que fizeram a regra valer saem juntas
-    const c = r.conds.find((k2) => ['flood', 'repeat'].includes(k2.type) && !k2.not);
-    const burst = c ? history.filter((m) => now - m.at < c.sec * 1000 && (c.type === 'flood' || m.form === history[history.length - 1].form)) : [];
+    const c = r.conds.find((k2) => BURST[k2.type] && !k2.not);
+    const burst = c ? history.filter((m) => now - m.at < c.sec * 1000 && BURST[c.type](m, history[history.length - 1])) : [];
     if (c) recent.delete(k);
     return { hit: { rule: r, burst }, dry };
   }

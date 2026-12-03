@@ -34,7 +34,13 @@ function undo(guild, user, id) {
   const h = list(guild).find((x) => x.id === Number(id));
   if (!h) throw new Error('Mudança não encontrada.');
   if (!h.undo || h.undone) throw new Error('Esta mudança não pode ser desfeita.');
-  if (h.undo.rule) {
+  if (h.undo.feat) {
+    const K = require('./feat');
+    const { id: fid, before } = h.undo.feat;
+    const now = structuredClone(K.raw(guild, fid));
+    K.putRaw(guild, fid, structuredClone(before));
+    record(guild, user, `Desfez: ${h.what}`, { feat: { id: fid, before: { on: now.on, cfg: now.cfg, items: now.items } } });
+  } else if (h.undo.rule) {
     const now = rules.find(guild, h.undo.rule.id);
     const snap = now ? JSON.parse(JSON.stringify(now)) : null;
     rules.put(guild, h.undo.rule.id, h.undo.rule.before);
@@ -57,7 +63,7 @@ function exportAll(guild) {
   return {
     vantis: 1, guild: guild.name, at: new Date().toISOString(),
     mod: Object.fromEntries(Object.entries(mod).filter(([k]) => keys.has(k))),
-    rules: rules.list(guild), replies: replies.list(guild), messages: state.messages || {}, style: state.style || {},
+    rules: rules.list(guild), replies: replies.list(guild), messages: state.messages || {}, style: state.style || {}, features: require('./feat').exportAll(guild),
   };
 }
 
@@ -103,6 +109,7 @@ function importAll(guild, user, file) {
   try { if (file.style && Object.keys(file.style).length) M.setStyle(guild, file.style); } catch { skipped++; }
   if (newRules.length) notes.push(`${newRules.length} regra(s)`);
   if (newReplies.length) notes.push(`${newReplies.length} resposta(s)`);
+  if (file.features) { const r = require('./feat').importAll(guild, file.features); skipped += r.skipped; if (r.n) notes.push(`${r.n} função(ões), todas desligadas`); }
   if (msgs) notes.push(`${msgs} mensagem(ns)`);
   record(guild, user, 'Importou um arquivo de configuração');
   return { changed: changed.length, notes, off, skipped };

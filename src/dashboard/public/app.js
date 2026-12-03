@@ -9,8 +9,8 @@
   const root = document.getElementById('app');
   const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
   // VANTIS Mod: área separada, com assinatura própria
-  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['rules', 'Regras'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Configuração'], ['history', 'Histórico']];
-  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', messages: 'msg', replies: 'bot', invites: 'link', config: 'sliders', rules: 'shield', history: 'restore' };
+  const MOD_TABS = [['overview', 'Visão geral'], ['functions', 'Funções'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['rules', 'Regras'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Configuração'], ['history', 'Histórico']];
+  const MOD_TAB_ICON = { overview: 'pulse', functions: 'gear', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', messages: 'msg', replies: 'bot', invites: 'link', config: 'sliders', rules: 'shield', history: 'restore' };
   const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['convites', 'Convites'], ['entrada', 'Entrada de membros']];
   const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
   const isMod = () => S.product === 'mod' && canSeeMod();
@@ -511,6 +511,7 @@
       crumbs.push(el('a', { href: `#/g/${S.guildId}/m/overview` }, S.data.guild.name), el('span', { class: 'crumb-tag mod' }, 'Mod'));
       const tab = S.data.locked ? 'Situação' : (MOD_TABS.find(([id]) => id === S.modTab) || [])[1];
       if (tab) crumbs.push(S.modSection ? el('a', { href: `#/g/${S.guildId}/m/config` }, tab) : el('span', {}, tab));
+      if (S.modFeat) crumbs.push(el('span', {}, S.data.features.find((x) => x.id === S.modFeat)?.name));
       if (S.modSection) crumbs.push(el('span', {}, (MOD_GROUPS.find(([id]) => id === S.modSection) || [])[1]));
     } else if (inGuild) {
       crumbs.push(el('a', { href: `#/g/${S.guildId}/overview` }, S.data.guild.name));
@@ -1086,16 +1087,16 @@
     catch (e) { toast(e.message, 'error'); return false; }
   };
 
-  const BODY_FIELDS = [['content', 'Texto', 'area', 1800], ['title', 'Título do quadro', 'line', 250], ['description', 'Texto do quadro', 'area', 3500], ['image', 'Imagem grande (link https)', 'line', 500], ['thumbnail', 'Imagem pequena (link https, {avatar} ou {icon})', 'line', 500], ['footer', 'Rodapé', 'line', 300]];
+  const BODY_FIELDS = [['content', 'Texto', 'area', 1800], ['author', 'Nome no topo do quadro', 'line', 200], ['title', 'Título do quadro', 'line', 250], ['url', 'Link do título (https)', 'line', 500], ['description', 'Texto do quadro', 'area', 3500], ['image', 'Imagem grande (link https)', 'line', 500], ['thumbnail', 'Imagem pequena (link https, {avatar} ou {icon})', 'line', 500], ['footer', 'Rodapé', 'line', 300]];
   /** Como a mensagem fica no Discord (aproximado). */
   function msgPreview(body, style, sampleVars) {
     const put = (t) => String(t || '').replace(/\{random:([^{}]+)\}/g, (_, o) => o.split('|')[0].trim()).replace(/\{(\w+)\}/g, (m, k) => sampleVars[k] ?? m);
     const lines = (t) => put(t).split('\n').filter((l, i, a) => l || a[i - 1]).map((l) => el('div', {}, rich(l) || '', l ? null : '\u00a0'));
     const pic = (u) => (/^https:\/\/cdn\.discordapp\.com\//.test(u) ? el('img', { src: u, alt: '' }) : u ? el('span', { class: 'dmsg-pic' }, 'imagem') : null);
-    const embed = body.title || body.description || body.image;
+    const embed = body.title || body.description || body.image || body.fields?.length;
     const card = embed ? el('div', { class: 'dmsg-embed' },
       el('div', { class: 'dmsg-in' },
-        el('div', { class: 'grow' }, style.name ? el('small', {}, style.name) : null, body.title ? el('b', {}, put(body.title)) : null, body.description ? el('div', { class: 'dmsg-text' }, lines(body.description)) : null),
+        el('div', { class: 'grow' }, body.author || style.name ? el('small', {}, put(body.author || style.name)) : null, body.title ? el('b', {}, put(body.title)) : null, body.description ? el('div', { class: 'dmsg-text' }, lines(body.description)) : null, body.fields?.length ? el('div', { class: 'dmsg-fields' }, body.fields.map((x) => el('div', { class: x.inline ? 'inline' : '' }, el('b', {}, put(x.name)), el('div', { class: 'dmsg-text' }, lines(x.value))))) : null),
         body.thumbnail ? el('span', { class: 'dmsg-pic small' }, 'imagem') : null),
       body.image ? pic(body.image) : null, body.footer || style.footer ? el('small', {}, put(body.footer || style.footer)) : null) : null;
     if (card) card.style.borderLeftColor = body.color || style.color || '#8a0f1d';
@@ -1104,30 +1105,40 @@
   const SAMPLE_VARS = () => ({ user: '@Ana', username: 'Ana', server: S.data.guild.name, count: S.data.guild.memberCount ?? 100, reason: 'Exemplo de motivo', duration: '30min', case: 12, rule: 'Flood', warning: 'Se repetir, o castigo é de 5min.', answer: 'Resposta da equipe', days: 7, link: 'exemplo.com', inviter: '@Carlos', invitername: 'Carlos', invites: 10, code: 'abc123', source: 'YouTube', role: 'Divulgador', appeal: 'Pedir revisão' });
 
   /** Campos de uma mensagem + prévia ao vivo. Devolve { nodes, read }. */
-  function bodyEditor(start, { vars, style, button = false }) {
-    const state = { ...start };
+  let bodySeq = 0;
+  function bodyEditor(start, { vars, style, button = false, onchange = null }) {
+    const state = { ...start, fields: (start.fields || []).map((x) => ({ ...x })) };
+    const uid = `msg${++bodySeq}`;
     const prev = el('div', {});
-    const draw = () => prev.replaceChildren(msgPreview(state, style, SAMPLE_VARS()));
+    const read = () => Object.fromEntries(Object.entries(state).filter(([, v]) => v !== '' && v != null && !(Array.isArray(v) && !v.length)));
+    const draw = () => { prev.replaceChildren(msgPreview(state, style, SAMPLE_VARS())); onchange?.(read()); };
     let last = null;
     const field = ([key, label, kind, max]) => {
-      const input = el(kind === 'area' ? 'textarea' : 'input', { id: `msg-${key}`, maxlength: String(max), ...(kind === 'area' ? { rows: '3' } : { type: 'text' }), oninput: (e) => { state[key] = e.target.value; draw(); }, onfocus: (e) => { last = e.target; } });
+      const input = el(kind === 'area' ? 'textarea' : 'input', { id: `${uid}-${key}`, maxlength: String(max), ...(kind === 'area' ? { rows: '3' } : { type: 'text' }), oninput: (e) => { state[key] = e.target.value; draw(); }, onfocus: (e) => { last = e.target; } });
       input.value = state[key] || '';
-      return el('div', { class: 'msg-field' }, el('label', { for: `msg-${key}` }, label), input);
+      return el('div', { class: 'msg-field' }, el('label', { for: `${uid}-${key}` }, label), input);
     };
-    const color = el('input', { type: 'color', id: 'msg-color', value: state.color || style.color || '#8a0f1d', oninput: (e) => { state.color = e.target.value; draw(); } });
+    const color = el('input', { type: 'color', id: `${uid}-color`, value: state.color || style.color || '#8a0f1d', oninput: (e) => { state.color = e.target.value; draw(); } });
     const chips = el('div', { class: 'var-chips' }, Object.entries(vars).map(([k, text]) => el('button', { type: 'button', class: 'pick', title: text, onclick: () => {
-      const t = last || document.getElementById('msg-content');
+      const t = last || document.getElementById(`${uid}-content`);
       const tag = `{${k}}`;
       const at = t.selectionStart ?? t.value.length;
       t.value = t.value.slice(0, at) + tag + t.value.slice(t.selectionEnd ?? at);
       t.dispatchEvent(new Event('input')); t.focus(); t.setSelectionRange(at + tag.length, at + tag.length);
     } }, `{${k}}`, el('small', {}, ` ${text}`))));
-    draw();
+    const extra = el('div', { class: 'msg-field' });
+    const drawFields = () => extra.replaceChildren(el('span', { class: 'msg-label' }, 'Campos do quadro'), ...state.fields.map((x, n) => {
+      const name = el('input', { type: 'text', maxlength: '200', placeholder: 'Nome', 'aria-label': 'Nome do campo', oninput: (e) => { x.name = e.target.value; draw(); } }); name.value = x.name || '';
+      const value = el('textarea', { rows: '2', maxlength: '1000', placeholder: 'Texto', 'aria-label': 'Texto do campo', oninput: (e) => { x.value = e.target.value; draw(); } }); value.value = x.value || '';
+      return el('div', { class: 'rule-part' }, name, value, el('div', { class: 'row-actions' }, el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: x.inline, onchange: (e) => { x.inline = e.target.checked; draw(); } }), 'Lado a lado'), el('button', { class: 'btn ghost small', type: 'button', onclick: () => { state.fields.splice(n, 1); drawFields(); draw(); } }, 'Tirar')));
+    }), state.fields.length < 15 ? el('button', { class: 'btn ghost small', type: 'button', onclick: () => { state.fields.push({ name: '', value: '', inline: false }); drawFields(); } }, 'Adicionar campo') : null);
+    drawFields();
+    prev.replaceChildren(msgPreview(state, style, SAMPLE_VARS()));
     return {
       nodes: el('div', { class: 'msg-edit' }, el('div', {}, BODY_FIELDS.map(field), button ? field(['button', 'Texto do botão', 'line', 80]) : null,
-        el('div', { class: 'msg-field' }, el('label', { for: 'msg-color' }, 'Cor do quadro'), color)),
+        el('div', { class: 'msg-field' }, el('label', { for: `${uid}-color` }, 'Cor do quadro'), color), extra),
         el('div', { class: 'msg-side' }, el('h3', {}, 'Como vai ficar'), prev, el('h3', {}, 'Clique para inserir'), chips)),
-      read: () => Object.fromEntries(Object.entries(state).filter(([, v]) => v !== '' && v != null)),
+      read,
     };
   }
 
@@ -1182,7 +1193,7 @@
     const F = (label, ctl, help) => el('div', { class: 'msg-field' }, el('label', {}, label, help ? el('small', { class: 'hint' }, ` ${help}`) : null, ctl));
     const trig = el('textarea', { rows: '2', class: 'list-area', placeholder: 'um gatilho por linha, ex.: !regras' }); trig.value = st.triggers.join('\n');
     const name = el('input', { type: 'text', maxlength: '60', placeholder: 'Regras' }); name.value = st.name;
-    const match = el('select', {}, [['word', 'Tem esta palavra ou frase'], ['exact', 'É exatamente isto'], ['starts', 'Começa com isto'], ['contains', 'Tem isto em qualquer parte']].map(([v, l]) => el('option', { value: v, selected: v === st.match }, l)));
+    const match = el('select', {}, [['word', 'Tem esta palavra ou frase'], ['exact', 'É exatamente isto'], ['starts', 'Começa com isto'], ['contains', 'Tem isto em qualquer parte'], ['wild', 'Modelo com * (ex.: como * servidor)']].map(([v, l]) => el('option', { value: v, selected: v === st.match }, l)));
     const cd = el('input', { type: 'number', min: '0', max: '3600', value: String(st.cooldown) });
     const check = (key, label) => el('label', { class: 'msg-on' }, el('span', { class: 'toggle' }, el('input', { type: 'checkbox', checked: st[key], onchange: (e) => { st[key] = e.target.checked; } }), el('span', {})), label);
     const picks = (key, items) => { const set = new Set(st[key]); return el('div', { class: 'pick-list' }, items.map(([id, label]) => el('button', { type: 'button', class: `pick${set.has(id) ? ' on' : ''}`, 'aria-pressed': String(set.has(id)), onclick: (e) => { if (set.has(id)) set.delete(id); else set.add(id); st[key] = [...set]; e.currentTarget.classList.toggle('on'); e.currentTarget.setAttribute('aria-pressed', String(set.has(id))); } }, label))); };
@@ -1582,30 +1593,270 @@
     return [pageHead('Histórico', 'Quem mudou o quê no Mod. Dá para voltar atrás.'), box];
   }
 
+  // ================================================================ funções (uma página para cada)
+  const featCall = async (method, path, body, text) => {
+    const gid = S.guildId;
+    const r = await modCall(method, `features${path ? `/${path}` : ''}`, body);
+    if (!r || gid !== S.guildId) return null;
+    if (r.features) { S.feat = { ...r, gid }; syncFeatures(); }
+    if (r.message || text) toast(r.message || text);
+    return r;
+  };
+  async function loadFeat() {
+    if (S.feat?.gid === S.guildId) return S.feat;
+    const gid = S.guildId;
+    const r = await api('GET', `/api/guilds/${gid}/mod/features`);
+    if (gid === S.guildId) S.feat = { ...r, gid };
+    return S.feat;
+  }
+  /** O menu e a lista de funções usam o resumo que veio com o servidor. */
+  function syncFeatures() {
+    S.data.features = S.feat.features.map(({ id, group, name, desc, icon: ic, on, always, commands, items }) => ({ id, group, name, desc, icon: ic, on, always, commands, n: items.length }));
+  }
+  const fShown = (f, o) => !f.hidden && (!f.show || (f.show.is ? f.show.is.includes(o[f.show.key]) : f.show.not ? !f.show.not.includes(o[f.show.key]) : Boolean(o[f.show.key])));
+  const UNIT_SEC = { sec: 1, min: 60, hour: 3600, day: 86400 };
+  let featSeq = 0;
+
+  /** Lista de canais ou cargos: os escolhidos aparecem como etiquetas e o resto fica num menu. */
+  function multiPick(ids, items, set, label) {
+    const list = [...(ids || [])];
+    const box = el('div', { class: 'multi-pick', role: 'group', 'aria-label': label });
+    const draw = () => {
+      const name = new Map(items);
+      const sel = el('select', { 'aria-label': `Adicionar em ${label}`, onchange: (e) => { if (!e.target.value) return; list.push(e.target.value); set([...list]); draw(); } }, el('option', { value: '' }, 'Adicionar…'), items.filter(([id]) => !list.includes(id)).map(([id, l]) => el('option', { value: id }, l)));
+      box.replaceChildren(...list.map((id) => el('button', { type: 'button', class: 'pick on', title: 'Tirar', onclick: () => { list.splice(list.indexOf(id), 1); set([...list]); draw(); } }, name.get(id) || 'não existe mais', ' ×')), sel);
+    };
+    draw();
+    return box;
+  }
+  function featItems(kind) {
+    const D = S.feat;
+    const text = D.channels.map((c) => [c.id, `#${c.name}`]); const other = (k) => D.others.filter((c) => c.kind === k).map((c) => [c.id, c.name]);
+    return kind === 'voice' ? other('voice') : kind === 'category' ? other('category') : kind === 'any' ? [...text, ...other('category').map(([i, n]) => [i, `Categoria: ${n}`]), ...other('voice').map(([i, n]) => [i, `Voz: ${n}`])] : text;
+  }
+  const featRoles = () => S.feat.roles.map((r) => [r.id, `@${r.name}`]);
+
+  /** Um campo. Muda `o[f.key]` e chama `changed`. */
+  function featField(f, o, changed) {
+    const id = `ff${++featSeq}`;
+    const set = (v) => { o[f.key] = v; changed(f); };
+    const v = o[f.key] ?? f.def;
+    if (f.type === 'note') return el('p', { class: 'hint' }, f.label);
+    const head = () => [el('label', { for: id }, f.label, f.required ? el('span', { class: 'req-dot', title: 'Obrigatório' }, ' *') : null), f.help ? el('small', { class: 'hint' }, f.help) : null];
+    const wrap = (ctl, cls = '') => el('div', { class: `msg-field ${cls}` }, head(), ctl);
+    switch (f.type) {
+      case 'bool': return el('div', { class: 'msg-field' }, el('label', { class: 'msg-on' }, el('span', { class: 'toggle' }, el('input', { type: 'checkbox', id, checked: Boolean(v), onchange: (e) => set(e.target.checked) }), el('span', {})), f.label), f.help ? el('small', { class: 'hint' }, f.help) : null);
+      case 'int': {
+        if (f.unit) return wrap(durationField({ id, value: v, min: f.min, max: f.max, base: UNIT_SEC[f.unit], onchange: set }));
+        return wrap(el('input', { type: 'number', id, min: f.min, max: f.max, step: '1', value: v, oninput: (e) => { const n = Number(e.target.value); const good = e.target.value !== '' && Number.isInteger(n) && n >= f.min && n <= f.max; e.target.setAttribute('aria-invalid', String(!good)); set(good ? n : e.target.value); } }), 'short');
+      }
+      case 'text': case 'emoji': { const i = el('input', { type: 'text', id, maxlength: f.max, placeholder: f.type === 'emoji' ? 'Ex.: ⭐ ou <:nome:id>' : null, oninput: (e) => set(e.target.value) }); i.value = v || ''; return wrap(i); }
+      case 'area': { const i = el('textarea', { id, rows: '3', maxlength: f.max, oninput: (e) => set(e.target.value) }); i.value = v || ''; return wrap(i); }
+      case 'lines': { const i = el('textarea', { id, rows: '3', class: 'list-area', oninput: (e) => set(e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)) }); i.value = (v || []).join('\n'); return wrap(i); }
+      case 'choice': return wrap(el('select', { id, onchange: (e) => set(e.target.value) }, f.choices.map(([c, l]) => el('option', { value: c, selected: c === v }, l))));
+      case 'multi': {
+        const on = new Set(v || []); const groups = new Map();
+        for (const [c, l] of f.choices) { const [g, rest] = l.includes(': ') ? [l.split(': ')[0], l.slice(l.indexOf(': ') + 2)] : ['', l]; if (!groups.has(g)) groups.set(g, []); groups.get(g).push([c, rest]); }
+        return el('div', { class: 'msg-field' }, el('span', { class: 'msg-label' }, f.label), [...groups].map(([g, l]) => {
+          const boxes = el('div', { class: 'check-grid' }, l.map(([c, t]) => el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: on.has(c), onchange: (e) => { if (e.target.checked) on.add(c); else on.delete(c); set([...on]); } }), t)));
+          return el('div', { class: 'check-group' }, g ? el('div', { class: 'check-head' }, el('b', {}, g), el('button', { type: 'button', class: 'btn ghost small', onclick: () => { const all = l.every(([c]) => on.has(c)); for (const [c] of l) if (all) on.delete(c); else on.add(c); boxes.querySelectorAll('input').forEach((x) => { x.checked = !all; }); set([...on]); } }, 'Todos')) : null, boxes);
+        }));
+      }
+      case 'channel': return wrap(el('select', { id, onchange: (e) => set(e.target.value || null) }, el('option', { value: '' }, 'Nenhum'), featItems(f.kind).map(([c, l]) => el('option', { value: c, selected: c === v }, l))));
+      case 'role': return wrap(el('select', { id, onchange: (e) => set(e.target.value || null) }, el('option', { value: '' }, 'Nenhum'), featRoles().map(([c, l]) => el('option', { value: c, selected: c === v }, l))));
+      case 'channels': return el('div', { class: 'msg-field' }, el('span', { class: 'msg-label' }, f.label), f.help ? el('small', { class: 'hint' }, f.help) : null, multiPick(v, featItems(f.kind), set, f.label));
+      case 'roles': return el('div', { class: 'msg-field' }, el('span', { class: 'msg-label' }, f.label), f.help ? el('small', { class: 'hint' }, f.help) : null, multiPick(v, featRoles(), set, f.label));
+      case 'color': return wrap(el('div', { class: 'row-actions' }, el('input', { type: 'color', id, value: v || '#8a0f1d', onchange: (e) => set(e.target.value) }), el('button', { class: 'btn ghost small', type: 'button', onclick: () => set(null) }, 'Cor padrão')));
+      case 'date': { const i = el('input', { type: 'datetime-local', id, onchange: (e) => set(e.target.value ? new Date(e.target.value).getTime() : null) }); if (v) { const d = new Date(v); i.value = new Date(v - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); } return wrap(i); }
+      case 'body': {
+        const box = el('div', { class: 'body-box' });
+        const closed = () => { const cur = o[f.key]; box.replaceChildren(cur ? msgPreview(cur, S.feat.style, SAMPLE_VARS()) : el('p', { class: 'hint' }, 'Vazia'), el('div', { class: 'row-actions' }, el('button', { class: 'btn ghost small', type: 'button', onclick: open }, cur ? 'Editar mensagem' : 'Escrever mensagem'), cur ? el('button', { class: 'btn ghost small', type: 'button', onclick: () => { set(null); closed(); } }, 'Limpar') : null)); };
+        const open = () => { const ed = bodyEditor(o[f.key] || {}, { vars: f.vars || {}, style: S.feat.style, onchange: (b) => set(Object.keys(b).length ? b : null) }); box.replaceChildren(ed.nodes, el('div', { class: 'row-actions' }, el('button', { class: 'btn ghost small', type: 'button', onclick: closed }, 'Fechar editor'))); };
+        closed();
+        return el('div', { class: 'msg-field' }, el('span', { class: 'msg-label' }, f.label, f.required ? ' *' : ''), box);
+      }
+      case 'list': {
+        const list = (o[f.key] = JSON.parse(JSON.stringify(v || [])));
+        const box = el('div', { class: 'sub-list' });
+        const draw = () => box.replaceChildren(
+          ...list.map((x, n) => el('div', { class: 'rule-part' }, featForm(f.fields, x, () => changed(f)), el('div', { class: 'row-actions' },
+            el('button', { class: 'btn ghost small', type: 'button', disabled: n === 0, onclick: () => { [list[n - 1], list[n]] = [list[n], list[n - 1]]; changed(f); draw(); } }, 'Subir'),
+            el('button', { class: 'btn ghost small', type: 'button', onclick: () => { list.splice(n, 1); changed(f); draw(); } }, 'Tirar')))),
+          list.length < f.max ? el('button', { class: 'btn ghost small', type: 'button', onclick: () => { list.push(Object.fromEntries(f.fields.map((x) => [x.key, x.def ?? null]))); changed(f); draw(); } }, 'Adicionar') : el('span', { class: 'hint' }, `Máximo de ${f.max}.`));
+        draw();
+        return el('div', { class: 'msg-field' }, el('span', { class: 'msg-label' }, f.label), f.help ? el('small', { class: 'hint' }, f.help) : null, box);
+      }
+      default: return el('span', {});
+    }
+  }
+  /** Vários campos. Os que dependem de outro aparecem e somem sozinhos. */
+  function featForm(fields, o, changed) {
+    const rows = fields.map((f) => [f, featField(f, o, (x) => { sync(); changed(x); })]);
+    const sync = () => rows.forEach(([f, n]) => { n.hidden = !fShown(f, o); });
+    sync();
+    return el('div', { class: 'feat-form' }, rows.map(([, n]) => n));
+  }
+
+  function editFeatItem(feat, item, redraw) {
+    const L = feat.list; const o = { ...Object.fromEntries(L.fields.map((f) => [f.key, f.def ?? null])), ...JSON.parse(JSON.stringify(item || {})) };
+    let dirty = false; const form = featForm(L.fields, o, () => { dirty = true; });
+    const fresh = !item?.id;
+    const close = openDialog({ title: fresh ? `${L.fem ? 'Nova' : 'Novo'} ${L.name}` : item._title || L.name, wide: true, body: [form], actions: [
+      el('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (!dirty || window.confirm('Sair sem salvar?')) close(); } }, 'Cancelar'),
+      el('button', { class: 'btn', type: 'button', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; const r = await featCall(fresh ? 'POST' : 'PUT', `${feat.id}/items${fresh ? '' : `/${item.id}`}`, { ...o, on: item?.on !== false }, 'Salvo.'); b.disabled = false; if (r) { close(); redraw(); } } }, 'Salvar')] });
+  }
+
+  function viewFeature() {
+    const box = el('div', {}, el('p', { class: 'hint' }, 'Carregando…'));
+    const id = S.modFeat;
+    const draw = () => { const feat = S.feat.features.find((x) => x.id === id); if (feat && S.modFeat === id) box.replaceChildren(...featurePage(feat, draw).filter(Boolean)); };
+    loadFeat().then(draw).catch((e) => box.replaceChildren(el('div', { class: 'empty' }, e.message)));
+    return [box];
+  }
+  function featurePage(feat, redraw) {
+    const cfg = JSON.parse(JSON.stringify(feat.cfg));
+    const save = el('button', { class: 'btn', type: 'button', disabled: true, onclick: async () => { const r = await featCall('PUT', `${feat.id}/cfg`, cfg, 'Opções salvas. Já estão valendo.'); if (r) redraw(); } }, 'Salvar opções');
+    const sw = feat.always ? null : el('label', { class: 'toggle big', title: feat.on ? 'Desligar' : 'Ligar' }, el('input', { type: 'checkbox', checked: feat.on, 'aria-label': `${feat.name}: ${feat.on ? 'ligada' : 'desligada'}`, onchange: async (e) => {
+      const on = e.target.checked; e.target.disabled = true;
+      const unsaved = on && !save.disabled ? await featCall('PUT', `${feat.id}/cfg`, cfg) : true; // liga já com o que está escrito
+      const r = unsaved && (await featCall('PUT', `${feat.id}/on`, { on }, `${feat.name}: ${on ? 'ligado' : 'desligado'}.`));
+      if (!r) { e.target.checked = !on; e.target.disabled = false; return; }
+      renderModGuild();
+    } }), el('span', {}));
+    const group = S.feat.groups.find(([g]) => g === feat.group)?.[1];
+    const L = feat.list;
+    const items = L ? el('section', { class: 'feat-list' },
+      el('div', { class: 'row-actions' }, el('button', { class: 'btn', type: 'button', disabled: feat.items.length >= L.max, onclick: () => editFeatItem(feat, null, redraw) }, `Criar ${L.name}`), el('span', { class: 'hint' }, `${feat.items.length} de ${L.max}`)),
+      feat.items.length ? el('div', { class: 'msg-list' }, feat.items.map((it) => el('article', { class: 'appeal rule-card' },
+        el('div', { class: 'inc-top' }, el('b', {}, it._title || L.name), it._state ? el('span', { class: 'sig idle' }, it._state) : null,
+          L.noToggle ? null : el('label', { class: 'toggle rule-on' }, el('input', { type: 'checkbox', checked: it.on !== false, 'aria-label': `Ligar ${it._title}`, onchange: async (e) => { if (!(await featCall('PUT', `${feat.id}/items/${it.id}/on`, { on: e.target.checked }))) e.target.checked = !e.target.checked; else redraw(); } }), el('span', {}))),
+        itemLine(feat, it),
+        el('div', { class: 'row-actions' },
+          el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Editar: ${it._title}`, onclick: () => editFeatItem(feat, it, redraw) }, 'Editar'),
+          L.actions.map((a) => el('button', { class: `btn small${a.danger ? ' danger' : a.id === 'publish' || a.id === 'start' ? '' : ' ghost'}`, type: 'button', 'aria-label': `${a.label}: ${it._title}`, onclick: async (e) => { const b = e.currentTarget; if (a.confirm && !(await confirmBox({ title: `${a.label}?`, text: a.confirm, ok: a.label, danger: Boolean(a.danger) }))) return; b.disabled = true; const r = await featCall('POST', `${feat.id}/items/${it.id}/${a.id}`, {}); b.disabled = false; if (r) redraw(); } }, a.label)),
+          el('button', { class: 'btn ghost small', type: 'button', disabled: feat.items.length >= L.max, 'aria-label': `Duplicar: ${it._title}`, onclick: () => { const c = JSON.parse(JSON.stringify(it)); for (const k of ['id', 'msgId', 'msgChannel', 'ref', 'refOf']) delete c[k]; if (c.name) c.name = `${c.name} 2`.slice(0, 60); editFeatItem(feat, c, redraw); } }, 'Duplicar'),
+          el('button', { class: 'btn danger small', type: 'button', 'aria-label': `Apagar: ${it._title}`, onclick: async () => { if (!(await confirmBox({ title: `Apagar ${it._title || L.name}?`, text: 'Você pode trazer de volta na aba Histórico.', ok: 'Apagar' }))) return; if (await featCall('DELETE', `${feat.id}/items/${it.id}`, null, 'Apagado.')) redraw(); } }, 'Apagar'))))) : el('div', { class: 'empty mt-16' }, L.fem ? `Nenhuma ${L.name} ainda.` : `Nenhum ${L.name} ainda.`),
+      L.templates.length ? el('section', { class: 'preset-card mt-16' }, el('div', {}, el('h2', {}, 'Começar por um modelo'), el('p', {}, 'Abre no editor para você mudar o que quiser.')), el('div', { class: 'preset-grid' }, L.templates.map((t) => el('button', { class: 'preset', type: 'button', onclick: () => editFeatItem(feat, t, redraw) }, el('b', {}, t.name))))) : null) : null;
+    return [
+      el('div', { class: 'feat-crumb' }, el('a', { href: `#/g/${S.guildId}/m/functions` }, 'Funções'), ` / ${group}`),
+      el('div', { class: 'feat-head' }, pageHead(feat.name, feat.desc), sw),
+      feat.help ? el('p', { class: 'form-msg info' }, feat.help) : null,
+      S.data.mod.enabled ? null : el('p', { class: 'form-msg info' }, 'A moderação está pausada: nada funciona até você ligar em Módulos.'),
+      feat.commands.length ? el('p', { class: 'hint' }, 'Comandos: ', feat.commands.map((c) => [el('code', {}, `/${c}`), ' '])) : null,
+      feat.fields.length ? el('section', { class: 'feat-opts' }, el('h2', {}, 'Opções'), featForm(feat.fields, cfg, () => { save.disabled = false; }), el('div', { class: 'row-actions' }, save, feat.actions.map((a) => el('button', { class: `btn small${a.danger ? ' danger' : ' ghost'}`, type: 'button', onclick: async () => { if (a.confirm && !(await confirmBox({ title: `${a.label}?`, text: a.confirm, ok: a.label }))) return; if (await featCall('POST', `${feat.id}/action/${a.id}`, {})) redraw(); } }, a.label)))) : null,
+      feat.id === 'comandos' ? commandControl(feat, redraw) : items,
+      feat.panel && feat.id !== 'comandos' ? featPanel(feat) : null,
+    ];
+  }
+  const itemLine = (feat, it) => (it._sub || it.channel ? el('p', { class: 'hint msg-cut' }, [it._sub, it.channel && `#${S.feat.channels.find((c) => c.id === it.channel)?.name || 'canal apagado'}`].filter(Boolean).join(' · ')) : null);
+
+  /** Todos os comandos do Mod, com liga/desliga e limites. */
+  function commandControl(feat, redraw) {
+    const box = el('div', {}, el('p', { class: 'hint' }, 'Carregando…'));
+    const draw = () => {
+      const groups = new Map(); for (const c of S.commands.filter((x) => x.product === 'mod')) { const n = c.name.split(' ')[0]; if (!groups.has(c.group)) groups.set(c.group, new Map()); if (!groups.get(c.group).has(n)) groups.get(c.group).set(n, c.description); }
+      const find = (n) => feat.items.find((x) => x.command === n); const set = async (n, on) => { const it = find(n); return it ? featCall('PUT', `comandos/items/${it.id}/on`, { on }) : on ? true : featCall('POST', 'comandos/items', { command: n, on: false }); };
+      const q = el('input', { class: 'cmd-search', type: 'text', placeholder: 'Buscar comando', 'aria-label': 'Buscar comando' }); const out = el('div', {});
+      const paint = () => out.replaceChildren(...[...groups].map(([g, l]) => {
+        const names = [...l].filter(([n, d]) => fold(`${n} ${d}`).includes(fold(q.value))); if (!names.length) return null;
+        const all = async (on) => { for (const [n] of names) if ((find(n)?.on !== false) !== on) { const r = await set(n, on); if (!r) break; feat = S.feat.features.find((x) => x.id === 'comandos'); } redraw(); };
+        return el('section', { class: 'feat-opts' }, el('div', { class: 'check-head' }, el('h2', {}, g), el('div', { class: 'row-actions' }, el('button', { class: 'btn ghost small', type: 'button', onclick: () => all(true) }, 'Ligar todos'), el('button', { class: 'btn ghost small', type: 'button', onclick: () => all(false) }, 'Desligar todos'))),
+          names.map(([n, d]) => { const it = find(n); return el('div', { class: 'cmd-line' }, el('div', { class: 'grow' }, el('code', {}, `/${n}`), el('p', { class: 'hint' }, d, it && [...it.roles, ...it.denyRoles, ...it.channels, ...it.denyChannels].length ? el('b', {}, ' · com limites') : null)), el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Limites de ${n}`, onclick: () => editFeatItem({ ...feat, list: { ...feat.list, fields: feat.list.fields.filter((x) => x.key !== 'command') } }, { ...(it || { command: n }), _title: `/${n}` }, redraw) }, 'Limites'), el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: it?.on !== false, 'aria-label': `Comando ${n}`, onchange: async (e) => { if (await set(n, e.target.checked)) redraw(); else e.target.checked = !e.target.checked; } }), el('span', {}))); }));
+      }).filter(Boolean));
+      q.addEventListener('input', paint); paint();
+      box.replaceChildren(el('div', { class: 'cmd-toolbar' }, q), out);
+    };
+    (S.commands ? Promise.resolve() : api('GET', '/api/commands').then((r) => { S.commands = r.commands; })).then(draw).catch((e) => box.replaceChildren(el('div', { class: 'empty' }, e.message)));
+    return box;
+  }
+
+  // ---------------------------------------------------------------- o que cada função mostra
+  function featPanel(feat) {
+    const box = el('section', { class: 'feat-panel' });
+    const who = (P, id) => (id ? `@${P.names[id] || id}` : '—');
+    const when = (t) => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    const table = (head, rows, empty) => (rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'feat-table' }, el('thead', {}, el('tr', {}, head.map((h) => el('th', {}, h)))), el('tbody', {}, rows.map((r) => el('tr', {}, r.map((c) => el('td', {}, c))))))) : el('p', { class: 'hint' }, empty));
+    const load = (query = '') => api('GET', `/api/guilds/${S.guildId}/mod/features/${feat.id}/panel${query}`).then((P) => {
+      const title = (t) => el('h2', {}, t);
+      const DRAW = {
+        tickets: () => [title(`Abertos agora: ${P.open.length}`), table(['Nº', 'Pessoa', 'Painel', 'Atende', 'Aberto em'], P.open.map((t) => [`#${t.n}`, who(P, t.user), t.panel, who(P, t.staff), when(t.at)]), 'Nenhum atendimento aberto.')],
+        forms: () => [title('Últimas respostas'), P.subs.length ? P.subs.map((s) => el('details', { class: 'feat-sub' }, el('summary', {}, `#${s.id} ${s.name} · ${s.user ? who(P, s.user) : 'anônima'} · ${{ open: 'esperando', ok: 'aprovada', no: 'recusada' }[s.status]} · ${when(s.at)}`), s.answers.map(([a, b]) => el('p', {}, el('b', {}, `${a}: `), b || '—')))) : el('p', { class: 'hint' }, 'Nenhuma resposta ainda.')],
+        niveis: () => [title('Ranking'), table(['', 'Pessoa', 'Nível', 'XP'], P.ranking.map((r, n) => [`${n + 1}º`, who(P, r.id), String(r.level), String(r.xp)]), 'Ninguém ganhou XP ainda.')],
+        pontos: () => [title('Ranking'), table(['', 'Pessoa', 'Pontos'], P.ranking.map((r, n) => [`${n + 1}º`, who(P, r.id), String(r.xp)]), 'Ninguém tem pontos ainda.')],
+        cargos: () => { const n = Object.values(P.uses).reduce((a, b) => a + b, 0); return [el('p', { class: 'hint' }, `Usado ${n} vez(es) nos últimos 100 dias.`)]; },
+        proprios: () => [title('Mais usados'), table(['Comando', 'Vezes'], Object.entries(P.uses).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([id, n]) => [feat.items.find((x) => x.id === id)?.name || 'apagado', String(n)]), 'Ninguém usou ainda.')],
+        sorteios: () => [title('Situação'), table(['Sorteio', 'Participantes', 'Fim', 'Ganhou'], Object.entries(P.run).map(([id, r]) => [feat.items.find((x) => x.id === id)?.name || 'apagado', String(r.n), when(r.ended || r.end), r.winners.map((w) => who(P, w)).join(', ') || '—']), 'Nenhum sorteio começou ainda.')],
+        estatisticas: () => statsPanel(P, load),
+      };
+      if (P.missingKey) { box.replaceChildren(el('p', { class: 'form-msg info' }, 'Falta a chave desta rede na hospedagem. Os avisos ficam guardados, mas nada é enviado.')); return; }
+      box.replaceChildren(...(DRAW[feat.id]?.() || []).flat().filter(Boolean));
+    }).catch((e) => box.replaceChildren(el('div', { class: 'empty' }, e.message)));
+    load();
+    return box;
+  }
+  function dayChart(title, rows, key, fmt = (n) => String(n)) {
+    const ns = 'http://www.w3.org/2000/svg'; const mk = (t, a, x) => { const n = document.createElementNS(ns, t); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); if (x != null) n.textContent = x; return n; };
+    const W = 360; const H = 130; const base = 104; const top = 8; const gap = rows.length > 40 ? 1 : 2; const bw = Math.min(24, (W - gap * (rows.length - 1)) / Math.max(1, rows.length)); const step = (W - bw) / Math.max(1, rows.length - 1);
+    const vals = rows.map((r) => r[key] || 0); const max = Math.max(1, ...vals); const total = vals.reduce((a, b) => a + b, 0); const date = (k) => k.split('-').reverse().slice(0, 2).join('/');
+    const svg = mk('svg', { class: 'rev-chart day-chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${title}: ${total} no período` });
+    svg.append(mk('line', { class: 'rev-grid', x1: 0, x2: W, y1: (base + top) / 2, y2: (base + top) / 2 }), mk('line', { class: 'rev-base', x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5 }));
+    const tip = el('span', { class: 'day-tip' }, rows.length ? `pico ${fmt(max === 1 && !total ? 0 : max)}` : '');
+    const idle = tip.textContent;
+    rows.forEach((r, i) => { const x = rows.length === 1 ? W / 2 - bw / 2 : i * step; const h = (vals[i] / max) * (base - top); const g = mk('g', { tabindex: '0', 'aria-label': `${date(r.k)}: ${vals[i]}` }); g.append(mk('rect', { class: 'rev-slot', x, y: top, width: Math.max(bw, step), height: base - top })); if (h) g.append(mk('path', { class: 'rev-bar', d: (() => { const q = Math.min(4, bw / 2, h); return `M${x} ${base}V${base - h + q}Q${x} ${base - h} ${x + q} ${base - h}H${x + bw - q}Q${x + bw} ${base - h} ${x + bw} ${base - h + q}V${base}Z`; })() })); const on = () => { tip.textContent = `${date(r.k)}: ${fmt(vals[i])}`; }; const off = () => { tip.textContent = idle; }; g.addEventListener('mouseenter', on); g.addEventListener('focus', on); g.addEventListener('mouseleave', off); g.addEventListener('blur', off); svg.append(g); });
+    if (rows.length > 1) { svg.append(mk('text', { class: 'rev-day', x: 0, y: H - 6, 'text-anchor': 'start' }, date(rows[0].k))); const t = mk('text', { class: 'rev-day', x: W, y: H - 6 }, 'hoje'); t.style.textAnchor = 'end'; svg.append(t); svg.querySelector('text').style.textAnchor = 'start'; }
+    return el('article', { class: 'day-card' }, el('div', { class: 'check-head' }, el('h3', {}, title), tip), svg);
+  }
+  function statsPanel(P, load) {
+    const t = P.totals; const delta = (k) => { const d = t[k] - P.prev[k]; return !P.prev[k] && !t[k] ? 'igual' : `${d > 0 ? '+' : ''}${d} que no período anterior`; };
+    const tile = (label, v, k) => el('div', { class: 'stat' }, el('b', {}, String(v)), el('span', {}, label), k ? el('small', { class: 'hint' }, delta(k)) : null);
+    const top = (title, l) => el('article', { class: 'day-card' }, el('h3', {}, title), l.length ? el('ol', { class: 'top-list' }, l.map(([n, v]) => el('li', {}, el('span', { class: 'grow' }, n), el('b', {}, String(v))))) : el('p', { class: 'hint' }, 'Nada no período.'));
+    const csv = () => { const cols = [['k', 'dia'], ['members', 'membros'], ['joins', 'entradas'], ['leaves', 'saidas'], ['msgs', 'mensagens'], ['chat', 'pessoas_falando'], ['voice', 'entradas_voz'], ['cmds', 'comandos'], ['auto', 'automod'], ['mod', 'moderacao']]; const text = [cols.map(([, l]) => l).join(','), ...P.rows.map((r) => cols.map(([k]) => r[k] ?? '').join(','))].join('\r\n'); const a = el('a', { href: URL.createObjectURL(new Blob([`﻿${text}`], { type: 'text/csv' })), download: `estatisticas-${P.span}d.csv` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+    return [
+      el('div', { class: 'row-actions' }, el('div', { class: 'chips', role: 'tablist', 'aria-label': 'Período' }, [[1, 'Hoje'], [7, '7 dias'], [30, '30 dias'], [90, '90 dias']].map(([n, l]) => el('button', { class: 'chip', type: 'button', role: 'tab', 'aria-selected': String(P.span === n), onclick: () => load(`?days=${n}`) }, l))), el('button', { class: 'btn ghost small', type: 'button', onclick: csv }, 'Baixar planilha')),
+      el('div', { class: 'stats feat-stats' }, tile('Membros', P.members), tile('Saldo de membros', `${t.net > 0 ? '+' : ''}${t.net}`, 'net'), tile('Mensagens', t.msgs, 'msgs'), tile('Pessoas falando por dia', t.chat, 'chat'), tile('Ações do automod', t.auto, 'auto'), tile('Ações da equipe e do bot', t.mod, 'mod')),
+      P.span > 1 ? el('div', { class: 'day-grid' }, [['Mensagens', 'msgs'], ['Pessoas falando', 'chat'], ['Entradas', 'joins'], ['Saídas', 'leaves'], ['Automod', 'auto'], ['Punições e casos', 'mod'], ['Comandos', 'cmds'], ['Entradas na voz', 'voice']].map(([l, k]) => dayChart(l, P.rows, k))) : null,
+      el('div', { class: 'day-grid' }, top('Canais com mais mensagens', P.top.channels), top('Comandos mais usados', P.top.cmds), top('Regras que mais agiram', P.top.rules), top('Equipe', P.top.mods), top('Tipos de caso', P.top.types)),
+      el('details', { class: 'feat-sub' }, el('summary', {}, 'Ver em tabela'), el('div', { class: 'table-wrap' }, el('table', { class: 'feat-table' }, el('thead', {}, el('tr', {}, ['Dia', 'Mensagens', 'Pessoas', 'Entradas', 'Saídas', 'Automod', 'Casos'].map((h) => el('th', {}, h)))), el('tbody', {}, P.rows.map((r) => el('tr', {}, [r.k, r.msgs, r.chat, r.joins, r.leaves, r.auto, r.mod].map((c) => el('td', {}, String(c))))))))),
+    ];
+  }
+
+  // ---------------------------------------------------------------- todas as funções
+  function viewFunctions() {
+    const d = S.data; const out = el('div', {}); const q = el('input', { class: 'cmd-search', type: 'text', placeholder: 'Buscar função (ex.: ticket, cargo, sorteio)', 'aria-label': 'Buscar função', autocomplete: 'off' });
+    const tile = (m) => el('article', { class: `module${m.on ? ' live' : ''}` },
+      el('div', { class: 'module-head' }, el('span', { class: 'module-ico' }, icon(m.icon)), m.always ? null : el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: m.on, 'aria-label': `${m.name}: ${m.on ? 'ligada' : 'desligada'}`, onchange: async (e) => { const on = e.target.checked; const r = await featCall('PUT', `${m.id}/on`, { on }, `${m.name}: ${on ? 'ligado' : 'desligado'}.`); if (!r) { e.target.checked = !on; if (on) location.hash = `#/g/${S.guildId}/m/${m.id}`; } else { m.on = on; paint(); } } }), el('span', {}))),
+      el('h3', {}, m.name), el('p', {}, m.desc), el('div', { class: 'module-foot' }, el('span', { class: 'module-state' }, m.always ? 'Sempre ativo' : m.on ? 'Ligado' : 'Desligado', m.n ? ` · ${m.n}` : ''), el('a', { href: `#/g/${S.guildId}/m/${m.id}` }, 'Ajustar')));
+    const paint = () => { const l = S.data.features.filter((m) => fold(`${m.name} ${m.desc} ${m.commands.join(' ')}`).includes(fold(q.value.trim()))); out.replaceChildren(...(l.length ? d.featureGroups.map(([g, label]) => { const x = l.filter((m) => m.group === g); return x.length ? el('section', { class: 'module-area' }, el('h2', {}, label), el('div', { class: 'module-grid' }, x.map(tile))) : null; }).filter(Boolean) : [el('div', { class: 'empty' }, 'Nada encontrado.')])); };
+    q.addEventListener('input', paint); paint();
+    return [pageHead('Funções', `${d.features.filter((m) => m.on && !m.always).length} de ${d.features.filter((m) => !m.always).length} ligadas. Todas começam desligadas.`), el('div', { class: 'cmd-toolbar' }, q), out];
+  }
+
   // ================================================================ VANTIS Mod
   async function openModGuild(id, tab) {
     const group = MOD_GROUPS.some(([g]) => g === tab);
     S.modTab = MOD_TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : 'overview');
     S.modSection = group ? tab : null;
+    S.modFeat = null;
     if (S.guildId !== id || !S.data || S.data.product !== 'mod') {
       S.modDirty = {};
       mount(loading('Carregando moderação…'));
       try {
         S.data = await api('GET', `/api/guilds/${id}/mod`);
-        S.guildId = id; S.custom = null;
+        S.guildId = id; S.custom = null; S.feat = null;
       } catch (e) {
         toast(e.message, 'error');
         location.hash = '#/';
         return;
       }
     }
+    if (!group && S.data.features?.some((x) => x.id === tab)) { S.modFeat = tab; S.modTab = 'functions'; }
     renderModGuild();
   }
 
   function renderModGuild() {
     clearTimeout(S.poll);
     const d = S.data;
-    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, messages: viewMessages, replies: viewReplies, invites: viewInvites, rules: viewRules, history: viewHistory, config: viewModConfig }[S.modTab];
+    const view = d.locked ? viewModLocked : { functions: S.modFeat ? viewFeature : viewFunctions, overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, messages: viewMessages, replies: viewReplies, invites: viewInvites, rules: viewRules, history: viewHistory, config: viewModConfig }[S.modTab];
     mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
     if (!d.locked && S.modTab === 'config') applyDeps(modSpecs(), modValue);
     flashPending();
@@ -1631,13 +1882,16 @@
     const tabs = d.locked ? [['overview', 'Situação']] : MOD_TABS;
     return el('nav', { class: 'hub-group guild', 'aria-label': 'Moderação do servidor' }, wrap,
       tabs.map(([id, label]) => {
-        const active = S.modTab === id && !(id === 'config' && S.modSection);
+        const active = S.modTab === id && !(id === 'config' && S.modSection) && !(id === 'functions' && S.modFeat);
         return [
           el('a', { class: `hub-item${active ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${id}`, title: label, 'aria-current': active ? 'page' : null },
             icon(MOD_TAB_ICON[id]), el('span', { class: 'hub-label' }, label),
             id === 'appeals' && d.appeals?.some((a) => a.status === 'pending') ? el('span', { class: 'hub-badge' }, String(d.appeals.filter((a) => a.status === 'pending').length)) : null),
           id === 'config' && S.modTab === 'config'
             ? el('div', { class: 'hub-sub' }, MOD_GROUPS.map(([gid, gl]) => el('a', { class: `hub-subitem${S.modSection === gid ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${gid}` }, gl)))
+            : null,
+          id === 'functions' && S.modTab === 'functions'
+            ? el('div', { class: 'hub-sub feat-sub-nav' }, d.featureGroups.map(([gid, gl]) => [el('span', { class: 'hub-subhead' }, gl), d.features.filter((x) => x.group === gid).map((x) => el('a', { class: `hub-subitem${S.modFeat === x.id ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${x.id}`, 'aria-current': S.modFeat === x.id ? 'page' : null }, el('span', { class: `dot ${x.on ? 'ok' : 'off'}`, 'aria-hidden': 'true' }), x.name))]))
             : null,
         ];
       }));
@@ -2139,6 +2393,7 @@
     if (S.data && S.guildId && !S.data.locked && S.data.product === 'mod') {
       const gid = S.guildId;
       for (const [id, label] of MOD_TABS) add(`${S.data.guild.name} · Mod`, label, 'Seção do Mod', `#/g/${gid}/m/${id}`);
+      for (const x of S.data.features || []) add('Mod · Funções', x.name, x.desc, `#/g/${gid}/m/${x.id}`);
       for (const [id, group] of Object.entries(S.data.spec || {})) for (const o of group.options) add(`Mod · ${group.title}`, o.label, o.help, `#/g/${gid}/m/${id}`, o.key);
     } else if (S.data && S.guildId && !S.data.locked) {
       const gid = S.guildId;
@@ -3301,6 +3556,8 @@
     }
     S.modDirty = {};
     const m = location.hash.match(/^#\/g\/(\d+)(?:\/(\w+))?/);
+    // quem tem só acesso ao Mod não entra na área do Security
+    if (m && canSeeMod() && (S.me.guilds || []).some((g) => g.id === m[1] && g.modOnly)) { location.replace(`#/g/${m[1]}/m/functions`); return; }
     if (m && S.product === 'mod') { S.product = 'security'; localStorage.setItem('vs_product', 'security'); }
     const leavingGuild = S.guildId && (!m || m[1] !== S.guildId);
     const leavingConfig = S.tab === 'config' && (!m || m[2] !== 'config');

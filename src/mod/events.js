@@ -13,6 +13,8 @@ const { ts, truncate, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
 
 const invites = require('./invites');
+/** O registro detalhado já cuida deste acontecimento? */
+const taken = (guild, ev) => Boolean(guild) && require('./feat/logs').handles(guild, ev);
 
 const VERIFY_ID = 'vantis_verify';
 
@@ -37,7 +39,7 @@ const fill = (tpl, member, guild) => String(tpl || '')
 // ------------------------------------------------------------------ mensagens
 async function onMessageDelete(message) {
   const mod = modOf(message.guild);
-  if (!mod?.logMessages || message.author?.bot || [mod.logChannelId, mod.logMessagesChannelId].includes(message.channelId)) return;
+  if (!mod?.logMessages || taken(message.guild, 'msgDelete') || message.author?.bot || [mod.logChannelId, mod.logMessagesChannelId].includes(message.channelId)) return;
   const e = log('Mensagens', 'Mensagem apagada')
     .addFields(
       ...ui.row(
@@ -53,7 +55,7 @@ async function onMessageDelete(message) {
 
 async function onMessageUpdate(before, after) {
   const mod = modOf(after.guild);
-  if (!mod?.logMessages || after.author?.bot || before.partial || before.content === after.content) return;
+  if (!mod?.logMessages || taken(after.guild, 'msgEdit') || after.author?.bot || before.partial || before.content === after.content) return;
   const e = log('Mensagens', 'Mensagem editada')
     .setURL(after.url)
     .addFields(
@@ -66,7 +68,7 @@ async function onMessageUpdate(before, after) {
 
 async function onMessageBulkDelete(messages, channel) {
   const mod = modOf(channel.guild);
-  if (!mod?.logMessages) return;
+  if (!mod?.logMessages || taken(channel.guild, 'msgBulk')) return;
   await sendLog(channel.guild, mod, log('Mensagens', 'Mensagens apagadas em massa').addFields(...ui.row(ui.field('Canal', `<#${channel.id}>`), ui.field('Quantidade', `**${messages.size}**`))), 'logMessages');
 }
 
@@ -91,7 +93,7 @@ async function onMemberAdd(member, info = null) {
 
   if (mod.autoRoleIds?.length) await member.roles.add(mod.autoRoleIds.filter((id) => guild.roles.cache.has(id)), `${BOT_NAME}: cargos automáticos`).catch(() => {});
 
-  if (mod.logMembers) {
+  if (mod.logMembers && !taken(guild, 'join')) {
     await sendLog(guild, mod, log('Membros', 'Membro entrou').setThumbnail(member.user.displayAvatarURL({ size: 128 }))
       .addFields(...ui.row(ui.field('Membro', `<@${member.id}>\n-# \`${member.id}\``), ui.field('Conta criada', `${ts(member.user.createdTimestamp, 'R')}${ageDays < 7 ? '\n-# conta nova' : ''}`), ui.field('Membros', `**${guild.memberCount}**`))), 'logMembers');
   }
@@ -108,7 +110,7 @@ async function onMemberRemove(member) {
   const guild = member.guild;
   const mod = modOf(guild);
   if (!mod || member.user?.bot) return;
-  if (mod.logMembers) {
+  if (mod.logMembers && !taken(guild, 'leave')) {
     await sendLog(guild, mod, log('Membros', 'Membro saiu').addFields(...ui.row(
       ui.field('Membro', `<@${member.id}>\n-# ${truncate(member.user?.username || '', 60)}`),
       ui.field('Entrou', member.joinedTimestamp ? ts(member.joinedTimestamp, 'R') : '—'),
@@ -124,7 +126,7 @@ async function onMemberRemove(member) {
 
 async function onBan(ban, banned) {
   const mod = modOf(ban.guild);
-  if (!mod?.logMembers) return;
+  if (!mod?.logMembers || taken(ban.guild, banned ? 'ban' : 'unban')) return;
   await sendLog(ban.guild, mod, log('Membros', banned ? 'Membro banido' : 'Banimento removido').addFields(...ui.row(
     ui.field('Usuário', `<@${ban.user.id}>\n-# \`${ban.user.id}\``),
     ui.field('Nome', truncate(ban.user.username, 60)),
@@ -137,7 +139,7 @@ async function onMemberUpdate(before, after) {
   if (!mod?.logRoles || before.partial) return;
   const added = after.roles.cache.filter((r) => !before.roles.cache.has(r.id));
   const removed = before.roles.cache.filter((r) => !after.roles.cache.has(r.id));
-  if (added.size || removed.size) {
+  if ((added.size && !taken(after.guild, 'roleAdd')) || (removed.size && !taken(after.guild, 'roleRemove'))) {
     const e = log('Cargos', 'Cargos alterados').addFields(...ui.row(
       ui.field('Membro', `<@${after.id}>`),
       ui.field('Adicionados', added.size ? added.map((r) => `<@&${r.id}>`).join(' ') : '—'),
@@ -145,7 +147,7 @@ async function onMemberUpdate(before, after) {
     ));
     await sendLog(after.guild, mod, e, 'logRoles');
   }
-  if (before.nickname !== after.nickname) {
+  if (before.nickname !== after.nickname && !taken(after.guild, 'nick')) {
     await sendLog(after.guild, mod, log('Membros', 'Apelido alterado').addFields(...ui.row(
       ui.field('Membro', `<@${after.id}>`), ui.field('Antes', truncate(before.nickname || '*(nenhum)*', 100)), ui.field('Depois', truncate(after.nickname || '*(nenhum)*', 100)),
     )), 'logRoles');
@@ -156,6 +158,7 @@ async function onVoiceUpdate(before, after) {
   const guild = after.guild;
   const mod = modOf(guild);
   if (!mod?.logVoice || after.member?.user?.bot || before.channelId === after.channelId) return;
+  if (taken(guild, !before.channelId ? 'vJoin' : !after.channelId ? 'vLeave' : 'vMove')) return;
   const title = !before.channelId ? 'Entrou em um canal de voz' : !after.channelId ? 'Saiu do canal de voz' : 'Trocou de canal de voz';
   await sendLog(guild, mod, log('Voz', title).addFields(...ui.row(
     ui.field('Membro', `<@${after.id}>`),

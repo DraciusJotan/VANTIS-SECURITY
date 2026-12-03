@@ -92,7 +92,17 @@ function buildModCommands() {
       .addSubcommand((sc) => sc.setName('zerar').setDescription('Equipe: zerar os convites de um membro').addUserOption(userOpt)),
   ];
 }
-const MOD_COMMANDS = new Set(buildModCommands().map((c) => c.name));
+const feat = require('./feat');
+const MOD_COMMANDS = new Set([...buildModCommands(), ...feat.allCommands()].map((c) => c.name));
+
+/** Sugestões ao digitar. Devolve true se o comando é de uma função. */
+async function autocomplete(interaction) {
+  const def = feat.commandOwner(interaction.commandName);
+  if (!def || !interaction.guild) return false;
+  const list = feat.active(interaction.guild, def.id) && def.autocomplete ? def.autocomplete(feat.ctx(interaction.guild, def.id), interaction, interaction.options.getFocused().toLowerCase()) : [];
+  await interaction.respond(list.slice(0, 25)).catch(() => {});
+  return true;
+}
 
 function modLicenseEmbed(guild) {
   const s = licensing.settings();
@@ -132,6 +142,15 @@ async function handleModCommand(interaction) {
   const state = storage.getGuildState(guild.id);
   getMod(state);
   const name = interaction.commandName;
+  const blocked = feat.commandBlocked(guild, name, interaction.member, interaction.channel);
+  if (blocked) return reply(interaction, ui.error('Comando indisponível', blocked));
+  const own = feat.commandOwner(name);
+  if (own) {
+    if (!feat.active(guild, own.id)) return reply(interaction, ui.error('Função desligada', `Um administrador pode ligar no site: **Mod → Funções → ${own.name}**.`));
+    feat.emit('command', guild, interaction).catch(() => {});
+    try { return await own.command(feat.ctx(guild, own.id), interaction); } catch (e) { return reply(interaction, ui.error('Não deu certo', errMsg(e))); }
+  }
+  feat.emit('command', guild, interaction).catch(() => {});
   const o = interaction.options;
   const actor = interaction.member;
   const reason = o.getString('motivo') || o.getString('texto') || 'Sem motivo informado';
@@ -410,4 +429,4 @@ async function handleModCommand(interaction) {
   return reply(interaction, ui.error('Comando desconhecido', 'Esse comando não existe nesta versão.'));
 }
 
-module.exports = { buildModCommands, MOD_COMMANDS, handleModCommand, modLicenseEmbed, setHubUrl };
+module.exports = { autocomplete, buildModCommands, MOD_COMMANDS, handleModCommand, modLicenseEmbed, setHubUrl };

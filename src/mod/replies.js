@@ -8,7 +8,7 @@ const { getMod } = require('./config');
 
 const MAX = 50;
 const cooldowns = new Map(); // servidor:resposta:canal -> última vez
-const MATCH = ['word', 'exact', 'starts', 'contains'];
+const MATCH = ['word', 'exact', 'starts', 'contains', 'wild'];
 const SNOW = /^\d{17,20}$/;
 const plain = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
@@ -17,12 +17,14 @@ const list = (guild) => (storage.getGuildState(guild.id).modReplies ??= []);
 function clean(raw) {
   const triggers = [...new Set((Array.isArray(raw.triggers) ? raw.triggers : []).map((t) => String(t).trim().slice(0, 100)).filter((t) => plain(t)))].slice(0, 20);
   if (!triggers.length) throw new Error('Escreva pelo menos um gatilho.');
+  const match = MATCH.includes(raw.match) ? raw.match : 'word';
+  if (match === 'wild') for (const w of triggers) if (plain(w).replace(/[*\s]/g, '').length < 2) throw new Error(`"${w}" é curto demais.`);
   const channels = [...new Set((Array.isArray(raw.channelIds) ? raw.channelIds : []).map(String))].slice(0, 50);
   if (channels.some((c) => !SNOW.test(c))) throw new Error('Canal inválido.');
   const roles = [...new Set((Array.isArray(raw.roleIds) ? raw.roleIds : []).map(String))].slice(0, 50);
   if (roles.some((c) => !SNOW.test(c))) throw new Error('Cargo inválido.');
   return {
-    name: String(raw.name || triggers[0]).trim().slice(0, 60), on: raw.on !== false, triggers, match: MATCH.includes(raw.match) ? raw.match : 'word',
+    name: String(raw.name || triggers[0]).trim().slice(0, 60), on: raw.on !== false, triggers, match,
     channelIds: channels, roleIds: roles, cooldown: Math.max(0, Math.min(3600, Math.floor(Number(raw.cooldown ?? 10)) || 0)),
     reply: raw.reply !== false, remove: Boolean(raw.remove), body: M.cleanBody(raw.body),
   };
@@ -58,6 +60,7 @@ function matches(text, trigger, mode) {
   const t = plain(text); const g = plain(trigger);
   if (!g) return false;
   if (mode === 'exact') return t === g;
+  if (mode === 'wild') return require('./rules').wild(t, g);
   if (mode === 'starts') return t.startsWith(g) && !isLetter(t[g.length]);
   if (mode === 'contains') return t.includes(g);
   for (let i = t.indexOf(g); i >= 0; i = t.indexOf(g, i + 1)) if (!isLetter(t[i - 1]) && !isLetter(t[i + g.length])) return true;

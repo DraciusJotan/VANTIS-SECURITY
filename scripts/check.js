@@ -13,7 +13,10 @@ for (const m of ['util', 'config', 'storage', 'incidents', 'lockdown', 'antiraid
 }
 
 const { buildCommands } = require('../src/commands');
-const cmds = buildCommands().map((c) => c.toJSON());
+const feat = require('../src/mod/feat');
+const cmds = [...buildCommands(), ...require('../src/mod/commands').buildModCommands(), ...feat.allCommands()].map((c) => c.toJSON());
+if (cmds.length > 100) throw new Error('Mais de 100 comandos: o Discord recusa.');
+for (const d of feat.all()) for (const n of d.commandNames || []) if (!cmds.some((c) => c.name === n)) throw new Error(`${d.id}: comando ${n} não existe`);
 let total = 0;
 for (const cmd of cmds) {
   const walk = (opts, prefix) => {

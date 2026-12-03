@@ -1518,3 +1518,64 @@ dialog.wide:has(.msg-edit) { max-width: 940px; }
 .rule-card .rule-on { margin-left: auto; }
 .rule-edit, .rule-sec, .rule-part, .rule-step { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 760px) { .savebar { bottom: 100px; } }
+/* ---------- funções ---------- */
+.feat-crumb { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.feat-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.feat-head .toggle.big { margin-top: 14px; flex: none; }
+.feat-opts, .feat-list, .feat-panel { margin-top: 20px; }
+.feat-opts { padding: 20px 22px; border: 1px solid var(--hair); border-radius: var(--r-lg); background: rgba(8, 4, 5, 0.28); }
+.feat-opts h2, .feat-panel h2 { margin: 0 0 14px; font-size: 17px; }
+.feat-opts > .row-actions { margin-top: 18px; }
+.feat-form { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.feat-form [hidden] { display: none; }
+.feat-form .hint { display: block; }
+.msg-field.short input { max-width: 160px; }
+.req-dot { color: var(--accent); }
+.multi-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.multi-pick select { width: auto; max-width: 100%; }
+.check-group { margin-top: 10px; }
+.check-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.check-head h2, .check-head h3 { margin: 0; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; margin-top: 8px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; min-height: 28px; }
+.check input { width: 16px; height: 16px; accent-color: var(--btn); flex: none; }
+.sub-list { display: grid; gap: 10px; justify-items: start; grid-template-columns: minmax(0, 1fr); }
+.sub-list > .rule-part { width: 100%; }
+.body-box { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.cmd-line { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--hair); }
+.cmd-line .grow { min-width: 0; }
+.cmd-line p { margin: 2px 0 0; }
+.feat-sub-nav { max-height: 46vh; overflow-y: auto; }
+.feat-sub-nav .dot { display: inline-block; margin-right: 8px; flex: none; }
+.hub-subhead { display: block; padding: 10px 12px 4px; font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+.table-wrap { overflow-x: auto; }
+.feat-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.feat-table th, .feat-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
+.feat-table th { color: var(--muted); font-weight: 500; }
+.feat-sub { padding: 10px 0; border-bottom: 1px solid var(--hair); }
+.feat-sub summary { cursor: pointer; overflow-wrap: anywhere; }
+.feat-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 16px 0; }
+.feat-stats .stat small { display: block; margin-top: 4px; }
+.day-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 14px; }
+.day-card { padding: 16px 18px; border: 1px solid var(--hair); border-radius: var(--r-md); min-width: 0; }
+.day-card h3 { margin: 0; font-size: 15px; }
+.day-tip { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.day-chart { width: 100%; height: auto; margin-top: 8px; }
+.day-chart g:focus { outline: none; }
+.day-chart g:hover .rev-bar, .day-chart g:focus .rev-bar { filter: brightness(1.25); }
+.top-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.top-list li { display: flex; gap: 10px; }
+.top-list .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dmsg-fields { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; }
+.dmsg-fields > div { width: 100%; }
+.dmsg-fields > .inline { width: auto; min-width: 28%; }
+@media (max-width: 640px) { .feat-opts { padding: 16px; } .cmd-line { flex-wrap: wrap; } .cmd-line .grow { flex: 1 1 100%; } }
+
+html { color-scheme: dark; }
+* { scrollbar-color: rgba(255,255,255,.18) transparent; }
+.feat-sub-nav { max-height: none; overflow: visible; }
+.msg-field label.msg-on { display: flex; }
+.msg-field label.check { display: flex; margin: 0; }
+.msg-field label.check input[type=checkbox] { width: 16px; margin: 0; }
+.msg-field .toggle input { margin: 0; }
+.feat-opts .row-actions, .feat-list .row-actions, .feat-panel .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

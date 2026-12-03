@@ -7,6 +7,7 @@
  */
 const http = require('node:http');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const fs = require('node:fs');
 const path = require('node:path');
 const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
@@ -43,7 +44,35 @@ const STATIC = {
 const SESSION_TTL = 7 * 24 * 3_600_000;
 const SNOWFLAKE = /^\d{17,20}$/;
 
-const sessions = new Map(); // id -> { user, expires }
+// As sessões sobrevivem a reinícios. Só o resumo (hash) do código fica guardado: quem ler o banco não consegue entrar.
+const sessions = {
+  _all: () => (storage.getGuildState('__sessions__').list ??= {}),
+  _key: (id) => crypto.createHash('sha256').update(String(id)).digest('hex'),
+  _save: () => storage.saveGuildState('__sessions__'),
+  get(id) { return this._all()[this._key(id)]; },
+  set(id, s) { this._all()[this._key(id)] = s; this._save(); },
+  delete(id) { delete this._all()[this._key(id)]; this._save(); },
+  sweep(now) { const all = this._all(); let n = 0; for (const [k, s] of Object.entries(all)) if (!(s.expires > now)) { delete all[k]; n++; } if (n) this._save(); },
+};
+
+/** Arquivos do site: lidos e comprimidos uma vez. O navegador guarda e só baixa de novo quando o arquivo muda. */
+const assets = new Map();
+const hashOf = (file) => crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC_DIR, file))).digest('hex').slice(0, 12);
+function asset(route) {
+  const [file, type] = STATIC[route];
+  const mtime = fs.statSync(path.join(PUBLIC_DIR, file)).mtimeMs;
+  const old = assets.get(route);
+  if (old && old.mtime === mtime && !/html/.test(type)) return old;
+  let body = fs.readFileSync(path.join(PUBLIC_DIR, file));
+  // páginas apontam para a versão atual de cada arquivo
+  if (/html/.test(type)) body = Buffer.from(body.toString('utf8').replace(/(href|src)="(\/[\w.-]+\.(?:js|css))"/g, (m, a, p) => (STATIC[p] ? `${a}="${p}?v=${hashOf(STATIC[p][0])}"` : m)));
+  const etag = `"${crypto.createHash('sha256').update(body).digest('hex').slice(0, 16)}"`;
+  if (old?.etag === etag) return old;
+  const text = /text|javascript/.test(type);
+  const a = { body, type, etag, mtime, v: text ? etag.slice(1, 13) : null, br: text ? zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }) : null, gz: text ? zlib.gzipSync(body, { level: 9 }) : null };
+  assets.set(route, a);
+  return a;
+}
 const checkpoints = new Map(); // sessão -> { at } (passo do link da key grátis)
 const pendingStates = new Map(); // state -> expires
 const lastRestore = new Map(); // guildId -> { at, ok, actions, details, error }
@@ -55,7 +84,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
   setInterval(() => {
     const now = Date.now();
-    for (const [k, s] of sessions) if (s.expires < now) sessions.delete(k);
+    sessions.sweep(now);
     for (const [k, c] of checkpoints) if (now - c.at > 30 * 60_000) checkpoints.delete(k);
     for (const [k, t] of pendingStates) if (t < now) pendingStates.delete(k);
   }, 10 * 60_000).unref();
@@ -73,7 +102,12 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     res.writeHead(status, { ...headers, 'Content-Type': type, 'Cache-Control': 'no-store', ...extra });
     res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
   }
-  const json = (res, status, body) => send(res, status, body);
+  function json(res, status, body) {
+    const text = JSON.stringify(body);
+    // respostas grandes vão comprimidas
+    if (text.length > 2000 && /\bgzip\b/.test(String(res.req?.headers['accept-encoding'] || ''))) return send(res, status, zlib.gzipSync(text, { level: 5 }), undefined, { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+    return send(res, status, text);
+  }
   const fail = (res, status, message) => json(res, status, { error: message });
 
   function redirect(res, location, cookies = []) {
@@ -98,17 +132,17 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     const id = parseCookies(req).vs_session;
     const s = id && sessions.get(id);
     if (!s || s.expires < Date.now()) return null;
-    s.id = id;
+    Object.defineProperty(s, 'id', { value: id, enumerable: false, writable: true, configurable: true }); // o código em si nunca é gravado
     return s;
   }
 
-  function readBody(req) {
+  function readBody(req, max = 16_384) {
     return new Promise((resolve, reject) => {
       let size = 0;
       const chunks = [];
       req.on('data', (c) => {
         size += c.length;
-        if (size > 16_384) {
+        if (size > max) {
           reject(Object.assign(new Error('Corpo muito grande'), { status: 413 }));
           req.destroy();
         } else chunks.push(c);
@@ -302,6 +336,12 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
   const modAi = require('../mod/ai');
   const modAppeals = require('../mod/appeals');
   const modInvites = require('../mod/invites');
+  const modRules = require('../mod/rules');
+  const modHistory = require('../mod/history');
+  // o Hub mostra as etapas de warns já juntas, venham da lista nova ou das opções antigas
+  const modView = (mod) => ({ ...mod, warnSteps: modConfig.stepsOf(mod) });
+  const modSpecView = Object.fromEntries(Object.entries(modConfig.MOD_SPEC).map(([id, g]) => [id, { ...g, options: g.options.filter((o) => !o.hidden) }]));
+  const modAutomod = require('../mod/automod');
   const modStats = require('../mod/stats');
 
   const channelList = (guild) => [...guild.channels.cache.values()]
@@ -377,8 +417,9 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       return json(res, 200, {
         ...base,
         locked: false,
-        mod,
-        spec: modConfig.MOD_SPEC,
+        mod: modView(mod),
+        spec: modSpecView,
+        rulesOn: modRules.list(guild).filter((r) => r.on).length,
         presets: Object.fromEntries(Object.entries(modConfig.PRESETS).map(([id, p]) => [id, { label: p.label, text: p.text }])),
         aiAvailable: modAi.available(),
         channels: channelList(guild),
@@ -416,13 +457,13 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // PATCH /api/guilds/:id/mod — altera a configuração do Mod
     if (!rest.length && method === 'PATCH') {
       try {
-        const changed = modConfig.updateMod(state, body);
+        const changed = modHistory.change(guild, session.user, () => modConfig.updateMod(state, body));
         if (changed.includes('invEnabled') && modConfig.getMod(state).invEnabled) modInvites.load(guild);
         if (changed.length) {
           storage.saveGuildState(guild.id);
           console.log(`[mod] ${session.user.username} alterou ${changed.join(', ')} em ${guild.name}`);
         }
-        return json(res, 200, { ok: true, changed: changed.length, mod: modConfig.getMod(state) });
+        return json(res, 200, { ok: true, changed: changed.length, mod: modView(modConfig.getMod(state)) });
       } catch (e) {
         return fail(res, 400, e.message);
       }
@@ -430,10 +471,37 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // POST /api/guilds/:id/mod/preset {name} — aplica um pacote pronto (leve, equilibrado, rígido)
     if (rest[0] === 'preset' && method === 'POST') {
       try {
-        const changed = modConfig.applyPreset(state, String(body.name || ''));
+        const changed = modHistory.change(guild, session.user, () => modConfig.applyPreset(state, String(body.name || '')));
         storage.saveGuildState(guild.id);
         console.log(`[mod] ${session.user.username} aplicou o pacote ${body.name} em ${guild.name}`);
-        return json(res, 200, { ok: true, changed: changed.length, mod: modConfig.getMod(state) });
+        return json(res, 200, { ok: true, changed: changed.length, mod: modView(modConfig.getMod(state)) });
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+    // /api/guilds/:id/mod/rules — regras montadas pela equipe
+    if (rest[0] === 'rules') {
+      const send = (extra = {}) => json(res, 200, { rules: modRules.list(guild), ...extra });
+      const copy = (id) => { const r = modRules.find(guild, id); return r ? JSON.parse(JSON.stringify(r)) : null; };
+      const log = (what, id, before) => { console.log(`[regras] ${session.user.username}: ${what} em ${guild.name}`); modHistory.record(guild, session.user, what, { rule: { id, before } }); };
+      try {
+        if (!rest[1] && method === 'GET') return send({ catalog: modRules.catalog() });
+        if (!rest[1] && method === 'POST') { const r = modRules.create(guild, body); log(`Criou a regra ${r.name}`, r.id, null); return send(); }
+        if (rest[1] === 'order' && method === 'PUT') { modRules.reorder(guild, body.ids); return send(); }
+        if (rest[1] === 'test' && method === 'POST') return json(res, 200, modRules.preview(guild, body.rule, body.text, modAutomod.tools));
+        if (rest[1] && method === 'PUT') { const before = copy(rest[1]); const r = modRules.update(guild, rest[1], body); log(`Mudou a regra ${r.name}`, r.id, before); return send(); }
+        if (rest[1] && method === 'DELETE') { const before = copy(rest[1]); modRules.remove(guild, rest[1]); log(`Apagou a regra ${before.name}`, rest[1], before); return send(); }
+      } catch (e) {
+        return fail(res, 400, e.message);
+      }
+    }
+    // /api/guilds/:id/mod/history — quem mudou o quê; export e import da configuração
+    if (rest[0] === 'history') {
+      try {
+        if (!rest[1] && method === 'GET') return json(res, 200, { history: modHistory.view(guild) });
+        if (/^\d+$/.test(rest[1] || '') && rest[2] === 'undo' && method === 'POST') { modHistory.undo(guild, session.user, rest[1]); return json(res, 200, { history: modHistory.view(guild) }); }
+        if (rest[1] === 'export' && method === 'GET') return send(res, 200, JSON.stringify(modHistory.exportAll(guild), null, 1), undefined, { 'Content-Disposition': `attachment; filename="vantis-mod-${guild.id}.json"` });
+        if (rest[1] === 'import' && method === 'POST') return json(res, 200, modHistory.importAll(guild, session.user, body));
       } catch (e) {
         return fail(res, 400, e.message);
       }
@@ -649,7 +717,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     }
 
     const rest = parts.slice(3);
-    const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req);
+    const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req, 512_000);
     const by = session.user.id;
 
     // GET /api/guilds/:id
@@ -1163,8 +1231,14 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       const url = new URL(req.url, baseUrl);
 
       if (req.method === 'GET' && STATIC[url.pathname]) {
-        const [file, type] = STATIC[url.pathname];
-        return send(res, 200, fs.readFileSync(path.join(PUBLIC_DIR, file)), type);
+        const a = asset(url.pathname);
+        const fixed = a.v && url.searchParams.get('v') === a.v;
+        const extra = { 'Cache-Control': fixed ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: a.etag, Vary: 'Accept-Encoding' };
+        if (String(req.headers['if-none-match'] || '').replace(/^W\//, '') === a.etag) { res.writeHead(304, { ...headers, ...extra }); return res.end(); }
+        const accept = String(req.headers['accept-encoding'] || '');
+        if (a.br && /\bbr\b/.test(accept)) return send(res, 200, a.br, a.type, { ...extra, 'Content-Encoding': 'br' });
+        if (a.gz && /\bgzip\b/.test(accept)) return send(res, 200, a.gz, a.type, { ...extra, 'Content-Encoding': 'gzip' });
+        return send(res, 200, a.body, a.type, extra);
       }
       if (req.method === 'GET' && url.pathname === '/login') return login(res, url);
       if (url.pathname === '/webhooks/mercadopago') return mercadoPagoWebhook(req, res, url);

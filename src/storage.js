@@ -83,7 +83,7 @@ function fileDriver() {
         backupIndex.set(gid, metas);
       }
     },
-    async saveState(id, state) { writeJson(guildFile(id), state); },
+    async saveState(id, state) { writeJson(guildFile(id), state); try { sizes.set(id, fs.statSync(guildFile(id)).size); } catch { /* ignora */ } },
     async saveBackup(gid, b) { writeJson(path.join(backupDir(gid), `${b.id}.json`), b); },
     async loadBackup(gid, id) { return readJson(path.join(backupDir(gid), `${id}.json`), null); },
     async deleteBackup(gid, id) { try { fs.unlinkSync(path.join(backupDir(gid), `${id}.json`)); } catch { /* já não existe */ } },
@@ -146,10 +146,12 @@ function pgDriver() {
       }
     },
     async saveState(id, state) {
+      const text = JSON.stringify(state);
+      sizes.set(id, text.length);
       await pool.query(
         `INSERT INTO vs_guild_state (guild_id, data, updated_at) VALUES ($1, $2, now())
          ON CONFLICT (guild_id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
-        [id, JSON.stringify(state)],
+        [id, text],
       );
     },
     async saveBackup(gid, b) {
@@ -196,13 +198,16 @@ function getGuildState(guildId) {
 
 // Gravações do estado agrupadas por servidor (várias mudanças seguidas = 1 escrita).
 const pendingSaves = new Map();
+const sizes = new Map(); // tamanho da última gravação
+/** Registro pequeno grava em 0,25s. Registro grande espera mais, para juntar várias mudanças numa escrita só. */
+const saveDelay = (id) => { const n = sizes.get(id) || 0; return id.startsWith('__') || n < 100_000 ? 250 : n < 1_000_000 ? 2000 : 5000; };
 let saveFailedAt = null; // a última gravação falhou?
 function saveGuildState(guildId) {
   const state = states.get(guildId);
   if (!state) return;
   if (state.incidents.length > MAX_INCIDENTS) state.incidents.length = MAX_INCIDENTS;
   if (pendingSaves.has(guildId)) return;
-  pendingSaves.set(guildId, setTimeout(() => flushOne(guildId), 250));
+  pendingSaves.set(guildId, setTimeout(() => flushOne(guildId), saveDelay(guildId)));
 }
 async function flushOne(guildId) {
   clearTimeout(pendingSaves.get(guildId));

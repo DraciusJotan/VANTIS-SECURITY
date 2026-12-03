@@ -16,6 +16,7 @@ const { realEdit } = require('../edits');
 const smart = require('./smart');
 const M = require('../messages');
 const appeals = require('./appeals');
+const rules = require('./rules');
 
 // Lista pronta de palavrões e ofensas comuns (PT/EN). As do servidor somam a ela.
 const PRESET = [
@@ -230,10 +231,10 @@ const SMART_GROUPS = [...new Set(Object.values(smart.GROUP))];
 async function smartCheck(message, mod, { edited, foreign }) {
   const state = storage.getGuildState(message.guild.id);
   const all = (state.modStrikes ??= {});
-  const cut = Date.now() - smart.STRIKE_DAYS * 864e5;
+  const cut = Date.now() - mod.smartDays * 864e5;
   const strikes = (all[message.author.id] || []).filter((t) => t > cut);
   const ladder = [1, 2, 3, 4, 5].map((n) => mod[`smartStep${n}`]);
-  const hit = smart.judge(message, { norm: normalize(message.content), level: mod.smartLevel, strikes, foreign, edited, off: new Set(SMART_GROUPS.filter((k) => mod[k] === false)), learned: state.modLearn || {}, ladder });
+  const hit = smart.judge(message, { norm: normalize(message.content), level: mod.smartLevel === 'custom' ? mod.smartLimit : mod.smartLevel, days: mod.smartDays, strikes, foreign, edited, off: new Set(SMART_GROUPS.filter((k) => mod[k] === false)), learned: state.modLearn || {}, ladder });
   if (!hit) return false;
   const strikeAt = Date.now();
   all[message.author.id] = [...strikes, strikeAt].slice(-10);
@@ -244,18 +245,29 @@ async function smartCheck(message, mod, { edited, foreign }) {
   return true;
 }
 
+/** Registra uma ação do automod e devolve o número dela. */
+function addHit(message, rule, extra = {}) {
+  const state = storage.getGuildState(message.guild.id);
+  state.modHits = state.modHits || [];
+  const id = state.modHitSeq = (state.modHitSeq || 0) + 1;
+  state.modHits.unshift({ id, at: Date.now(), rule, userId: message.author.id, channelId: message.channelId, ...extra });
+  if (state.modHits.length > 1000) state.modHits.length = 1000;
+  storage.saveGuildState(message.guild.id);
+  return id;
+}
+/** O que as regras da equipe usam do automod. */
+const tools = {
+  normalize: (t) => normalize(t), wordMatches: (w, t, n) => wordMatches(w, t, n), preset: PRESET, isReaction: isReactionMessage,
+  burst: (message, b) => deleteBurst(message, b), hit: (message, name, ruleId) => addHit(message, name, { ruleId }),
+};
+
 /** Apaga, avisa e pune conforme a punição do filtro. */
 async function act(message, { rule, detail, action = 'delete', burst = [], minutes = null, notice = null, smartAt = null }, mod) {
   const guild = message.guild;
   await message.delete().catch(() => {});
   await deleteBurst(message, burst);
   const reason = `Automod: ${rule}${detail ? ` (${truncate(detail, 80)})` : ''}`;
-  const state = storage.getGuildState(guild.id);
-  state.modHits = state.modHits || [];
-  const hitId = state.modHitSeq = (state.modHitSeq || 0) + 1;
-  state.modHits.unshift({ id: hitId, at: Date.now(), rule, userId: message.author.id, channelId: message.channelId, ...(smartAt ? { smartAt } : {}) });
-  if (state.modHits.length > 1000) state.modHits.length = 1000;
-  storage.saveGuildState(guild.id);
+  const hitId = addHit(message, rule, smartAt ? { smartAt } : {});
 
   // aviso rápido no canal (some em 6s), no máximo um a cada 10s por pessoa
   const ck = `${guild.id}:${message.author.id}`;
@@ -263,7 +275,7 @@ async function act(message, { rule, detail, action = 'delete', burst = [], minut
     noticeCooldown.set(ck, Date.now());
     const out = M.build(guild, 'automodNotice', M.varsOf(guild, message.author, { rule, warning: notice || '' }), { content: `<@${message.author.id}>, sua mensagem foi removida: **${rule}**.${notice ? ` ${notice}` : ''}` });
     if (out) message.channel.send({ ...out, allowedMentions: { users: [message.author.id] } })
-      .then((m) => setTimeout(() => m.delete().catch(() => {}), 6000)).catch(() => {});
+      .then((m) => setTimeout(() => m.delete().catch(() => {}), (mod.automodNoticeSec || 6) * 1000)).catch(() => {});
   }
 
   const member = message.member;
@@ -275,8 +287,8 @@ async function act(message, { rule, detail, action = 'delete', burst = [], minut
     await C.punish(guild, { kind: 'kick', member, user: message.author, modId: guild.client.user.id, reason, auto: true, hitId }).catch(() => {});
   } else if (action === 'delete_ban' && member?.bannable) {
     await C.punish(guild, { kind: 'ban', member, user: message.author, modId: guild.client.user.id, reason, auto: true, hitId }).catch(() => {});
-  } else if (mod.logChannelId && mod.logMessages) {
-    const ch = await guild.channels.fetch(mod.logChannelId).catch(() => null);
+  } else if ((mod.logMessagesChannelId || mod.logChannelId) && mod.logMessages) {
+    const ch = await guild.channels.fetch(mod.logMessagesChannelId || mod.logChannelId).catch(() => null);
     if (ch?.isTextBased()) {
       const e = ui.base('Automod').setTitle('Mensagem apagada pelo automod')
         .addFields(...ui.row(ui.field('Membro', `<@${message.author.id}>`), ui.field('Canal', `<#${message.channelId}>`), ui.field('Regra', rule)),
@@ -305,6 +317,7 @@ async function undoMistake(guild, hitId, byId) {
       done.push(`${C.TYPES[c.type].label.toLowerCase()} retirado`);
     }
   } else if (c?.type === 'kick') done.push('a expulsão não dá para desfazer: convide a pessoa de novo');
+  if (h.ruleId) { rules.forgive(guild, h.ruleId, h.userId); done.push('não conta mais como reincidência'); }
   if (h.smartAt) {
     const l = state.modStrikes?.[h.userId];
     if (l) state.modStrikes[h.userId] = l.filter((t) => t !== h.smartAt);
@@ -362,8 +375,14 @@ async function onMessage(message, { edited = false } = {}) {
   const mod = getMod(storage.getGuildState(message.guild.id));
   if (!mod.enabled || exempt(message, mod)) return;
 
+  const wantInvites = (mod.automodEnabled && (mod.amInvites || mod.smartEnabled)) || rules.needs(message.guild, 'invites');
+  const foreign = wantInvites ? await foreignInvites(message) : null;
+  // as regras montadas pela equipe vêm antes de tudo
+  const own = rules.judge(message, tools, { edited, foreign });
+  for (const r of own.dry) rules.logDry(message, r).catch(() => {});
+  if (own.hit && (await rules.apply(message, own.hit, tools))) return true;
+
   if (mod.automodEnabled) {
-    const foreign = mod.amInvites || mod.smartEnabled ? await foreignInvites(message) : null;
     // as regras que a equipe configurou vêm primeiro; o inteligente cuida do resto
     const hit = checkRules(message, mod, { edited, foreign });
     if (hit) return act(message, hit, mod);
@@ -393,4 +412,4 @@ async function onMessage(message, { edited = false } = {}) {
   }
 }
 
-module.exports = { undoMistake, onButton, onMessage, onEdit, checkRules, normalize, wordRegex, wordMatches, PRESET, aiReady: ai.available };
+module.exports = { tools, undoMistake, onButton, onMessage, onEdit, checkRules, normalize, wordRegex, wordMatches, PRESET, aiReady: ai.available };

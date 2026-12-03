@@ -179,14 +179,14 @@ async function triggerEmergency(guild, { type, summary, details = [], executorId
 
 const nameShape = (n) => String(n).toLowerCase().replace(/[^\p{L}]/gu, '');
 /** Grupo de contas novas parecidas com a última que entrou: 4 com o mesmo nome, ou 6 criadas em 48 horas. */
-function cloneWave(joins, last) {
+function cloneWave(joins, last, config) {
   const fresh = [...new Map(joins.filter((j) => j.ageDays < 30).map((j) => [j.id, j])).values()];
   if (!last || last.ageDays >= 30) return null;
   const shape = nameShape(last.name);
   const twins = shape.length >= 4 ? fresh.filter((j) => nameShape(j.name) === shape) : [];
-  if (twins.length >= 4) return { list: twins, why: 'com nomes quase iguais' };
+  if (config.cloneNames && twins.length >= Math.max(3, config.cloneNames)) return { list: twins, why: 'com nomes quase iguais' };
   const batch = fresh.filter((j) => Math.abs(j.created - last.created) < 86_400_000);
-  if (batch.length >= 6) return { list: batch, why: 'criadas quase ao mesmo tempo' };
+  if (config.cloneBatch && batch.length >= Math.max(3, config.cloneBatch)) return { list: batch, why: 'criadas quase ao mesmo tempo' };
   return null;
 }
 
@@ -235,7 +235,7 @@ async function onMemberAdd(member) {
   // Contas em série: mesmo nome com números trocados, ou todas criadas quase juntas. Pega o raid lento, abaixo dos limites.
   const recent = hit(`clones:${guild.id}`, 5 * 60_000, { id: member.id, ageDays, name: member.user.username || '', created: member.user.createdTimestamp });
   if (!type) {
-    const clones = cloneWave(recent, recent[recent.length - 1]);
+    const clones = cloneWave(recent, recent[recent.length - 1], config);
     if (clones) {
       type = 'suspicious_accounts';
       wave = clones.list;

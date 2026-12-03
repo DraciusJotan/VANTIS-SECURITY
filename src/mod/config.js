@@ -19,9 +19,17 @@ const MOD_DEFAULTS = {
   warnTimeoutMin: 60,
   warnKickAt: 0,
   warnBanAt: 0,
+  warnSteps: null, // [{ at, kind, min }]; null = as três opções antigas acima
 
   // Automod: cada filtro tem a sua punição
   automodEnabled: false,
+  automodNoticeSec: 6,
+  smartLimit: 10,
+  smartDays: 7,
+  logMessagesChannelId: null,
+  logMembersChannelId: null,
+  logRolesChannelId: null,
+  logVoiceChannelId: null,
   automodNotice: true, // aviso rápido no canal quando uma mensagem é apagada
   automodTimeoutMin: 10, // duração do castigo quando a punição escolhida é "castigar"
   smartEnabled: false, // automod inteligente: decide sozinho, sem limites para configurar
@@ -129,10 +137,11 @@ const MOD_SPEC = {
       { key: 'dmOnAction', type: 'bool', label: 'Avisar o membro por DM', help: 'Quem for punido recebe uma mensagem privada com o motivo.' },
       { key: 'appealsEnabled', type: 'bool', label: 'Aceitar recursos pelo site', help: 'Quem for banido, castigado ou receber warn pode pedir revisão no Hub. A equipe responde em Recursos.' },
       { key: 'warnExpireDays', type: 'int', min: 0, max: 365, label: 'Validade do warn (dias)', help: 'Warns mais velhos que isso deixam de contar. Use 0 para nunca expirar.' },
-      { key: 'warnTimeoutAt', type: 'int', min: 0, max: 50, label: 'Castigar automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam a um castigo automático. 0 = desligado.' },
-      { key: 'warnTimeoutMin', type: 'int', min: 1, max: 40320, label: 'Duração desse castigo (minutos)', help: 'Quanto tempo dura o castigo automático por warns.', dependsOn: { key: 'warnTimeoutAt', gt: 0 } },
-      { key: 'warnKickAt', type: 'int', min: 0, max: 50, label: 'Expulsar automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam à expulsão automática. 0 = desligado.' },
-      { key: 'warnBanAt', type: 'int', min: 0, max: 50, label: 'Banir automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam ao banimento automático. 0 = desligado.' },
+      { key: 'warnSteps', type: 'steps', label: 'Punições por acúmulo de warns', help: 'O que acontece ao chegar em cada número de warns. Sem nenhuma, nada é automático.' },
+      { key: 'warnTimeoutAt', hidden: true, type: 'int', min: 0, max: 50, label: 'Castigar automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam a um castigo automático. 0 = desligado.' },
+      { key: 'warnTimeoutMin', hidden: true, type: 'int', min: 1, max: 40320, label: 'Duração desse castigo (minutos)', help: 'Quanto tempo dura o castigo automático por warns.', dependsOn: { key: 'warnTimeoutAt', gt: 0 } },
+      { key: 'warnKickAt', hidden: true, type: 'int', min: 0, max: 50, label: 'Expulsar automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam à expulsão automática. 0 = desligado.' },
+      { key: 'warnBanAt', hidden: true, type: 'int', min: 0, max: 50, label: 'Banir automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam ao banimento automático. 0 = desligado.' },
     ],
   },
   automod: {
@@ -142,19 +151,22 @@ const MOD_SPEC = {
     options: [
       { key: 'automodEnabled', type: 'bool', label: 'Ligar o Automod', help: 'Chave geral dos filtros abaixo. Desligada, nenhum filtro age.' },
       { key: 'smartEnabled', type: 'bool', label: 'Automod inteligente', help: 'Cuida sozinho de flood, repetição, golpes, conta invadida, menções, convites e ofensas de ódio. Avisa na primeira vez e aumenta o castigo se a pessoa repetir. Nunca expulsa nem bane.', dependsOn: on('automodEnabled') },
-      { key: 'smartLevel', type: 'choice', choices: [{ name: 'Leve', value: 'leve' }, { name: 'Normal (recomendado)', value: 'normal' }, { name: 'Rigoroso', value: 'rigoroso' }], label: 'Sensibilidade do inteligente', help: 'Quanto precisa acontecer para ele agir.', dependsOn: on('smartEnabled') },
+      { key: 'smartLevel', type: 'choice', choices: [{ name: 'Leve', value: 'leve' }, { name: 'Normal (recomendado)', value: 'normal' }, { name: 'Rigoroso', value: 'rigoroso' }, { name: 'Personalizada', value: 'custom' }], label: 'Sensibilidade do inteligente', help: 'Quanto precisa acontecer para ele agir.', dependsOn: on('smartEnabled') },
+      { key: 'smartLimit', type: 'int', min: 4, max: 40, label: 'Pontos para agir', help: 'Cada sinal ruim soma pontos, que somem com o tempo. Menor = mais rigoroso. O Normal usa 10.', dependsOn: { key: 'smartLevel', is: ['custom'] } },
+      { key: 'smartDays', type: 'int', min: 1, max: 90, label: 'Esquecer as repetições depois de', help: 'Sem novas infrações por esse tempo, a pessoa volta ao começo.', dependsOn: on('smartEnabled') },
       { key: 'smartFlood', type: 'bool', label: 'Inteligente: flood e repetição', help: 'Mensagens rápidas demais ou copiadas várias vezes.', dependsOn: on('smartEnabled') },
       { key: 'smartScam', type: 'bool', label: 'Inteligente: golpes', help: 'Links falsos, iscas e contas invadidas.', dependsOn: on('smartEnabled') },
       { key: 'smartInvites', type: 'bool', label: 'Inteligente: convites', help: 'Convites de outros servidores. O convite do seu é sempre permitido.', dependsOn: on('smartEnabled') },
       { key: 'smartMentions', type: 'bool', label: 'Inteligente: menções', help: 'Quem marca gente demais.', dependsOn: on('smartEnabled') },
       { key: 'smartHate', type: 'bool', label: 'Inteligente: ofensas de ódio', help: 'Ofensas racistas e parecidas. Palavrão comum não entra.', dependsOn: on('smartEnabled') },
       { key: 'smartStyle', type: 'bool', label: 'Inteligente: poluição', help: 'Maiúsculas, emojis e texto corrompido em excesso.', dependsOn: on('smartEnabled') },
-      { key: 'smartStep1', type: 'int', min: 0, max: 40320, label: '1ª vez: castigo (min)', help: 'Use 0 para só apagar e avisar. Cada pessoa volta ao começo depois de 7 dias.', dependsOn: on('smartEnabled') },
+      { key: 'smartStep1', type: 'int', min: 0, max: 40320, label: '1ª vez: castigo (min)', help: 'Use 0 para só apagar e avisar.', dependsOn: on('smartEnabled') },
       { key: 'smartStep2', type: 'int', min: 0, max: 40320, label: '2ª vez: castigo (min)', help: 'Use 0 para só apagar.', dependsOn: on('smartEnabled') },
       { key: 'smartStep3', type: 'int', min: 0, max: 40320, label: '3ª vez: castigo (min)', help: 'Use 0 para só apagar.', dependsOn: on('smartEnabled') },
       { key: 'smartStep4', type: 'int', min: 0, max: 40320, label: '4ª vez: castigo (min)', help: 'Use 0 para só apagar.', dependsOn: on('smartEnabled') },
       { key: 'smartStep5', type: 'int', min: 0, max: 40320, label: '5ª vez em diante: castigo (min)', help: '1440 minutos são 24 horas.', dependsOn: on('smartEnabled') },
-      { key: 'automodNotice', type: 'bool', label: 'Avisar no canal quando apagar', help: 'Mostra por 6 segundos "sua mensagem foi removida" para quem quebrou a regra.', dependsOn: on('automodEnabled') },
+      { key: 'automodNotice', type: 'bool', label: 'Avisar no canal quando apagar', help: 'Mostra por alguns segundos "sua mensagem foi removida". O texto muda na aba Mensagens.', dependsOn: on('automodEnabled') },
+      { key: 'automodNoticeSec', type: 'int', min: 2, max: 120, label: 'Quanto tempo o aviso fica', help: 'Depois disso o aviso é apagado.', dependsOn: on('automodNotice') },
       { key: 'automodTimeoutMin', type: 'int', min: 1, max: 40320, label: 'Duração do castigo (minutos)', help: 'Usada pelos filtros cuja punição é "Apagar e castigar".', dependsOn: on('automodEnabled') },
       { key: 'amBadWords', type: 'bool', label: 'Palavras proibidas', help: 'Apaga mensagens com palavras da lista, mesmo disfarçadas (p.u.t.a, PUUUTA).', dependsOn: on('automodEnabled') },
       { key: 'amBadWordsPreset', type: 'bool', label: 'Incluir a lista pronta de palavrões e ofensas', help: 'Uma lista comum em português e inglês, somada às suas palavras.', dependsOn: on('amBadWords') },
@@ -208,9 +220,13 @@ const MOD_SPEC = {
     options: [
       { key: 'logChannelId', type: 'channel', label: 'Canal de logs', help: 'Onde os registros são publicados. Use um canal que só a staff vê.' },
       { key: 'logMessages', type: 'bool', label: 'Mensagens apagadas e editadas', help: 'Mostra o conteúdo antes e depois.', dependsOn: on('logChannelId') },
+      { key: 'logMessagesChannelId', type: 'channel', label: 'Outro canal para as mensagens', help: 'Vazio = usa o canal de logs.', dependsOn: on('logMessages') },
       { key: 'logMembers', type: 'bool', label: 'Entradas, saídas e banimentos', help: 'Inclui a idade da conta de quem entra.', dependsOn: on('logChannelId') },
+      { key: 'logMembersChannelId', type: 'channel', label: 'Outro canal para os membros', help: 'Vazio = usa o canal de logs.', dependsOn: on('logMembers') },
       { key: 'logRoles', type: 'bool', label: 'Cargos e apelidos', help: 'Cargos dados ou tirados e trocas de apelido.', dependsOn: on('logChannelId') },
+      { key: 'logRolesChannelId', type: 'channel', label: 'Outro canal para os cargos', help: 'Vazio = usa o canal de logs.', dependsOn: on('logRoles') },
       { key: 'logVoice', type: 'bool', label: 'Canais de voz', help: 'Quem entrou, saiu ou trocou de canal de voz.', dependsOn: on('logChannelId') },
+      { key: 'logVoiceChannelId', type: 'channel', label: 'Outro canal para a voz', help: 'Vazio = usa o canal de logs.', dependsOn: on('logVoice') },
     ],
   },
   convites: {
@@ -280,6 +296,16 @@ const PRESETS = {
   },
 };
 
+// Onde cada opção aparece na tela: um bloco recolhível por assunto.
+const SECTIONS = [
+  ['Automod inteligente', /^smart/], ['Aviso no canal', /^automodNotice/], ['Palavras proibidas', /^(?:amBadWords|badWords)/], ['Convites', /^(?:amInvites|invites)/], ['Links', /^(?:amLinks|link)/],
+  ['Menções', /^(?:amMentions|mention)/], ['Maiúsculas', /^(?:amCaps|caps)/], ['Emojis', /^(?:amEmoji|emoji)/], ['Linhas demais', /^(?:amNewlines|newline)/], ['Texto corrompido', /^(?:amZalgo|zalgo)/],
+  ['Flood', /^(?:amFlood|flood)/], ['Quem fica de fora', /^amExempt/], ['Duração do castigo', /^automodTimeoutMin/],
+  ['Verificação', /^verify/], ['Contas novas e cargos', /^(?:minAccount|autoRole)/], ['Boas-vindas', /^welcome/], ['Saída', /^leave/],
+  ['Nudez', /^(?:aiNsfw|nsfw)/], ['Violência gráfica', /^(?:aiGore|gore)/], ['Texto tóxico', /^(?:aiText|toxic)/],
+];
+for (const g of Object.values(MOD_SPEC)) for (const o of g.options) { const sec = SECTIONS.find(([, re]) => re.test(o.key)); if (sec && g !== MOD_SPEC.convites) o.section = sec[0]; }
+
 const ALL_SPECS = () => Object.values(MOD_SPEC).flatMap((g) => g.options);
 
 const merged = new WeakSet(); // configs já completadas com os padrões (evita refazer a cada mensagem)
@@ -306,11 +332,43 @@ function depOk(dep, mod) {
 const SNOW = /^\d{17,20}$/;
 const DOMAIN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i;
 
-/** Valida e aplica uma alteração vinda do Hub. Devolve as chaves alteradas. */
-function updateMod(state, partial) {
+const labelOf = (key) => ALL_SPECS().find((s) => s.key === key)?.label || key;
+const STEP_KINDS = ['timeout', 'kick', 'ban', 'tempban'];
+const LEGACY_WARN = ['warnTimeoutAt', 'warnTimeoutMin', 'warnKickAt', 'warnBanAt'];
+
+/** Etapas por acúmulo de warns, venham da lista nova ou das três opções antigas. */
+function stepsOf(mod) {
+  if (mod.warnSteps) return mod.warnSteps;
+  // na regra antiga, com o mesmo número, valia a mais grave
+  const out = new Map();
+  if (mod.warnTimeoutAt) out.set(mod.warnTimeoutAt, { at: mod.warnTimeoutAt, kind: 'timeout', min: mod.warnTimeoutMin });
+  if (mod.warnKickAt) out.set(mod.warnKickAt, { at: mod.warnKickAt, kind: 'kick', min: 0 });
+  if (mod.warnBanAt) out.set(mod.warnBanAt, { at: mod.warnBanAt, kind: 'ban', min: 0 });
+  return [...out.values()].sort((a, b) => a.at - b.at);
+}
+
+function cleanSteps(v) {
+  if (v === null) return null;
+  if (!Array.isArray(v) || v.length > 20) throw new Error('Punições por warns: no máximo 20 etapas.');
+  const seen = new Set();
+  return v.map((s) => {
+    const at = Number(s?.at); const min = Number(s?.min || 0);
+    if (!Number.isInteger(at) || at < 1 || at > 100 || seen.has(at)) throw new Error('Punições por warns: cada etapa precisa de um número diferente, de 1 a 100.');
+    seen.add(at);
+    if (!STEP_KINDS.includes(s.kind)) throw new Error('Punições por warns: opção inválida.');
+    const timed = s.kind === 'timeout' || s.kind === 'tempban';
+    const top = s.kind === 'timeout' ? 40_320 : 525_600;
+    if (timed && (!Number.isInteger(min) || min < 1 || min > top)) throw new Error(s.kind === 'timeout' ? 'O castigo vai de 1 minuto a 28 dias.' : 'O banimento temporário vai de 1 minuto a 365 dias.');
+    return { at, kind: s.kind, min: timed ? min : 0 };
+  }).sort((a, b) => a.at - b.at);
+}
+
+/** Valida e aplica uma alteração vinda do Hub. Devolve as chaves alteradas. `exact`: valores já completos (desfazer, importar). */
+function updateMod(state, partial, { exact = false } = {}) {
   const mod = getMod(state);
   const specs = ALL_SPECS();
   const changed = [];
+  const next = {}; // valida tudo antes: um erro no meio não deixa a configuração pela metade
   for (const [key, raw] of Object.entries(partial || {})) {
     const spec = specs.find((s) => s.key === key);
     if (!spec && key !== 'enabled') throw new Error(`Opção desconhecida: ${key}`);
@@ -336,8 +394,12 @@ function updateMod(state, partial) {
     } else if (type === 'text') {
       v = String(v ?? '').slice(0, spec.max || 500);
     }
-    if (JSON.stringify(mod[key]) !== JSON.stringify(v)) { mod[key] = v; changed.push(key); }
+    else if (type === 'steps') v = cleanSteps(v);
+    next[key] = v;
   }
+  // mexer nas opções antigas (ex.: pacote pronto) troca a lista de etapas
+  if (!exact && !('warnSteps' in next) && LEGACY_WARN.some((k) => k in next && next[k] !== mod[k])) next.warnSteps = null;
+  for (const [key, v] of Object.entries(next)) if (JSON.stringify(mod[key]) !== JSON.stringify(v)) { mod[key] = v; changed.push(key); }
   if (changed.length) mod.configured = true;
   return changed;
 }
@@ -349,4 +411,4 @@ function applyPreset(state, name) {
   return updateMod(state, preset.values);
 }
 
-module.exports = { MOD_VERSION, MOD_DEFAULTS, MOD_SPEC, ACTIONS, PRESETS, getMod, updateMod, applyPreset, depOk };
+module.exports = { ALL_SPECS, labelOf, stepsOf, MOD_VERSION, MOD_DEFAULTS, MOD_SPEC, ACTIONS, PRESETS, getMod, updateMod, applyPreset, depOk };

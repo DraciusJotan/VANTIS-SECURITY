@@ -14,7 +14,7 @@ const plain = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').to
 
 const list = (guild) => (storage.getGuildState(guild.id).modReplies ??= []);
 
-function clean(guild, raw) {
+function clean(raw) {
   const triggers = [...new Set((Array.isArray(raw.triggers) ? raw.triggers : []).map((t) => String(t).trim().slice(0, 100)).filter((t) => plain(t)))].slice(0, 20);
   if (!triggers.length) throw new Error('Escreva pelo menos um gatilho.');
   const channels = [...new Set((Array.isArray(raw.channelIds) ? raw.channelIds : []).map(String))].slice(0, 50);
@@ -32,7 +32,7 @@ function create(guild, raw) {
   const l = list(guild);
   if (l.length >= MAX) throw new Error(`No máximo ${MAX} respostas por servidor.`);
   const st = storage.getGuildState(guild.id);
-  const r = { id: `r${(st.modReplySeq = (st.modReplySeq || 0) + 1)}`, ...clean(guild, raw) };
+  const r = { id: `r${(st.modReplySeq = (st.modReplySeq || 0) + 1)}`, ...clean(raw) };
   l.push(r);
   storage.saveGuildState(guild.id);
   return r;
@@ -40,7 +40,7 @@ function create(guild, raw) {
 function update(guild, id, raw) {
   const r = list(guild).find((x) => x.id === id);
   if (!r) throw new Error('Resposta não encontrada.');
-  Object.assign(r, clean(guild, raw)); for (const k of cooldowns.keys()) if (k.startsWith(`${guild.id}:${id}:`)) cooldowns.delete(k);
+  Object.assign(r, clean(raw)); for (const k of cooldowns.keys()) if (k.startsWith(`${guild.id}:${id}:`)) cooldowns.delete(k);
   storage.saveGuildState(guild.id);
   return r;
 }
@@ -84,4 +84,4 @@ async function onMessage(message) {
   return true;
 }
 
-module.exports = { list, create, update, remove, matches, onMessage, MAX };
+module.exports = { clean, list, create, update, remove, matches, onMessage, MAX };

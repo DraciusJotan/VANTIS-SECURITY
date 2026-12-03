@@ -9,7 +9,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const storage = require('../storage');
 const ui = require('../ui');
 const { ts, truncate, errMsg, BOT_NAME } = require('../util');
-const { getMod } = require('./config');
+const { getMod, stepsOf } = require('./config');
 const M = require('../messages');
 
 const DM_ID = { warn: 'dmWarn', timeout: 'dmTimeout', kick: 'dmKick', ban: 'dmBan', tempban: 'dmBan', unban: 'dmFree', untimeout: 'dmFree' };
@@ -182,16 +182,12 @@ async function escalate(guild, member, modId) {
   const state = storage.getGuildState(guild.id);
   const mod = getMod(state);
   const n = activeWarns(state, member.id).length;
-  const steps = [
-    ['ban', mod.warnBanAt],
-    ['kick', mod.warnKickAt],
-    ['timeout', mod.warnTimeoutAt],
-  ].filter(([, at]) => at && n === at);
-  if (!steps.length) return [];
-  const [kind] = steps[0];
+  const step = stepsOf(mod).find((s) => s.at === n);
+  if (!step) return [];
+  const { kind } = step;
   const reason = `Chegou a ${n} warns`;
   try {
-    const r = await punish(guild, { kind, member, user: member.user, modId, reason, durationMs: kind === 'timeout' ? mod.warnTimeoutMin * 6e4 : null, auto: true });
+    const r = await punish(guild, { kind, member, user: member.user, modId, reason, durationMs: step.min ? step.min * 6e4 : null, auto: true });
     return [r.case];
   } catch {
     return [];

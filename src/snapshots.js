@@ -14,7 +14,7 @@ const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 const DAY = 86_400_000;
 const KEEP = 14;
-const SKIP = new Set(['__status__']);
+const SKIP = new Set(['__status__', '__sessions__']);
 const VALID = /^snap-\d{13}$/;
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');

@@ -21,6 +21,8 @@ const DEFAULT_CONFIG = {
   minAccountAgeDays: 7,
   newAccountLimit: 5,
   newAccountWindowSec: 30,
+  cloneNames: 4, // contas novas com nome quase igual em 5 min (0 = desligado)
+  cloneBatch: 6, // contas novas criadas quase juntas em 5 min (0 = desligado)
   raidJoinAction: 'kick', // none | kick | ban — aplicado a quem entrou durante a onda
 
   // Ações estruturais (contadas por executor, via registro de auditoria)
@@ -101,6 +103,8 @@ const CONFIG_SPEC = {
       { opt: 'idade_minima_dias', key: 'minAccountAgeDays', type: 'int', min: 0, max: 365, label: 'Conta suspeita se mais nova que (dias)', help: 'Contas criadas há menos dias que isso são consideradas suspeitas.' },
       { opt: 'contas_novas_limite', key: 'newAccountLimit', type: 'int', min: 2, max: 500, label: 'Contas suspeitas para disparar', help: 'Quantas contas suspeitas entrando juntas contam como raid.' },
       { opt: 'contas_novas_janela_seg', key: 'newAccountWindowSec', type: 'int', min: 3, max: 3600, label: 'Janela das contas suspeitas (s)', help: 'Período (em segundos) em que as contas suspeitas são contadas.' },
+      { opt: 'clones_nome', key: 'cloneNames', type: 'int', min: 0, max: 100, label: 'Contas novas com nome quase igual', help: 'Quantas, em 5 minutos, contam como raid. Use 0 para desligar. O menor limite é 3.' },
+      { opt: 'clones_lote', key: 'cloneBatch', type: 'int', min: 0, max: 100, label: 'Contas novas criadas quase juntas', help: 'Quantas, em 5 minutos, contam como raid. Use 0 para desligar. O menor limite é 3.' },
       { opt: 'acao_raid', key: 'raidJoinAction', type: 'choice', choices: ACTION_CHOICES.join, label: 'Ação sobre quem entrou na onda', help: 'O que fazer com quem entrou durante a onda que disparou o alarme.' },
     ],
   },

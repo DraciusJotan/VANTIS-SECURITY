@@ -9,8 +9,8 @@
   const root = document.getElementById('app');
   const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
   // VANTIS Mod: área separada, com assinatura própria
-  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Configuração']];
-  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', messages: 'msg', replies: 'bot', invites: 'link', config: 'sliders' };
+  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['rules', 'Regras'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Configuração'], ['history', 'Histórico']];
+  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', messages: 'msg', replies: 'bot', invites: 'link', config: 'sliders', rules: 'shield', history: 'restore' };
   const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['convites', 'Convites'], ['entrada', 'Entrada de membros']];
   const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
   const isMod = () => S.product === 'mod' && canSeeMod();
@@ -1031,11 +1031,13 @@
   /** Escurece e bloqueia as opções cuja dependência está desligada, com o aviso do porquê. */
   function applyDeps(specs, get) {
     const byKey = Object.fromEntries(specs.map((sp) => [sp.key, sp]));
+    // a opção só vale se a de cima também valer
+    const free = (sp) => !sp?.dependsOn || (depOk(sp.dependsOn, get) && (!sp.dependsOn.key || free(byKey[sp.dependsOn.key])));
     for (const sp of specs) {
       if (!sp.dependsOn) continue;
       const row = document.querySelector(`.cfg-row[data-key="${CSS.escape(sp.key)}"]`);
       if (!row) continue;
-      const ok = depOk(sp.dependsOn, get);
+      const ok = free(sp);
       row.classList.toggle('locked', !ok);
       row.querySelectorAll('input, select, textarea, button').forEach((c) => { c.disabled = !ok; });
       let note = row.querySelector('.dep-note');
@@ -1047,6 +1049,16 @@
         note.textContent = text;
       } else if (note) note.remove();
     }
+    // blocos: somem quando nada dentro vale, e o selo acompanha a chave principal
+    document.querySelectorAll('.cfg-sec').forEach((sec) => {
+      sec.hidden = !sec.querySelector('.cfg-row:not(.locked)');
+      const pill = sec.querySelector('[data-lead]');
+      if (!pill) return;
+      const lead = byKey[pill.dataset.lead];
+      const on = lead && get(lead.key) && depOk(lead.dependsOn, get);
+      pill.className = `sig ${on ? 'ok' : 'idle'}`;
+      pill.textContent = on ? 'Ligado' : 'Desligado';
+    });
   }
   const securitySpecs = () => Object.values(S.data?.spec || {}).flatMap((g) => g.options);
   const modSpecs = () => Object.values(S.data?.spec || {}).flatMap((g) => g.options);
@@ -1306,6 +1318,270 @@
     });
   }
 
+  // ================================================================ opções: tempo com unidade, blocos e busca
+  const UNITS = [['seg', 1], ['min', 60], ['horas', 3600], ['dias', 86400], ['semanas', 604800]];
+  const cleanLabel = (t) => t.replace(/\s*\((?:min|s|h|segundos|minutos|dias)\)/, '').replace(/\((?:min|s|h), /, '(');
+  /** Campo de tempo: número + unidade. Guarda sempre na unidade que a opção usa. */
+  function durationField({ id, value, min, max, base, onchange }) {
+    const total = Number(value) * base;
+    const units = UNITS.filter(([, n]) => n >= base && n <= max * base);
+    let unit = [...units].reverse().find(([, n]) => total && total % n === 0) || units[0];
+    const input = el('input', { type: 'number', id, min: '0', step: '1', inputmode: 'numeric', value: String(total / unit[1]) });
+    const sel = el('select', { 'aria-label': 'Unidade de tempo' }, units.map((u) => el('option', { value: u[0], selected: u === unit }, u[0])));
+    const read = () => {
+      const n = (Number(input.value) * unit[1]) / base;
+      const ok = input.value !== '' && Number.isInteger(n) && n >= min && n <= max;
+      input.setAttribute('aria-invalid', String(!ok));
+      const show = (x) => { const u = [...units].reverse().find(([, k]) => x && (x * base) % k === 0) || units[0]; return `${(x * base) / u[1]} ${u[0]}`; };
+      input.title = ok ? '' : `Entre ${show(min)} e ${show(max)}`;
+      if (ok) onchange(n);
+    };
+    input.addEventListener('input', read);
+    sel.addEventListener('change', () => { unit = units.find((u) => u[0] === sel.value); read(); });
+    return el('div', { class: 'dur-field' }, input, sel);
+  }
+  function baseOf(key) {
+    if (key === 'capsMin') return 0;
+    if (/Sec$/.test(key)) return 1;
+    if (/Min$|^smartStep\d$/.test(key)) return 60;
+    if (/Hours$/.test(key)) return 3600;
+    if (/Days$/.test(key)) return 86400;
+    return 0;
+  }
+
+  /** Linhas de um grupo; as que têm assunto ficam em blocos que abrem e fecham. */
+  function optionRows(specs, row, get) {
+    const out = [];
+    let cur = null;
+    for (const sp of specs) {
+      if (!sp.section) { out.push(row(sp)); cur = null; continue; }
+      if (!cur || cur.name !== sp.section) {
+        const key = `${S.guildId}:${sp.section}`;
+        const name = sp.section;
+        const body = el('div', { class: 'cfg-sec-body' });
+        const lead = specs.find((x) => x.section === name && x.type === 'bool');
+        const on = lead && get(lead.key) && depOk(lead.dependsOn, get);
+        const box = el('details', { class: 'cfg-sec', open: Boolean(S.openSec?.[key]), ontoggle: (e) => { (S.openSec ??= {})[key] = e.currentTarget.open; } },
+          el('summary', {}, el('b', {}, name), lead ? el('span', { 'data-lead': lead.key, class: `sig ${on ? 'ok' : 'idle'}` }, on ? 'Ligado' : 'Desligado') : null), body);
+        cur = { name, body };
+        out.push(box);
+      }
+      cur.body.append(row(sp));
+    }
+    return out;
+  }
+  /** Busca: mostra só as opções que combinam, abrindo os blocos. */
+  function optionSearch() {
+    const norm = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const none = el('p', { class: 'hint', hidden: true }, 'Nenhuma opção com esse nome.');
+    const input = el('input', { type: 'search', class: 'opt-search', placeholder: 'Procurar uma opção', 'aria-label': 'Procurar uma opção', oninput: (e) => {
+      const q = norm(e.target.value.trim());
+      let found = 0;
+      document.querySelectorAll('.cfg-row').forEach((r) => { const hit = !q || norm(r.textContent).includes(q); r.classList.toggle('no-match', !hit); if (hit) found++; });
+      document.querySelectorAll('.cfg-sec').forEach((s) => {
+        const any = s.querySelector('.cfg-row:not(.no-match)');
+        s.classList.toggle('no-match', !any);
+        if (q) { s.dataset.was ??= String(s.open); s.open = Boolean(any); } else if (s.dataset.was) { s.open = s.dataset.was === 'true'; delete s.dataset.was; }
+      });
+      document.querySelectorAll('.set-card').forEach((c) => c.classList.toggle('no-match', Boolean(q) && !c.querySelector('.cfg-row:not(.no-match)')));
+      none.hidden = found > 0;
+    } });
+    return el('div', { class: 'opt-search-box' }, input, none);
+  }
+
+  /** Punições por número de warns: quantas etapas a equipe quiser. */
+  const STEP_KINDS = [['timeout', 'Castigar'], ['kick', 'Expulsar'], ['tempban', 'Banir por um tempo'], ['ban', 'Banir para sempre']];
+  function stepsControl(id, value, set) {
+    const list = JSON.parse(JSON.stringify(value || []));
+    const box = el('div', { class: 'steps', id });
+    const push = () => set(JSON.parse(JSON.stringify(list)));
+    const draw = () => box.replaceChildren(
+      ...list.map((s, i) => {
+        const at = el('input', { type: 'number', min: '1', max: '100', value: String(s.at), 'aria-label': 'Número de warns', oninput: (e) => { s.at = Number(e.target.value); push(); } });
+        const kind = el('select', { 'aria-label': 'O que fazer', onchange: (e) => { s.kind = e.target.value; s.min = { timeout: 60, tempban: 1440 }[s.kind] || 0; push(); draw(); } }, STEP_KINDS.map(([v, l]) => el('option', { value: v, selected: v === s.kind }, l)));
+        return el('div', { class: 'step-row' }, el('span', {}, 'Com'), at, el('span', {}, 'warns:'), kind,
+          s.kind === 'timeout' || s.kind === 'tempban' ? durationField({ value: s.min, min: 1, max: s.kind === 'timeout' ? 40320 : 525600, base: 60, onchange: (n) => { s.min = n; push(); } }) : null,
+          el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Tirar a etapa ${i + 1}`, onclick: () => { list.splice(i, 1); push(); draw(); } }, 'Tirar'));
+      }),
+      list.length ? null : el('p', { class: 'hint' }, 'Nenhuma punição automática.'),
+      el('button', { class: 'btn ghost small', type: 'button', disabled: list.length >= 20, onclick: () => { list.push({ at: Math.min(100, Math.max(0, ...list.map((s) => s.at)) + 3), kind: 'timeout', min: 60 }); push(); draw(); } }, 'Adicionar etapa'));
+    const raw = box.replaceChildren.bind(box);
+    box.replaceChildren = (...n) => raw(...n.filter(Boolean));
+    draw();
+    return box;
+  }
+
+  // ================================================================ regras montadas pela equipe
+  const modCall = async (method, path, body, text) => {
+    try { const r = await api(method, `/api/guilds/${S.guildId}/mod/${path}`, body); if (text) toast(text); return r; }
+    catch (e) { toast(e.message, 'error'); return null; }
+  };
+  function partText(cat, p) {
+    const spec = cat[p.type];
+    if (!spec) return p.type;
+    const bits = spec.fields.map((f) => {
+      const v = p[f.key];
+      if (f.type === 'lines') return v?.length ? v.slice(0, 3).join(', ') + (v.length > 3 ? '…' : '') : '';
+      if (f.type === 'int') { const s = f.unit && { sec: 1, min: 60, day: 86400 }[f.unit] * v; const u = s && [...UNITS].reverse().find(([, n]) => s % n === 0); return u ? `${s / u[1]} ${u[0]}` : String(v); }
+      if (f.type === 'role') return `@${S.data.roles.find((r) => r.id === v)?.name || 'cargo apagado'}`;
+      if (f.type === 'channel') return `#${S.data.channels.find((c) => c.id === v)?.name || 'canal apagado'}`;
+      return '';
+    }).filter(Boolean);
+    return `${p.not ? 'NÃO ' : ''}${spec.label}${bits.length ? `: ${bits.join(' · ')}` : ''}`;
+  }
+  const idPicker = (ids, items, onchange) => {
+    const set = new Set(ids);
+    return el('div', { class: 'pick-list' }, items.map(([id, label]) => el('button', { type: 'button', class: `pick${set.has(id) ? ' on' : ''}`, 'aria-pressed': String(set.has(id)), onclick: (e) => {
+      if (set.has(id)) set.delete(id); else set.add(id);
+      e.currentTarget.classList.toggle('on', set.has(id)); e.currentTarget.setAttribute('aria-pressed', String(set.has(id))); onchange([...set]);
+    } }, label)));
+  };
+
+  function editRule(rule, D, redraw) {
+    const cat = D.catalog;
+    const st = { on: true, dry: false, edits: true, match: 'all', windowMin: 1440, conds: [], steps: [], channels: { mode: 'all', ids: [] }, roles: { mode: 'all', ids: [] }, name: '', ...JSON.parse(JSON.stringify(rule || {})) };
+    const fresh = (catalog, type) => ({ type, ...Object.fromEntries(catalog[type].fields.map((f) => [f.key, f.def ?? (f.type === 'lines' ? [] : '')])) });
+    const root = el('div', { class: 'rule-edit' });
+    const fieldOf = (f, p) => {
+      let ctl;
+      if (f.type === 'choice') ctl = el('select', { onchange: (e) => { p[f.key] = e.target.value; } }, f.choices.map(([v, l]) => el('option', { value: v, selected: v === p[f.key] }, l)));
+      else if (f.type === 'lines') { ctl = el('textarea', { rows: '3', class: 'list-area', oninput: (e) => { p[f.key] = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean); } }); ctl.value = (p[f.key] || []).join('\n'); }
+      else if (f.type === 'text') { ctl = el('textarea', { rows: '2', maxlength: String(f.max), oninput: (e) => { p[f.key] = e.target.value; } }); ctl.value = p[f.key] || ''; }
+      else if (f.type === 'int') {
+        ctl = f.unit ? durationField({ value: p[f.key], min: f.min, max: f.max, base: { sec: 1, min: 60, day: 86400 }[f.unit], onchange: (n) => { p[f.key] = n; } })
+          : el('input', { type: 'number', min: String(f.min), max: String(f.max), value: String(p[f.key]), oninput: (e) => { p[f.key] = Number(e.target.value); } });
+      } else {
+        const items = f.type === 'role' ? S.data.roles.map((r) => [r.id, `@${r.name}`]) : S.data.channels.map((c) => [c.id, `#${c.name}`]);
+        ctl = el('select', { onchange: (e) => { p[f.key] = e.target.value; } }, el('option', { value: '' }, 'Escolha'), items.map(([v, l]) => el('option', { value: v, selected: v === p[f.key] }, l)));
+      }
+      const lab = ctl.className === 'dur-field' ? 'div' : 'label';
+      return el(lab, { class: 'msg-field' }, el('span', { class: 'msg-label' }, f.label), ctl);
+    };
+    const part = (catalog, arr, i, { not = false } = {}) => {
+      const p = arr[i];
+      return el('div', { class: 'rule-part' },
+        el('div', { class: 'rule-part-head' },
+          not ? el('select', { class: 'mini', 'aria-label': 'Tem ou não tem', onchange: (e) => { p.not = e.target.value === '1'; } }, el('option', { value: '0', selected: !p.not }, 'Se'), el('option', { value: '1', selected: Boolean(p.not) }, 'Se NÃO')) : null,
+          el('select', { 'aria-label': 'Tipo', onchange: (e) => { const keep = p.not; arr[i] = fresh(catalog, e.target.value); if (keep) arr[i].not = true; draw(); } }, Object.entries(catalog).map(([v, s]) => el('option', { value: v, selected: v === p.type }, s.label))),
+          el('button', { class: 'btn ghost small', type: 'button', 'aria-label': 'Tirar', onclick: () => { arr.splice(i, 1); draw(); } }, 'Tirar')),
+        catalog[p.type].fields.length ? el('div', { class: 'rule-fields' }, catalog[p.type].fields.map((f) => fieldOf(f, p))) : null);
+    };
+    const scopeBox = (key, label, words, items) => el('div', { class: 'rule-scope' },
+      el('label', { class: 'msg-field' }, el('span', { class: 'msg-label' }, label), el('select', { onchange: (e) => { st[key].mode = e.target.value; draw(); } }, [['all', words[0]], ['only', words[1]], ['except', words[2]]].map(([v, l]) => el('option', { value: v, selected: v === st[key].mode }, l)))),
+      st[key].mode === 'all' ? null : idPicker(st[key].ids, items, (ids) => { st[key].ids = ids; }));
+    const check = (key, label) => el('label', { class: 'msg-on' }, el('span', { class: 'toggle' }, el('input', { type: 'checkbox', checked: st[key], onchange: (e) => { st[key] = e.target.checked; } }), el('span', {})), label);
+    const name = el('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Canal só de imagens', oninput: (e) => { st.name = e.target.value; } });
+    name.value = st.name;
+    const sample = el('textarea', { rows: '2', placeholder: 'Escreva uma mensagem de exemplo', 'aria-label': 'Mensagem de exemplo' });
+    const result = el('div', { class: 'hint', role: 'status' });
+    const test = el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+      const r = await modCall('POST', 'rules/test', { rule: st, text: sample.value });
+      if (!r) return;
+      result.replaceChildren(el('b', {}, r.match ? 'A regra agiria.' : 'A regra não agiria.'),
+        el('ul', {}, r.conds.map((c) => el('li', {}, `${cat.conditions[c.type].label}: ${c.live ? 'só dá para conferir no servidor' : c.ok ? 'sim' : 'não'}`))));
+    } }, 'Testar');
+    const sec = (title, help, ...nodes) => el('section', { class: 'rule-sec' }, el('h3', {}, title), help ? el('p', { class: 'hint' }, help) : null, ...nodes);
+    function draw() {
+      const nodes = [
+        sec('Nome', null, name, check('on', 'Ligada'), check('dry', 'Modo teste: só avisa nos logs, não faz nada')),
+        sec('Quando', 'O que a mensagem precisa ter.',
+          st.conds.length > 1 ? el('select', { 'aria-label': 'Como juntar', onchange: (e) => { st.match = e.target.value; } }, el('option', { value: 'all', selected: st.match === 'all' }, 'Todas as condições juntas'), el('option', { value: 'any', selected: st.match === 'any' }, 'Qualquer uma das condições')) : null,
+          ...st.conds.map((_, i) => part(cat.conditions, st.conds, i, { not: true })),
+          el('button', { class: 'btn ghost small', type: 'button', disabled: st.conds.length >= 10, onclick: () => { st.conds.push(fresh(cat.conditions, 'words')); draw(); } }, 'Adicionar condição')),
+        sec('Onde e para quem', 'Dono, administradores e equipe nunca são punidos.',
+          scopeBox('channels', 'Canais', ['Todos os canais', 'Só nestes', 'Todos, menos estes'], S.data.channels.map((c) => [c.id, `#${c.name}`])),
+          scopeBox('roles', 'Cargos', ['Todos os membros', 'Só quem tem estes', 'Todos, menos quem tem estes'], S.data.roles.map((r) => [r.id, `@${r.name}`])),
+          check('edits', 'Conferir também mensagens editadas')),
+        sec('O que fazer', 'Quem repete pode receber uma ação mais forte.',
+          ...st.steps.map((s, si) => el('div', { class: 'rule-step' },
+            el('div', { class: 'rule-part-head' }, el('span', {}, 'A partir da'), el('input', { class: 'mini', type: 'number', min: '1', max: '50', value: String(s.at), 'aria-label': 'A partir de qual vez', oninput: (e) => { s.at = Number(e.target.value); } }), el('span', {}, 'ª vez'),
+              st.steps.length > 1 ? el('button', { class: 'btn ghost small', type: 'button', onclick: () => { st.steps.splice(si, 1); draw(); } }, 'Tirar etapa') : null),
+            ...s.actions.map((_, i) => part(cat.actions, s.actions, i)),
+            el('button', { class: 'btn ghost small', type: 'button', disabled: s.actions.length >= 8, onclick: () => { s.actions.push(fresh(cat.actions, 'delete')); draw(); } }, 'Adicionar ação'))),
+          el('div', { class: 'row-actions' }, el('button', { class: 'btn ghost small', type: 'button', disabled: st.steps.length >= 8, onclick: () => { st.steps.push({ at: Math.max(0, ...st.steps.map((s) => s.at)) + (st.steps.length ? 2 : 1), actions: [fresh(cat.actions, 'delete')] }); draw(); } }, 'Adicionar etapa')),
+          el('div', { class: 'msg-field' }, el('span', { class: 'msg-label' }, 'Esquecer cada vez depois de'), durationField({ value: st.windowMin, min: 1, max: 525600, base: 60, onchange: (n) => { st.windowMin = n; } })),
+          el('p', { class: 'hint' }, 'Nos textos: ', Object.entries(cat.vars).map(([k, t]) => `{${k}} ${t}`).join(' · '))),
+        sec('Testar com um texto', null, sample, test, result),
+      ];
+      root.replaceChildren(...nodes);
+    }
+    draw();
+    const save = el('button', { class: 'btn', type: 'button', onclick: async () => {
+      const r = await modCall(rule?.id ? 'PUT' : 'POST', rule?.id ? `rules/${rule.id}` : 'rules', st, 'Regra salva. Já está valendo.');
+      if (r) { D.rules = r.rules; close(); redraw(); }
+    } }, 'Salvar regra');
+    const close = openDialog({ title: rule?.id ? `Regra: ${rule.name}` : 'Nova regra', wide: true, body: root, actions: [el('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Cancelar'), save] });
+  }
+
+  function viewRules() {
+    const gid = S.guildId;
+    const box = el('div', {}, el('p', { class: 'hint' }, 'Carregando…'));
+    let D = null;
+    const draw = () => {
+      const move = async (i, by) => { const ids = D.rules.map((r) => r.id); [ids[i], ids[i + by]] = [ids[i + by], ids[i]]; const r = await modCall('PUT', 'rules/order', { ids }); if (r) { D.rules = r.rules; draw(); } };
+      const blank = { conds: [{ type: 'words', list: [], mode: 'word' }], steps: [{ at: 1, actions: [{ type: 'delete' }] }] };
+      box.replaceChildren(
+        el('div', { class: 'row-actions' }, el('button', { class: 'btn', type: 'button', onclick: () => editRule(blank, D, draw) }, 'Criar regra'), el('span', { class: 'hint' }, `${D.rules.length} de ${D.catalog.max}. Vale a primeira que combinar, de cima para baixo.`)),
+        S.data.mod.enabled ? '' : el('p', { class: 'form-msg info mt-16' }, 'A moderação está pausada: nenhuma regra age até você ligar em Módulos.'),
+        D.rules.length ? el('div', { class: 'msg-list' }, D.rules.map((r, i) => el('article', { class: 'appeal rule-card' },
+          el('div', { class: 'inc-top' }, el('b', {}, r.name), el('span', { class: `sig ${r.on && !r.dry ? 'ok' : 'idle'}` }, !r.on ? 'Desligada' : r.dry ? 'Em teste' : 'Ligada'),
+            el('label', { class: 'toggle rule-on' }, el('input', { type: 'checkbox', checked: r.on, 'aria-label': `Ligar a regra ${r.name}`, onchange: async (e) => { const x = await modCall('PUT', `rules/${r.id}`, { ...r, on: e.target.checked }); if (x) D.rules = x.rules; draw(); } }), el('span', {}))),
+          el('p', { class: 'rule-line' }, el('small', {}, 'Quando'), r.conds.map((c) => partText(D.catalog.conditions, c)).join(r.match === 'any' ? ' OU ' : ' E ')),
+          r.steps.map((s) => el('p', { class: 'rule-line' }, el('small', {}, s.at === 1 && r.steps.length === 1 ? 'Faz' : `${s.at}ª vez`), s.actions.map((a) => partText(D.catalog.actions, a)).join(' + '))),
+          el('div', { class: 'row-actions' },
+            el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Editar: ${r.name}`, onclick: () => editRule(r, D, draw) }, 'Editar'),
+            el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Duplicar: ${r.name}`, onclick: () => editRule({ ...r, id: undefined, name: `${r.name} (cópia)`.slice(0, 60) }, D, draw) }, 'Duplicar'),
+            el('button', { class: 'btn ghost small', type: 'button', disabled: i === 0, 'aria-label': `Subir: ${r.name}`, onclick: () => move(i, -1) }, 'Subir'),
+            el('button', { class: 'btn ghost small', type: 'button', disabled: i === D.rules.length - 1, 'aria-label': `Descer: ${r.name}`, onclick: () => move(i, 1) }, 'Descer'),
+            el('button', { class: 'btn danger small', type: 'button', 'aria-label': `Apagar: ${r.name}`, onclick: async () => {
+              if (!(await confirmBox({ title: `Apagar a regra ${r.name}?`, text: 'Você pode trazer de volta na aba Histórico.', ok: 'Apagar' }))) return;
+              const x = await modCall('DELETE', `rules/${r.id}`, null, 'Regra apagada.'); if (x) { D.rules = x.rules; draw(); }
+            } }, 'Apagar'))))) : el('div', { class: 'empty mt-16' }, 'Nenhuma regra ainda. Crie do zero ou comece por um modelo abaixo.'),
+        el('section', { class: 'preset-card mt-16' }, el('div', {}, el('h2', {}, 'Começar por um modelo'), el('p', {}, 'Abre no editor para você mudar o que quiser. Nada vale antes de salvar.')),
+          el('div', { class: 'preset-grid' }, D.catalog.templates.map((t) => el('button', { class: 'preset', type: 'button', onclick: () => editRule(t, D, draw) }, el('b', {}, t.name), el('span', {}, t.conds.map((c) => partText(D.catalog.conditions, c)).join(t.match === 'any' ? ' OU ' : ' E '))))))
+      );
+    };
+    api('GET', `/api/guilds/${gid}/mod/rules`).then((r) => { if (S.guildId === gid) { D = r; draw(); } }).catch((e) => box.replaceChildren(el('div', { class: 'empty' }, e.message)));
+    return [pageHead('Regras', 'Monte as suas: quando acontecer isto, neste canal, faça aquilo.'), box];
+  }
+
+  // ================================================================ histórico e cópia da configuração
+  function viewHistory() {
+    const gid = S.guildId;
+    const box = el('div', {}, el('p', { class: 'hint' }, 'Carregando…'));
+    const draw = (D) => {
+      const file = el('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: async (e) => {
+        const f = e.target.files[0];
+        e.target.value = '';
+        if (!f) return;
+        let data;
+        try { if (f.size > 500_000) throw new Error('x'); data = JSON.parse(await f.text()); } catch { toast('Não consegui ler este arquivo.', 'error'); return; }
+        if (!(await confirmBox({ title: `Importar ${f.name}?`, text: 'As opções do Mod passam a ser as do arquivo. Regras e respostas do arquivo são somadas às suas.', ok: 'Importar' }))) return;
+        const r = await modCall('POST', 'history/import', data);
+        if (!r) return;
+        toast([`Importado: ${[`${r.changed} opção(ões)`, ...r.notes].join(', ')}.`, r.off ? `${r.off} ficou desligada porque usava canais ou cargos de outro servidor.` : '', r.skipped ? `${r.skipped} item(ns) não coube ou não é válido.` : ''].filter(Boolean).join(' '));
+        S.custom = null; S.modDirty = {}; await reloadMod();
+      } });
+      box.replaceChildren(
+        el('section', { class: 'preset-card' }, el('div', {}, el('h2', {}, 'Cópia da configuração'), el('p', {}, 'Guarde tudo num arquivo ou leve para outro servidor: opções, regras, respostas e mensagens.')),
+          el('div', { class: 'row-actions' }, el('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+            const r = await modCall('GET', 'history/export');
+            if (!r) return;
+            const a = el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(r, null, 1)], { type: 'application/json' })), download: `vantis-mod-${gid}.json` });
+            document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          } }, 'Baixar cópia'), el('button', { class: 'btn ghost small', type: 'button', onclick: () => file.click() }, 'Importar arquivo'), file)),
+        D.history.length ? el('div', { class: 'msg-list' }, D.history.map((h) => el('article', { class: 'appeal' },
+          el('div', { class: 'inc-top' }, el('b', {}, h.what), h.undone ? el('span', { class: 'sig idle' }, 'Desfeita') : null, el('span', { class: 'inc-when' }, `${h.by} · ${new Date(h.at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`)),
+          h.can ? el('div', { class: 'row-actions' }, el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Desfazer: ${h.what}`, onclick: async () => {
+            if (!(await confirmBox({ title: 'Desfazer esta mudança?', text: `${h.what} volta a ser como era antes dela.`, ok: 'Desfazer', danger: false }))) return;
+            const r = await modCall('POST', `history/${h.id}/undo`, {}, 'Mudança desfeita.');
+            if (r) { S.modDirty = {}; await reloadMod(); }
+          } }, 'Desfazer')) : null))) : el('div', { class: 'empty mt-16' }, 'Nenhuma mudança registrada ainda.'));
+    };
+    api('GET', `/api/guilds/${gid}/mod/history`).then((r) => { if (S.guildId === gid) draw(r); }).catch((e) => box.replaceChildren(el('div', { class: 'empty' }, e.message)));
+    return [pageHead('Histórico', 'Quem mudou o quê no Mod. Dá para voltar atrás.'), box];
+  }
+
   // ================================================================ VANTIS Mod
   async function openModGuild(id, tab) {
     const group = MOD_GROUPS.some(([g]) => g === tab);
@@ -1329,7 +1605,7 @@
   function renderModGuild() {
     clearTimeout(S.poll);
     const d = S.data;
-    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, messages: viewMessages, replies: viewReplies, invites: viewInvites, config: viewModConfig }[S.modTab];
+    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, messages: viewMessages, replies: viewReplies, invites: viewInvites, rules: viewRules, history: viewHistory, config: viewModConfig }[S.modTab];
     mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
     if (!d.locked && S.modTab === 'config') applyDeps(modSpecs(), modValue);
     flashPending();
@@ -1658,6 +1934,8 @@
     const id = `mcfg-${spec.key}`;
     const set = (val) => setModDirty(spec.key, val);
     if (spec.type === 'bool') return el('label', { class: 'toggle' }, el('input', { type: 'checkbox', id, checked: Boolean(v), onchange: (e) => set(e.target.checked) }), el('span', {}));
+    if (spec.type === 'steps') return stepsControl(id, v, set);
+    if (spec.type === 'int' && baseOf(spec.key)) return durationField({ id, value: v, min: spec.min, max: spec.max, base: baseOf(spec.key), onchange: set });
     if (spec.type === 'int') {
       return el('label', { class: 'num-field', for: id }, el('input', { type: 'number', id, min: spec.min, max: spec.max, step: '1', value: v, inputmode: 'numeric',
         oninput: (e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) set(n); } }));
@@ -1687,7 +1965,7 @@
     const d = S.data;
     const only = S.modSection;
     const groups = Object.entries(d.spec).filter(([id]) => !only || id === only);
-    const wide = (t) => ['roles', 'channels', 'words', 'domains', 'text'].includes(t);
+    const wide = (t) => ['roles', 'channels', 'words', 'domains', 'text', 'steps'].includes(t);
     const cards = groups.map(([id, group]) => el('section', { class: 'set-card', id: `mgrp-${id}` },
       el('div', { class: 'set-desc' }, el('h2', {}, group.title), el('p', {}, group.description),
         group.guide ? el('div', { class: 'guide-box' }, el('b', {}, 'Como usar'), el('p', {}, group.guide)) : null,
@@ -1698,13 +1976,13 @@
           catch (err) { toast(err.message, 'error'); }
           e.currentTarget.disabled = false;
         } }, 'Publicar mensagem de verificação') : null),
-      el('div', { class: 'set-body wide' }, group.options.map((spec) =>
+      el('div', { class: 'set-body wide' }, optionRows(group.options, (spec) =>
         el('div', { class: `cfg-row${wide(spec.type) ? ' stacked' : ''}${spec.key in S.modDirty ? ' dirty' : ''}`, 'data-mkey': spec.key, 'data-key': spec.key },
-          el('div', {}, el('label', { for: `mcfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help)),
-          el('div', { class: 'cfg-ctl' }, modControl(spec)))))));
+          el('div', {}, el('label', { for: `mcfg-${spec.key}`, class: 'cfg-label' }, cleanLabel(spec.label)), el('div', { class: 'hint' }, spec.help)),
+          el('div', { class: 'cfg-ctl' }, modControl(spec))), modValue))));
     const presets = !only || only === 'automod' ? [presetCard(), learnedCard()] : null;
-    if (only) return [pageHead(d.spec[only]?.title || 'Configuração', d.spec[only]?.description || ''), presets, cards];
-    return [pageHead('Configuração do Mod', 'O Mod chega desligado: nada age até você ligar. Escolha uma área no Hub para ver só ela.'), presets, cards];
+    if (only) return [pageHead(d.spec[only]?.title || 'Configuração', d.spec[only]?.description || ''), presets, optionSearch(), cards];
+    return [pageHead('Configuração do Mod', 'O Mod chega desligado: nada age até você ligar. Escolha uma área no Hub para ver só ela.'), presets, optionSearch(), cards];
   }
 
   /** Pacotes prontos: atalho para quem não quer ligar filtro por filtro. Só aplica com confirmação. */
@@ -1925,8 +2203,10 @@
     S.flashKey = null;
     const row = document.querySelector(`.cfg-row[data-key="${CSS.escape(key)}"]`);
     if (!row) return;
-    row.scrollIntoView({ block: 'center' });
+    const sec = row.closest('details');
+    if (sec) { sec.hidden = false; sec.open = true; }
     row.classList.add('flash');
+    row.scrollIntoView({ block: 'center' });
     row.querySelector('input, select')?.focus({ preventScroll: true });
     setTimeout(() => row.classList.remove('flash'), 1800);
   }
@@ -2701,13 +2981,6 @@
   const storeStatusCard = (on, title, text) => el('div', { class: `status-card ${on ? 'on' : 'off'}` }, el('i', { 'aria-hidden': 'true' }), el('div', {}, el('b', {}, title), el('span', {}, text)));
 
   // ---------------------------------------------------------------- configuração
-  function unitFor(key) {
-    if (/Sec$/.test(key)) return 's';
-    if (/Min$/.test(key)) return 'min';
-    if (/Hours$/.test(key)) return 'h';
-    if (/Days$/.test(key)) return 'dias';
-    return '';
-  }
   const valueOf = (key) => (key in S.dirty ? S.dirty[key] : S.data.config[key]);
 
   function setDirty(key, value) {
@@ -2726,12 +2999,12 @@
       return el('label', { class: 'toggle' },
         el('input', { type: 'checkbox', id, checked: Boolean(v), disabled: spec.key === 'enabled' && !d.access.canToggle, onchange: (e) => setDirty(spec.key, e.target.checked) }), el('span', {}));
     }
+    if (spec.type === 'int' && baseOf(spec.key)) return durationField({ id, value: v, min: spec.min, max: spec.max, base: baseOf(spec.key), onchange: (n) => setDirty(spec.key, n) });
     if (spec.type === 'int') {
       // Número com a unidade dentro do próprio campo.
       const input = el('input', { type: 'number', id, min: spec.min, max: spec.max, step: '1', value: v, inputmode: 'numeric',
         oninput: (e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) setDirty(spec.key, n); } });
-      const unit = unitFor(spec.key);
-      return el('label', { class: 'num-field', for: id }, input, unit ? el('span', { class: 'num-unit' }, unit) : null);
+      return el('label', { class: 'num-field', for: id }, input);
     }
     const select = (opts) => el('select', { id, onchange: (e) => setDirty(spec.key, e.target.value || null) }, opts);
     if (spec.type === 'choice') return select(spec.choices.map((c) => el('option', { value: c.value, selected: c.value === v }, c.name)));
@@ -2754,11 +3027,11 @@
         el('div', { class: 'set-body wide' },
           group.options.map((spec) =>
             el('div', { class: `cfg-row${spec.key in S.dirty ? ' dirty' : ''}`, 'data-key': spec.key },
-              el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help, spec.key === 'enabled' && !d.access.canToggle ? ' Só o Owner do Servidor, ou quem ele autorizou, pode mudar.' : '')),
+              el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, cleanLabel(spec.label)), el('div', { class: 'hint' }, spec.help, spec.key === 'enabled' && !d.access.canToggle ? ' Só o Owner do Servidor, ou quem ele autorizou, pode mudar.' : '')),
               el('div', { class: 'cfg-ctl' }, control(spec)))))));
     if (only) return [pageHead(d.spec[only]?.title || 'Configuração', GROUP_INTRO[only] || ''), cards];
     return [pageHead('Configuração', 'Ajuste como o bot detecta e responde a ataques. As mudanças valem na hora em que você salva. Escolha uma área no Hub para ver só ela.'),
-      cards, trustedCard(), accessCard()];
+      optionSearch(), cards, trustedCard(), accessCard()];
   }
 
   /** Cargos autorizados a ligar/desligar a proteção. Só o dono mexe, e cada pessoa precisa ser confirmada. */

@@ -22,9 +22,10 @@ function modOf(guild) {
   return mod.enabled ? mod : null;
 }
 
-async function sendLog(guild, mod, embed) {
-  if (!mod.logChannelId) return;
-  const ch = await guild.channels.fetch(mod.logChannelId).catch(() => null);
+async function sendLog(guild, mod, embed, kind) {
+  const id = (kind && mod[`${kind}ChannelId`]) || mod.logChannelId;
+  if (!id) return;
+  const ch = await guild.channels.fetch(id).catch(() => null);
   if (ch?.isTextBased()) await ch.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => {});
 }
 
@@ -36,7 +37,7 @@ const fill = (tpl, member, guild) => String(tpl || '')
 // ------------------------------------------------------------------ mensagens
 async function onMessageDelete(message) {
   const mod = modOf(message.guild);
-  if (!mod?.logMessages || message.author?.bot || message.channelId === mod.logChannelId) return;
+  if (!mod?.logMessages || message.author?.bot || [mod.logChannelId, mod.logMessagesChannelId].includes(message.channelId)) return;
   const e = log('Mensagens', 'Mensagem apagada')
     .addFields(
       ...ui.row(
@@ -47,7 +48,7 @@ async function onMessageDelete(message) {
       ui.field('Conteúdo', message.partial ? '*Mensagem antiga: o conteúdo não estava guardado.*' : truncate(message.content || '*(sem texto)*', 1000)),
     );
   if (message.attachments?.size) e.addFields(ui.field('Anexos', [...message.attachments.values()].map((a) => a.name).join('\n')));
-  await sendLog(message.guild, mod, e);
+  await sendLog(message.guild, mod, e, 'logMessages');
 }
 
 async function onMessageUpdate(before, after) {
@@ -60,13 +61,13 @@ async function onMessageUpdate(before, after) {
       ui.field('Antes', truncate(before.content || '*(vazio)*', 1000)),
       ui.field('Depois', truncate(after.content || '*(vazio)*', 1000)),
     );
-  await sendLog(after.guild, mod, e);
+  await sendLog(after.guild, mod, e, 'logMessages');
 }
 
 async function onMessageBulkDelete(messages, channel) {
   const mod = modOf(channel.guild);
   if (!mod?.logMessages) return;
-  await sendLog(channel.guild, mod, log('Mensagens', 'Mensagens apagadas em massa').addFields(...ui.row(ui.field('Canal', `<#${channel.id}>`), ui.field('Quantidade', `**${messages.size}**`))));
+  await sendLog(channel.guild, mod, log('Mensagens', 'Mensagens apagadas em massa').addFields(...ui.row(ui.field('Canal', `<#${channel.id}>`), ui.field('Quantidade', `**${messages.size}**`))), 'logMessages');
 }
 
 // ------------------------------------------------------------------ membros
@@ -84,7 +85,7 @@ async function onMemberAdd(member, info = null) {
     const out = M.build(guild, 'tooNew', M.varsOf(guild, member, { days: mod.minAccountAgeDays }), { embeds: [dm] });
     if (out) await member.send(out).catch(() => {});
     await member.kick(`${BOT_NAME}: conta com menos de ${mod.minAccountAgeDays} dia(s) (anti-alt)`).catch(() => {});
-    if (mod.logMembers) await sendLog(guild, mod, log('Membros', 'Conta nova expulsa (anti-alt)').addFields(...ui.row(ui.field('Membro', `<@${member.id}>`), ui.field('Conta criada', ts(member.user.createdTimestamp, 'R')), ui.field('Mínimo', `${mod.minAccountAgeDays} dia(s)`))));
+    if (mod.logMembers) await sendLog(guild, mod, log('Membros', 'Conta nova expulsa (anti-alt)').addFields(...ui.row(ui.field('Membro', `<@${member.id}>`), ui.field('Conta criada', ts(member.user.createdTimestamp, 'R')), ui.field('Mínimo', `${mod.minAccountAgeDays} dia(s)`))), 'logMembers');
     return;
   }
 
@@ -92,7 +93,7 @@ async function onMemberAdd(member, info = null) {
 
   if (mod.logMembers) {
     await sendLog(guild, mod, log('Membros', 'Membro entrou').setThumbnail(member.user.displayAvatarURL({ size: 128 }))
-      .addFields(...ui.row(ui.field('Membro', `<@${member.id}>\n-# \`${member.id}\``), ui.field('Conta criada', `${ts(member.user.createdTimestamp, 'R')}${ageDays < 7 ? '\n-# conta nova' : ''}`), ui.field('Membros', `**${guild.memberCount}**`))));
+      .addFields(...ui.row(ui.field('Membro', `<@${member.id}>\n-# \`${member.id}\``), ui.field('Conta criada', `${ts(member.user.createdTimestamp, 'R')}${ageDays < 7 ? '\n-# conta nova' : ''}`), ui.field('Membros', `**${guild.memberCount}**`))), 'logMembers');
   }
   if (mod.welcomeEnabled && mod.welcomeChannelId) {
     const ch = await guild.channels.fetch(mod.welcomeChannelId).catch(() => null);
@@ -112,7 +113,7 @@ async function onMemberRemove(member) {
       ui.field('Membro', `<@${member.id}>\n-# ${truncate(member.user?.username || '', 60)}`),
       ui.field('Entrou', member.joinedTimestamp ? ts(member.joinedTimestamp, 'R') : '—'),
       ui.field('Membros', `**${guild.memberCount}**`),
-    )));
+    )), 'logMembers');
   }
   if (mod.leaveEnabled && (mod.leaveChannelId || mod.welcomeChannelId)) {
     const ch = await guild.channels.fetch(mod.leaveChannelId || mod.welcomeChannelId).catch(() => null);
@@ -128,7 +129,7 @@ async function onBan(ban, banned) {
     ui.field('Usuário', `<@${ban.user.id}>\n-# \`${ban.user.id}\``),
     ui.field('Nome', truncate(ban.user.username, 60)),
     ui.field('Motivo', truncate(ban.reason || '—', 200)),
-  )));
+  )), 'logMembers');
 }
 
 async function onMemberUpdate(before, after) {
@@ -142,12 +143,12 @@ async function onMemberUpdate(before, after) {
       ui.field('Adicionados', added.size ? added.map((r) => `<@&${r.id}>`).join(' ') : '—'),
       ui.field('Removidos', removed.size ? removed.map((r) => `<@&${r.id}>`).join(' ') : '—'),
     ));
-    await sendLog(after.guild, mod, e);
+    await sendLog(after.guild, mod, e, 'logRoles');
   }
   if (before.nickname !== after.nickname) {
     await sendLog(after.guild, mod, log('Membros', 'Apelido alterado').addFields(...ui.row(
       ui.field('Membro', `<@${after.id}>`), ui.field('Antes', truncate(before.nickname || '*(nenhum)*', 100)), ui.field('Depois', truncate(after.nickname || '*(nenhum)*', 100)),
-    )));
+    )), 'logRoles');
   }
 }
 
@@ -160,7 +161,7 @@ async function onVoiceUpdate(before, after) {
     ui.field('Membro', `<@${after.id}>`),
     ui.field('De', before.channelId ? `<#${before.channelId}>` : '—'),
     ui.field('Para', after.channelId ? `<#${after.channelId}>` : '—'),
-  )));
+  )), 'logVoice');
 }
 
 // ------------------------------------------------------------------ verificação

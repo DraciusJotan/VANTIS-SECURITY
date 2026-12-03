@@ -75,7 +75,7 @@ function maskedLink(text) {
  * Avalia uma mensagem. Devolve null ou { rule, detail, minutes, strike, burst }.
  * `norm`: texto normalizado. `foreign`: convites de outros servidores encontrados.
  */
-function judge(message, { norm, level = 'normal', strikes = [], foreign = [], edited = false, off = new Set(), learned = {}, ladder = LADDER, now = Date.now() }) {
+function judge(message, { norm, level = 'normal', strikes = [], foreign = [], edited = false, off = new Set(), learned = {}, ladder = LADDER, days = STRIKE_DAYS, now = Date.now() }) {
   sweep(now);
   const { member } = message;
   const text = message.content || '';
@@ -84,7 +84,7 @@ function judge(message, { norm, level = 'normal', strikes = [], foreign = [], ed
   p.heat = Math.max(0, p.heat - ((now - p.at) / 1000) * COOL_PER_SEC);
   p.at = now;
   p.msgs = p.msgs.filter((m) => now - m.at < WINDOW);
-  const recentStrikes = strikes.filter((t) => now - t < STRIKE_DAYS * DAY).length;
+  const recentStrikes = strikes.filter((t) => now - t < days * DAY).length;
   const factor = trust(member, recentStrikes, now);
   const reaction = isReactionMessage(text);
   const signals = [];
@@ -140,7 +140,7 @@ function judge(message, { norm, level = 'normal', strikes = [], foreign = [], ed
   const gain = signals.reduce((t, s) => t + s.points * (s.fixed ? Math.max(1, factor) : factor), 0);
   p.heat = Math.min(60, p.heat + gain);
   people.set(key, p);
-  const limit = LIMITS[level] || LIMITS.normal;
+  const limit = typeof level === 'number' ? level : LIMITS[level] || LIMITS.normal;
   if (!signals.length || (p.heat < limit && !signals.some((s) => s.fixed))) return null;
 
   const main = signals.sort((a, b) => b.points - a.points)[0];

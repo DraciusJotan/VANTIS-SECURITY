@@ -27,18 +27,22 @@ const CALLS = {
   aviso: { role: 'Avisos', emoji: '📢', text: 'publicou um aviso', staff: true },
 };
 
-// Canais. `quiet`: só o bot e a equipe escrevem. `call`: onde as chamadas daquele tipo aparecem.
+// Categorias: usa a que já existe com esse nome.
+const CATEGORIES = { bets: 'Apostas', tours: 'Torneio' };
+const BET_SIZES = [3, 4];
+const TOUR_SIZES = [2, 3, 4];
+
+// Canais. `cat`: só vale o canal dentro dessa categoria (há outros "2v2" no servidor). `also`: outro nome aceito. `quiet`: só o bot e a equipe escrevem. `call`: onde as chamadas daquele tipo aparecem.
 const CHANNELS = [
-  { key: 'cargos', name: 'pegar-cargos', quiet: true },
+  { key: 'cargos', name: 'pegar-cargos', also: 'pings', quiet: true },
   { key: 'spar', name: 'spar', call: 'spar' },
-  { key: 'torneio', name: 'torneio', call: 'torneio' },
+  { key: 'torneio', name: 'torneio', under: 'tours', call: 'torneio' },
   { key: 'evento', name: 'eventos', call: 'evento', quiet: true },
   { key: 'aviso', name: 'avisos', call: 'aviso', quiet: true },
-  { key: 'aposta', name: 'apostas-chat', call: 'aposta' },
-  { key: 'bet2', name: 'apostas-2v2', quiet: true },
-  { key: 'bet3', name: 'apostas-3v3', quiet: true },
-  { key: 'betres', name: 'resultados-apostas', quiet: true },
-  { key: 'inscricao', name: 'inscricao-torneio', quiet: true },
+  { key: 'aposta', name: 'apostas-chat', also: 'apostas', under: 'bets', call: 'aposta' },
+  ...BET_SIZES.map((n) => ({ key: `bet${n}`, name: `⊱⧽${n}v${n}`, label: `Apostas › ${n}v${n}`, cat: 'bets', quiet: true })),
+  { key: 'betres', name: 'resultados-apostas', under: 'bets', quiet: true },
+  ...TOUR_SIZES.map((n) => ({ key: `tour${n}`, name: `⊱⧽${n}v${n}`, label: `Torneio › ${n}v${n}`, cat: 'tours', quiet: true })),
 ];
 
 const betCfg = (n, res) => ({
@@ -47,7 +51,7 @@ const betCfg = (n, res) => ({
   joinLabel: 'Apostar e entrar', readyMode: 'button', readySeconds: 300, teamModes: ['balanced', 'captains', 'random'],
   betOn: true, betMode: 'entry', betSource: 'points', betMin: 10, betMax: 0, betMatch: true, betShow: true, pointsStart: 1000, mmrOn: true, leaderboardSort: 'pts', leaderboardLine: '**{pos}.** {jogador} · {pontos} pontos · {v}V {d}D', resultsChannelId: res,
 });
-const tourCfg = () => ({ name: 'Torneio', teamSize: 2, numTeams: 2, title: 'Torneio', tourOn: true, tourAuto: true, tourSizes: ['2', '3', '4'], tourMinTeams: 4, tourMaxPlayers: 32, tourWaitMinutes: 10, tourName: 'Torneio {numero} · {modalidade}', afkMinutes: 0, resetMinutes: 0, tourFormat: 'single', tourThird: true, tourBestOf: 1, readyMode: 'button', readySeconds: 300, description: '**{atual}/{total}** inscritos\nA modalidade depende de quantos entrarem: 2v2, 3v3 ou 4v4.' });
+const tourCfg = (n) => ({ name: `Torneio ${n}v${n}`, teamSize: n, numTeams: 2, title: `Torneio ${n}v${n}`, tourOn: true, tourAuto: true, tourSizes: [String(n)], tourMinTeams: 4, tourMaxPlayers: n * 16, tourWaitMinutes: 10, tourName: 'Torneio {numero} · {modalidade}', afkMinutes: 0, resetMinutes: 0, tourFormat: 'single', tourThird: true, tourBestOf: 1, readyMode: 'button', readySeconds: 300, description: '**{atual}/{total}** inscritos\nComeça com pelo menos 4 times.' });
 
 function buildCommands() {
   const cmd = (n, d) => new SlashCommandBuilder().setName(n).setDescription(d).setDMPermission(false);
@@ -72,9 +76,17 @@ const save = (guild) => D.save(guild.id);
 
 // O nome no Discord pode ter enfeites ("⚔️・spar"): compara só as letras e números.
 const plain = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function findCategory(guild, key) {
+  const known = guild.channels.cache.get(state(guild).cats?.[key]);
+  return known || guild.channels.cache.find((c) => c.type === ChannelType.GuildCategory && plain(c.name) === plain(CATEGORIES[key])) || null;
+}
 function findChannel(guild, spec) {
   const known = guild.channels.cache.get(state(guild).channels[spec.key]);
-  return known || guild.channels.cache.find((c) => c.type === ChannelType.GuildText && plain(c.name) === plain(spec.name)) || null;
+  if (known) return known;
+  const parent = spec.cat ? findCategory(guild, spec.cat) : null;
+  if (spec.cat && !parent) return null;
+  const by = (name) => name && guild.channels.cache.find((c) => c.type === ChannelType.GuildText && plain(c.name) === plain(name) && (!spec.cat || c.parentId === parent.id));
+  return by(spec.name) || by(spec.also) || null;
 }
 function findRole(guild, key) {
   const known = guild.roles.cache.get(state(guild).roles[key]);
@@ -87,8 +99,8 @@ function plan(guild) {
   const tell = (found, name) => `${found ? 'já existe' : '**criar**'}: ${name}`;
   return [
     '**Cargos de menção**', ...Object.entries(CALLS).map(([k, c]) => tell(findRole(guild, k), c.role)),
-    '**Canais**', ...CHANNELS.map((c) => { const f = findChannel(guild, c); return tell(f, f ? `#${f.name}` : `#${c.name}`); }),
-    '**Filas**', ...[['bet2', 'Aposta 2v2'], ['bet3', 'Aposta 3v3'], ['tour', 'Torneio (2v2, 3v3 ou 4v4)']].map(([k, n]) => tell(Qz.getQueue(guild.id, s.queues[k]), n)),
+    '**Canais**', ...CHANNELS.map((c) => { const f = findChannel(guild, c); return tell(f, c.label || (f ? `#${f.name}` : `#${c.name}`)); }),
+    '**Filas**', ...[...BET_SIZES.map((n) => [`bet${n}`, `Aposta ${n}v${n}`]), ...TOUR_SIZES.map((n) => [`tour${n}`, `Torneio ${n}v${n}`])].map(([k, n]) => tell(Qz.getQueue(guild.id, s.queues[k]), n)),
     '**Painel de cargos**', tell(R.list(guild.id).some((p) => p.id === s.panel), 'em #pegar-cargos'),
   ].join('\n');
 }
@@ -115,14 +127,26 @@ async function setup(guild, { queueChannelId = null } = {}) {
       });
     }
     const missing = CHANNELS.filter((c) => !findChannel(guild, c));
+    s.cats ??= {};
     let parent = guild.channels.cache.get(s.category);
-    if (missing.length && !parent) await step('categoria', async () => { parent = await guild.channels.create({ name: 'VANTIS', type: ChannelType.GuildCategory, reason }); s.category = parent.id; save(guild); return true; });
+    for (const [key, name] of Object.entries(CATEGORIES)) {
+      if (!missing.some((c) => (c.cat || c.under) === key)) continue;
+      await step(`categoria ${name}`, async () => {
+        let cat = findCategory(guild, key);
+        const fresh = !cat;
+        if (fresh) cat = await guild.channels.create({ name, type: ChannelType.GuildCategory, reason });
+        s.cats[key] = cat.id; save(guild);
+        return fresh;
+      });
+    }
+    if (missing.some((c) => !c.cat && !c.under) && !parent) await step('categoria', async () => { parent = await guild.channels.create({ name: 'VANTIS', type: ChannelType.GuildCategory, reason }); s.category = parent.id; save(guild); return true; });
     for (const c of CHANNELS) {
-      await step(`canal #${c.name}`, async () => {
+      await step(`canal ${c.label || `#${c.name}`}`, async () => {
         let ch = findChannel(guild, c);
         const fresh = !ch;
         if (fresh) {
-          ch = await guild.channels.create({ name: c.name, type: ChannelType.GuildText, parent: parent?.id || null, reason,
+          if (c.cat && !findCategory(guild, c.cat)) throw new Error('a categoria não foi criada');
+          ch = await guild.channels.create({ name: c.name, type: ChannelType.GuildText, parent: ((c.cat || c.under) ? findCategory(guild, c.cat || c.under) : parent)?.id || null, reason,
             permissionOverwrites: c.quiet ? [{ id: guild.id, type: 0, deny: P.SendMessages | P.CreatePublicThreads | P.CreatePrivateThreads, allow: 0n }, { id: guild.client.user.id, type: 1, allow: P.ViewChannel | P.SendMessages | P.EmbedLinks, deny: 0n }] : undefined });
         }
         s.channels[c.key] = ch.id; save(guild);
@@ -139,9 +163,8 @@ async function setup(guild, { queueChannelId = null } = {}) {
       await Qz.configChanged(guild, q);
       return true;
     });
-    await queue('bet2', 'bet2', betCfg(2, s.channels.betres || null));
-    await queue('bet3', 'bet3', betCfg(3, s.channels.betres || null));
-    await queue('tour', 'inscricao', tourCfg());
+    for (const n of BET_SIZES) await queue(`bet${n}`, `bet${n}`, betCfg(n, s.channels.betres || null));
+    for (const n of TOUR_SIZES) await queue(`tour${n}`, `tour${n}`, tourCfg(n));
     await step('painel de cargos', async () => {
       const keys = Object.keys(CALLS).filter((k) => s.roles[k]);
       let p = R.list(guild.id).find((x) => x.id === s.panel);
@@ -164,7 +187,8 @@ const yes = (t) => { const v = plain(t); if (['sim', 's', 'ligado', 'true'].incl
 /** Muda um ajuste nas duas filas de aposta. Confere as duas antes de mudar qualquer uma. */
 async function adjust(guild, field, raw) {
   const s = state(guild);
-  const keys = field === 'link' ? ['bet2', 'bet3', 'tour'] : ['bet2', 'bet3']; // o link vale também para o torneio
+  const bets = BET_SIZES.map((n) => `bet${n}`);
+  const keys = field === 'link' ? [...bets, ...TOUR_SIZES.map((n) => `tour${n}`)] : bets; // o link vale também para o torneio
   const list = keys.map((k) => Qz.getQueue(guild.id, s.queues[k])).filter(Boolean);
   if (!list.length) throw new Error('As filas de aposta ainda não existem. Use /montar.');
   let patch;

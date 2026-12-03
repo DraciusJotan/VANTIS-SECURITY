@@ -15,6 +15,7 @@ const status = require('./status');
 const snapshots = require('./snapshots');
 const modAppeals = require('./mod/appeals');
 const licensing = require('./licensing');
+const pings = require('./pings');
 const { BOT_NAME } = require('./util');
 
 const TOKEN = process.env.DISCORD_TOKEN?.trim();
@@ -57,7 +58,8 @@ const wantsModCommands = (guild) => Boolean(licensing.settings().modLaunched || 
 async function registerCommands(guild) {
   const withMod = wantsModCommands(guild);
   try {
-    await guild.commands.set(withMod ? [...securityCommandData, ...modCommandData] : securityCommandData);
+    const extra = withMod && pings.allowed(guild) ? pings.buildCommands() : []; // só no servidor Normalize
+    await guild.commands.set(withMod ? [...securityCommandData, ...modCommandData, ...extra] : securityCommandData);
     registeredWithMod.set(guild.id, withMod);
   } catch (e) {
     console.error(`[comandos] Falha ao registrar em ${guild.name}: ${e.message}`);
@@ -307,7 +309,8 @@ function startDashboardIfConfigured() {
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isAutocomplete()) return await handleAutocomplete(interaction);
-    if (interaction.isButton() && (await modEvents.onButton(interaction))) return;
+    if (interaction.isButton() && ((await modEvents.onButton(interaction)) || (await pings.onButton(interaction)))) return;
+    if (interaction.isChatInputCommand() && interaction.inGuild() && pings.COMMANDS.has(interaction.commandName)) return await pings.handle(interaction);
     if (interaction.isChatInputCommand() && interaction.inGuild() && modCommands.MOD_COMMANDS.has(interaction.commandName)) {
       return await modCommands.handleModCommand(interaction);
     }

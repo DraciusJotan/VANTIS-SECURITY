@@ -1,5 +1,5 @@
 'use strict';
-// Sistema de ping do Normalize: painel já publicado, /chamar e /canal-ping, num Discord falso.
+// Sistema de ping do Normalize: painel já publicado e /chamar, num Discord falso.
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs');
@@ -27,13 +27,14 @@ const click = async (guild, user, customId) => { let out; const used = await N.o
   await storage.init();
   L.grantUser(OWNER, 300, 'x', 'annual', 'mod');
   const g = mkGuild(N.GUILD_ID), other = mkGuild(nid());
-  const admin = g.member(P.Administrator, OWNER), player = g.member(), staff = g.member(P.ManageMessages);
+  g.member(P.Administrator, OWNER);
+  const player = g.member(), staff = g.member(P.ManageMessages);
   L.clearActiveCache();
-  assert.deepEqual(N.buildCommands().map((c) => c.name), ['chamar', 'canal-ping']);
+  assert.deepEqual(N.buildCommands().map((c) => c.name), ['chamar']);
   // dados gravados pela versão anterior
-  const spar = g.chan(), tor = g.chan(), q = g.chan();
+  const spar = g.chan(); // canal de pings
   const roles = Object.fromEntries(Object.keys(N.CALLS).map((k) => [k, g.role()]));
-  storage.getGuildState(`util-${g.id}`).util = { queues: [{}], normalize: { roles, channels: { spar: spar.id, torneio: tor.id }, panel: 'p1', calls: {} } };
+  storage.getGuildState(`util-${g.id}`).util = { queues: [{}], normalize: { roles, channels: { cargos: spar.id, spar: 'apagado' }, panel: 'p1', calls: {} } };
   // painel
   assert.match(await click(g, player, `vr|p1|${roles.spar}`), /recebeu/); assert.ok(player.roles.cache.has(roles.spar));
   assert.match(await click(g, player, `vr|p1|${roles.spar}`), /perdeu/); assert.ok(!player.roles.cache.has(roles.spar));
@@ -47,12 +48,10 @@ const click = async (guild, user, customId) => { let out; const used = await N.o
   assert.match(await run(g, player, 'chamar', { tipo: 'spar', mensagem: 'bora @everyone' }), /enviada/); assert.deepEqual(spar.sent[0].allowedMentions, { roles: [roles.spar], users: [] });
   assert.match(await run(g, player, 'chamar', { tipo: 'spar' }), /há pouco/);
   assert.match(await run(g, player, 'chamar', { tipo: 'torneio' }), /equipe/); assert.match(await run(g, staff, 'chamar', { tipo: 'torneio' }), /enviada/);
-  assert.match(await run(g, player, 'chamar', { tipo: 'queue' }), /canal-ping/);
-  assert.match(await run(g, player, 'canal-ping', { tipo: 'queue', canal: q }), /administradores/);
-  assert.match(await run(g, admin, 'canal-ping', { tipo: 'queue', canal: q }), /Pronto/); assert.match(await run(g, player, 'chamar', { tipo: 'queue' }), /enviada/); assert.equal(q.sent.length, 1);
+  assert.match(await run(g, player, 'chamar', { tipo: 'queue' }), /enviada/); assert.equal(spar.sent.length, 3);
   N.state(g).calls.spar = 1; const send = spar.send; spar.send = async () => { throw new Error('x'); }; assert.match(await run(g, player, 'chamar', { tipo: 'spar' }), /Não consegui/); spar.send = send; assert.match(await run(g, player, 'chamar', { tipo: 'spar' }), /enviada/); // falhou: não gasta o intervalo
   assert.match(await run(other, player, 'chamar', { tipo: 'spar' }), /não existe/);
   await storage.flush();
-  console.log('PINGS OK: painel, /chamar e /canal-ping');
+  console.log('PINGS OK: painel e /chamar');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

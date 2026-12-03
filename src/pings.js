@@ -4,7 +4,7 @@
  * Sistema de ping, só no servidor Normalize: cada um pega os cargos que quer por botão e o /chamar marca quem pegou.
  * Usa o registro "util-<servidor>" criado pela versão anterior, para o painel já publicado continuar valendo.
  */
-const { SlashCommandBuilder, PermissionFlagsBits: P, ChannelType, MessageFlags } = require('discord.js');
+const { SlashCommandBuilder, PermissionFlagsBits: P, MessageFlags } = require('discord.js');
 const storage = require('./storage');
 const licensing = require('./licensing');
 const { truncate, errMsg, BOT_NAME } = require('./util');
@@ -44,12 +44,9 @@ function buildCommands() {
     cmd('chamar', 'Marcar quem quer jogar')
       .addStringOption((o) => o.setName('tipo').setDescription('Quem chamar').setRequired(true).addChoices(...types))
       .addStringOption((o) => o.setName('mensagem').setDescription('Opcional').setMaxLength(300)).toJSON(),
-    cmd('canal-ping', 'Escolher em que canal cada chamada aparece').setDefaultMemberPermissions(P.Administrator)
-      .addStringOption((o) => o.setName('tipo').setDescription('Tipo de chamada').setRequired(true).addChoices(...types))
-      .addChannelOption((o) => o.setName('canal').setDescription('Canal').setRequired(true).addChannelTypes(ChannelType.GuildText)).toJSON(),
   ];
 }
-const COMMANDS = new Set(['chamar', 'canal-ping']);
+const COMMANDS = new Set(['chamar']);
 
 function roleProblem(guild, role) {
   if (!role || role.id === guild.id) return 'o cargo não existe mais';
@@ -92,9 +89,9 @@ async function call(guild, member, type, message, now = Date.now()) {
   if (!c) throw new Error('Tipo inválido.');
   if (c.staff && !staffCan(member)) throw new Error('Só a equipe pode chamar este cargo.');
   const role = guild.roles.cache.get(s.roles[type]);
-  const ch = guild.channels.cache.get(s.channels[type]);
+  const ch = guild.channels.cache.get(s.channels.cargos); // o mesmo canal do painel
   if (!role) throw new Error('O cargo não existe mais.');
-  if (!ch) throw new Error('Falta escolher o canal desta chamada. Um administrador pode usar /canal-ping.');
+  if (!ch) throw new Error('O canal de pings não existe mais.');
   const left = COOLDOWN - (now - (s.calls[type] || 0));
   if (left > 0 && !member.permissions?.has(P.Administrator)) throw new Error(`Este cargo foi chamado há pouco. Tente de novo em ${Math.ceil(left / 60_000)} min.`);
   const before = s.calls[type];
@@ -110,19 +107,13 @@ async function call(guild, member, type, message, now = Date.now()) {
 }
 
 async function handle(interaction) {
-  const { guild, member, options: o, commandName } = interaction;
+  const { guild, member, options: o } = interaction;
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const say = (content) => interaction.editReply({ content: truncate(content, 1900), allowedMentions: { parse: [] } });
   if (!allowed(guild)) return say('Este comando não existe neste servidor.');
   if (!licensing.isActive(guild, 'mod')) return say('O VANTIS Mod não está ativo neste servidor.');
   try {
-    if (commandName === 'chamar') return say(`Chamada enviada em <#${await call(guild, member, o.getString('tipo', true), o.getString('mensagem'))}>.`);
-    if (!member.permissions?.has(P.Administrator) && guild.ownerId !== member.id) return say('Só administradores podem usar este comando.');
-    const type = o.getString('tipo', true);
-    const ch = o.getChannel('canal', true);
-    state(guild).channels[type] = ch.id;
-    save(guild);
-    return say(`Pronto: as chamadas de ${CALLS[type].role} vão para <#${ch.id}>.`);
+    return say(`Chamada enviada em <#${await call(guild, member, o.getString('tipo', true), o.getString('mensagem'))}>.`);
   } catch (e) {
     return say(e.message);
   }

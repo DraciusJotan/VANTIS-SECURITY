@@ -4,7 +4,6 @@ const { ChannelType, OverwriteType } = require('discord.js');
 const storage = require('./storage');
 const lockdown = require('./lockdown');
 const { BOT_NAME, backupId, runPool, errMsg } = require('./util');
-const { isTempChannel } = require('./utility/data');
 
 const SUPPORTED_TYPES = new Set([
   ChannelType.GuildCategory,
@@ -85,7 +84,7 @@ async function createBackup(guild, { name, auto = false, byId = null, safety = f
     .map((r) => serializeRole(r, guild));
 
   const channels = [...guild.channels.cache.values()]
-    .filter((c) => SUPPORTED_TYPES.has(c.type) && !isTempChannel(guild.id, c.id)) // partidas em andamento não entram
+    .filter((c) => SUPPORTED_TYPES.has(c.type))
     .sort((a, b) => a.rawPosition - b.rawPosition)
     .map((c) => serializeChannel(c, guild));
 
@@ -139,7 +138,7 @@ function bestBackup(guildId) {
 }
 
 function snapshotCounts(guild) {
-  const channels = [...guild.channels.cache.values()].filter((c) => SUPPORTED_TYPES.has(c.type) && !isTempChannel(guild.id, c.id)).length;
+  const channels = [...guild.channels.cache.values()].filter((c) => SUPPORTED_TYPES.has(c.type)).length;
   const roles = [...guild.roles.cache.values()].filter((r) => !r.managed && r.id !== guild.id).length;
   return { channels, roles };
 }
@@ -265,7 +264,7 @@ async function planRestore(guild, backup, { removeExtras = false } = {}) {
 
   const extraChannels = removeExtras
     ? [...guild.channels.cache.values()].filter(
-        (c) => SUPPORTED_TYPES.has(c.type) && !usedChans.has(c.id) && c.id !== config.logChannelId && c.deletable && !isTempChannel(guild.id, c.id),
+        (c) => SUPPORTED_TYPES.has(c.type) && !usedChans.has(c.id) && c.id !== config.logChannelId && c.deletable,
       )
     : [];
   const extraRoles = removeExtras

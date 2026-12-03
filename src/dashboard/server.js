@@ -31,7 +31,6 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
-  '/util.js': ['util.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/vantis-base.css': ['vantis-base.css', 'text/css; charset=utf-8'],
   '/vantis.webp': ['vantis.webp', 'image/webp'],
@@ -106,7 +105,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       const chunks = [];
       req.on('data', (c) => {
         size += c.length;
-        if (size > 65_536) { // painéis de cargos e filas têm bastante texto
+        if (size > 16_384) {
           reject(Object.assign(new Error('Corpo muito grande'), { status: 413 }));
           req.destroy();
         } else chunks.push(c);
@@ -270,7 +269,6 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     ['Warns e casos', ['warn', 'warnings', 'delwarn', 'clearwarns', 'note', 'case', 'history', 'reason']],
     ['Mensagens e canais', ['clear', 'purge', 'slowmode', 'lock', 'unlock', 'hide', 'unhide', 'announce']],
     ['Membros', ['nick', 'role', 'voicekick', 'move']],
-    ['Filas e torneios', ['queue', 'match', 'tournament', 'mmr', 'stats', 'leaderboard']],
     ['Informações', ['userinfo', 'serverinfo', 'avatar', 'roleinfo']],
   ];
   let catalogCache = null;
@@ -287,7 +285,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     };
     const out = [];
     for (const c of require('../commands').buildCommands().map((x) => x.toJSON())) out.push(...view(c, 'security', c.name === 'backup' ? 'Backups' : 'Proteção'));
-    const mod = [...require('../mod/commands').buildModCommands().map((x) => x.toJSON()), ...require('../utility/commands').buildUtilityCommands()];
+    const mod = require('../mod/commands').buildModCommands().map((x) => x.toJSON());
     for (const [group, names] of COMMAND_GROUPS) for (const n of names) { const c = mod.find((x) => x.name === n); if (c) out.push(...view(c, 'mod', group)); }
     for (const c of mod) if (!COMMAND_GROUPS.some(([, ns]) => ns.includes(c.name))) out.push(...view(c, 'mod', 'Outros'));
     catalogCache = out;
@@ -653,14 +651,6 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     }
 
     // ---------------------------------------------------------------- VANTIS Mod (assinatura própria)
-    // ---------------------------------------------------------------- Utilitário (cargos e filas), incluído no Mod
-    if (rest[0] === 'util') {
-      if (!licensing.isActive(guild, 'mod')) return fail(res, 402, 'Este servidor não tem o VANTIS Mod, que inclui o Utilitário.');
-      const out = await require('../utility/api').handle(guild, rest.slice(1), method, body, by);
-      if (out.status === 200 && method !== 'GET') console.log(`[utilitário] ${session.user.username}: ${method} ${rest.slice(1, 4).join('/')} em ${guild.name}`);
-      return json(res, out.status, out.data);
-    }
-
     if (rest[0] === 'mod') return modApi(req, res, guild, rest.slice(1), method, body, session);
 
     // Sem assinatura, só dá para ativar key e destrancar o servidor.

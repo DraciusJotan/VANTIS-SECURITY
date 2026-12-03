@@ -12,7 +12,7 @@ function termsHtml() {
   const sold = [
     ['VANTIS Security', 'anti-raid, anti-nuke, backups e restauração do servidor', s.prices, s.extraPrices],
     ...(s.modLaunched ? [
-      ['VANTIS Mod', 'moderação: comandos, filtros automáticos, análise de imagens e textos por IA, logs e verificação de membros, além do Utilitário: cargos, filas e torneios', s.modPrices, s.modExtraPrices],
+      ['VANTIS Mod', 'moderação: comandos, filtros automáticos, análise de imagens e textos por IA, logs e verificação de membros', s.modPrices, s.modExtraPrices],
       ['Combo', 'Security e Mod juntos, com até 3 servidores em cada um', s.comboPrices, null],
     ] : []),
   ];
@@ -66,7 +66,6 @@ ${products}
 <li>O bot precisa de permissão de <strong>Administrador</strong> e de ter o cargo no <strong>topo</strong> da lista de cargos. Sem isso, parte da proteção não funciona.</li>
 <li>O serviço depende do Discord e da hospedagem. Trabalhamos para mantê-lo sempre no ar, mas não garantimos funcionamento ininterrupto nem que todo ataque será impedido.</li>
 <li>Os filtros automáticos e a análise por IA podem errar: deixar passar algo ou apagar uma mensagem normal.</li>
-<li>Os pontos das filas e torneios são <strong>virtuais</strong>: não têm valor em dinheiro, não podem ser comprados, vendidos nem trocados por prêmios em dinheiro.</li>
 <li>Backups guardam a estrutura do servidor (canais, cargos e permissões), não as mensagens.</li>
 </ul>
 
@@ -78,7 +77,7 @@ ${products}
 <p>Guardamos só o necessário para o bot funcionar:</p>
 <ul>
 <li><strong>Do servidor:</strong> as configurações, o histórico de incidentes (com o ID e o nome das pessoas envolvidas) e os backups da estrutura. Eles continuam guardados se o bot for removido, para você poder restaurar.</li>
-<li><strong>Do Mod:</strong> as punições (quem recebeu, quem aplicou, o motivo e a data) e o registro de quais filtros agiram. No Utilitário: quem está nas filas, as partidas, o MMR, os pontos e os cargos com prazo.</li>
+<li><strong>Do Mod:</strong> as punições (quem recebeu, quem aplicou, o motivo e a data) e o registro de quais filtros agiram.</li>
 <li><strong>Da sua conta:</strong> o ID e o nome do Discord, as compras, as keys e as assinaturas. Do painel, recebemos apenas o seu nome e avatar do Discord.</li>
 </ul>
 <p><strong>Recursos e cópias.</strong> Se o servidor aceitar recursos, guardamos o pedido de revisão e a resposta da equipe. Também fazemos cópias de segurança diárias desses dados e guardamos as 14 mais recentes.</p>

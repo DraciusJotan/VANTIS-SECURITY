@@ -9,8 +9,8 @@
   const root = document.getElementById('app');
   const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
   // VANTIS Mod: área separada, com assinatura própria
-  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['config', 'Configuração'], ['roles', 'Cargos'], ['queues', 'Filas e torneios']];
-  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', config: 'sliders', roles: 'key', queues: 'users' };
+  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['config', 'Configuração']];
+  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', config: 'sliders' };
   const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['entrada', 'Entrada de membros']];
   const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
   const isMod = () => S.product === 'mod' && canSeeMod();
@@ -1073,7 +1073,7 @@
   function renderModGuild() {
     clearTimeout(S.poll);
     const d = S.data;
-    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, config: viewModConfig, roles: () => window.VUtil.open('roles', S.guildId), queues: () => window.VUtil.open('queues', S.guildId) }[S.modTab];
+    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, config: viewModConfig }[S.modTab];
     mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
     if (!d.locked && S.modTab === 'config') applyDeps(modSpecs(), modValue);
     flashPending();
@@ -1101,7 +1101,6 @@
       tabs.map(([id, label]) => {
         const active = S.modTab === id && !(id === 'config' && S.modSection);
         return [
-          id === 'roles' ? el('p', { class: 'hub-title hub-label' }, 'Utilitário') : null,
           el('a', { class: `hub-item${active ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${id}`, title: label, 'aria-current': active ? 'page' : null },
             icon(MOD_TAB_ICON[id]), el('span', { class: 'hub-label' }, label),
             id === 'appeals' && d.appeals?.some((a) => a.status === 'pending') ? el('span', { class: 'hub-badge' }, String(d.appeals.filter((a) => a.status === 'pending').length)) : null),
@@ -2798,8 +2797,6 @@
     mount(viewPicker());
   }
 
-  window.VHub = { el, api, toast, confirmBox, openDialog, pageHead, icon, fmtDate, ago, S };
-
   async function boot() {
     window.addEventListener('beforeunload', (e) => { if (Object.keys(S.dirty).length) e.preventDefault(); });
     try {
@@ -2817,5 +2814,5 @@
     route();
   }
 
-  if (window.VUtil) boot(); else document.addEventListener('DOMContentLoaded', boot);
+  boot();
 })();

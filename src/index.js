@@ -44,6 +44,7 @@ const client = new Client({
 // VANTIS Mod (moderação: assinatura separada do Security)
 const modCommands = require('./mod/commands');
 const automod = require('./mod/automod');
+const replies = require('./mod/replies');
 const modEvents = require('./mod/events');
 const modCases = require('./mod/cases');
 
@@ -309,7 +310,7 @@ function startDashboardIfConfigured() {
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isAutocomplete()) return await handleAutocomplete(interaction);
-    if (interaction.isButton() && ((await antiraid.onButton(interaction)) || (await modEvents.onButton(interaction)) || (await pings.onButton(interaction)))) return;
+    if (interaction.isButton() && ((await antiraid.onButton(interaction)) || (await modEvents.onButton(interaction)) || (await automod.onButton(interaction)) || (await pings.onButton(interaction)))) return;
     if (interaction.isChatInputCommand() && interaction.inGuild() && pings.COMMANDS.has(interaction.commandName)) return await pings.handle(interaction);
     if (interaction.isChatInputCommand() && interaction.inGuild() && modCommands.MOD_COMMANDS.has(interaction.commandName)) {
       return await modCommands.handleModCommand(interaction);
@@ -335,7 +336,8 @@ const safe = (name, fn) => async (...args) => {
 
 client.on(Events.GuildMemberAdd, safe('entrada', antiraid.onMemberAdd));
 // VANTIS Mod
-client.on(Events.MessageCreate, safe('automod', automod.onMessage));
+// a resposta automática só vem se o automod não tiver apagado a mensagem
+client.on(Events.MessageCreate, safe('automod', async (message) => { if (!(await automod.onMessage(message))) await replies.onMessage(message); }));
 client.on(Events.MessageDelete, safe('log: mensagem apagada', modEvents.onMessageDelete));
 client.on(Events.MessageUpdate, safe('log: mensagem editada', modEvents.onMessageUpdate));
 client.on(Events.MessageUpdate, safe('automod: edição', automod.onEdit));

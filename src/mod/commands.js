@@ -9,6 +9,7 @@ const { SlashCommandBuilder, PermissionFlagsBits: P, MessageFlags, ChannelType, 
 const storage = require('../storage');
 const licensing = require('../licensing');
 const ui = require('../ui');
+const M = require('../messages');
 const { ts, truncate, errMsg, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
 const C = require('./cases');
@@ -338,6 +339,7 @@ async function handleModCommand(interaction) {
       const e = ui.base('Anúncio').setDescription(text);
       if (title) e.setTitle(title);
       ui.footer(e, `Por ${interaction.user.username}`);
+      M.restyle(guild, e);
       await ch.send({ content: everyone ? '@everyone' : undefined, embeds: [e], allowedMentions: { parse: everyone ? ['everyone'] : [] } });
       return reply(interaction, ui.success('Anúncio publicado', `Enviado em <#${ch.id}>.`));
     }
@@ -354,7 +356,8 @@ async function handleModCommand(interaction) {
       const ch = interaction.channel;
       if (!ch || ![ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum].includes(ch.type)) return reply(interaction, ui.error('Canal inválido', 'Use num canal de texto.'));
       await ch.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: name === 'lock' ? false : null }, { reason: `${BOT_NAME}: /${name} por ${interaction.user.username}` });
-      if (name === 'lock') await ch.send({ embeds: [ui.base('Moderação').setTitle('Canal trancado').setDescription(`Só a staff pode falar aqui por enquanto.\n> ${truncate(reason, 300)}`)] }).catch(() => {});
+      const note = name === 'lock' && M.build(guild, 'channelLock', M.varsOf(guild, null, { reason: truncate(reason, 300) }), { embeds: [ui.base('Moderação').setTitle('Canal trancado').setDescription(`Só a staff pode falar aqui por enquanto.\n> ${truncate(reason, 300)}`)] });
+      if (note) await ch.send(note).catch(() => {});
       return reply(interaction, ui.success(name === 'lock' ? 'Canal trancado' : 'Canal destrancado', `<#${ch.id}> ${name === 'lock' ? 'só aceita mensagens da staff' : 'voltou ao normal'}.`));
     }
   } catch (e) {

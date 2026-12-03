@@ -4,7 +4,7 @@
  * Automod do VANTIS Mod: filtros de mensagem + análise de imagens/texto por IA.
  * Ignora bots, a staff (Gerenciar mensagens / Administrador), cargos e canais isentos.
  */
-const { PermissionFlagsBits: P } = require('discord.js');
+const { MessageFlags, PermissionFlagsBits: P } = require('discord.js');
 const storage = require('../storage');
 const licensing = require('../licensing');
 const ui = require('../ui');
@@ -14,6 +14,8 @@ const C = require('./cases');
 const ai = require('./ai');
 const { realEdit } = require('../edits');
 const smart = require('./smart');
+const M = require('../messages');
+const appeals = require('./appeals');
 
 // Lista pronta de palavrões e ofensas comuns (PT/EN). As do servidor somam a ela.
 const PRESET = [
@@ -222,31 +224,36 @@ async function foreignInvites(message) {
   return out;
 }
 
+const SMART_GROUPS = [...new Set(Object.values(smart.GROUP))];
+
 /** Automod inteligente: decide sozinho e guarda a reincidência. */
 async function smartCheck(message, mod, { edited, foreign }) {
   const state = storage.getGuildState(message.guild.id);
   const all = (state.modStrikes ??= {});
   const cut = Date.now() - smart.STRIKE_DAYS * 864e5;
   const strikes = (all[message.author.id] || []).filter((t) => t > cut);
-  const hit = smart.judge(message, { norm: normalize(message.content), level: mod.smartLevel, strikes, foreign, edited });
+  const ladder = [1, 2, 3, 4, 5].map((n) => mod[`smartStep${n}`]);
+  const hit = smart.judge(message, { norm: normalize(message.content), level: mod.smartLevel, strikes, foreign, edited, off: new Set(SMART_GROUPS.filter((k) => mod[k] === false)), learned: state.modLearn || {}, ladder });
   if (!hit) return false;
-  all[message.author.id] = [...strikes, Date.now()].slice(-10);
+  const strikeAt = Date.now();
+  all[message.author.id] = [...strikes, strikeAt].slice(-10);
   if (Object.keys(all).length > 3000) for (const [id, l] of Object.entries(all)) if (!l.some((t) => t > cut)) delete all[id];
   storage.saveGuildState(message.guild.id);
-  const next = smart.LADDER[Math.min(hit.strike, smart.LADDER.length - 1)];
-  await act(message, { ...hit, action: hit.minutes ? 'delete_timeout' : 'delete', notice: hit.minutes ? null : `Se repetir, o castigo é de ${next} min.` }, mod);
+  const next = ladder[Math.min(hit.strike, ladder.length - 1)];
+  await act(message, { ...hit, action: hit.minutes ? 'delete_timeout' : 'delete', notice: hit.minutes || !next ? null : `Se repetir, o castigo é de ${C.fmtDuration(next * 6e4)}.`, smartAt: strikeAt }, mod);
   return true;
 }
 
 /** Apaga, avisa e pune conforme a punição do filtro. */
-async function act(message, { rule, detail, action = 'delete', burst = [], minutes = null, notice = null }, mod) {
+async function act(message, { rule, detail, action = 'delete', burst = [], minutes = null, notice = null, smartAt = null }, mod) {
   const guild = message.guild;
   await message.delete().catch(() => {});
   await deleteBurst(message, burst);
   const reason = `Automod: ${rule}${detail ? ` (${truncate(detail, 80)})` : ''}`;
   const state = storage.getGuildState(guild.id);
   state.modHits = state.modHits || [];
-  state.modHits.unshift({ at: Date.now(), rule, userId: message.author.id, channelId: message.channelId });
+  const hitId = state.modHitSeq = (state.modHitSeq || 0) + 1;
+  state.modHits.unshift({ id: hitId, at: Date.now(), rule, userId: message.author.id, channelId: message.channelId, ...(smartAt ? { smartAt } : {}) });
   if (state.modHits.length > 1000) state.modHits.length = 1000;
   storage.saveGuildState(guild.id);
 
@@ -254,28 +261,81 @@ async function act(message, { rule, detail, action = 'delete', burst = [], minut
   const ck = `${guild.id}:${message.author.id}`;
   if (mod.automodNotice !== false && Date.now() - (noticeCooldown.get(ck) || 0) > 10_000) {
     noticeCooldown.set(ck, Date.now());
-    message.channel.send({ content: `<@${message.author.id}>, sua mensagem foi removida: **${rule}**.${notice ? ` ${notice}` : ''}`, allowedMentions: { users: [message.author.id] } })
+    const out = M.build(guild, 'automodNotice', M.varsOf(guild, message.author, { rule, warning: notice || '' }), { content: `<@${message.author.id}>, sua mensagem foi removida: **${rule}**.${notice ? ` ${notice}` : ''}` });
+    if (out) message.channel.send({ ...out, allowedMentions: { users: [message.author.id] } })
       .then((m) => setTimeout(() => m.delete().catch(() => {}), 6000)).catch(() => {});
   }
 
   const member = message.member;
   if (action === 'delete_warn' && member) {
-    await C.punish(guild, { kind: 'warn', member, user: message.author, modId: guild.client.user.id, reason, auto: true }).catch(() => {});
+    await C.punish(guild, { kind: 'warn', member, user: message.author, modId: guild.client.user.id, reason, auto: true, hitId }).catch(() => {});
   } else if (action === 'delete_timeout' && member?.moderatable) {
-    await C.punish(guild, { kind: 'timeout', member, user: message.author, modId: guild.client.user.id, reason, durationMs: (minutes ?? mod.automodTimeoutMin) * 6e4, auto: true }).catch(() => {});
+    await C.punish(guild, { kind: 'timeout', member, user: message.author, modId: guild.client.user.id, reason, durationMs: (minutes ?? mod.automodTimeoutMin) * 6e4, auto: true, hitId }).catch(() => {});
   } else if (action === 'delete_kick' && member?.kickable) {
-    await C.punish(guild, { kind: 'kick', member, user: message.author, modId: guild.client.user.id, reason, auto: true }).catch(() => {});
+    await C.punish(guild, { kind: 'kick', member, user: message.author, modId: guild.client.user.id, reason, auto: true, hitId }).catch(() => {});
   } else if (action === 'delete_ban' && member?.bannable) {
-    await C.punish(guild, { kind: 'ban', member, user: message.author, modId: guild.client.user.id, reason, auto: true }).catch(() => {});
+    await C.punish(guild, { kind: 'ban', member, user: message.author, modId: guild.client.user.id, reason, auto: true, hitId }).catch(() => {});
   } else if (mod.logChannelId && mod.logMessages) {
     const ch = await guild.channels.fetch(mod.logChannelId).catch(() => null);
     if (ch?.isTextBased()) {
       const e = ui.base('Automod').setTitle('Mensagem apagada pelo automod')
         .addFields(...ui.row(ui.field('Membro', `<@${message.author.id}>`), ui.field('Canal', `<#${message.channelId}>`), ui.field('Regra', rule)),
           ui.field('Conteúdo', truncate(message.content || '*(sem texto)*', 1000)));
-      ch.send({ embeds: [e], allowedMentions: { parse: [] } }).catch(() => {});
+      ch.send({ embeds: [e], components: [C.mistakeRow(hitId)], allowedMentions: { parse: [] } }).catch(() => {});
     }
   }
+  return true;
+}
+
+/** A equipe disse que o automod errou: desfaz a punição, apaga a reincidência e deixa a regra menos sensível. */
+async function undoMistake(guild, hitId, byId) {
+  const state = storage.getGuildState(guild.id);
+  const h = (state.modHits || []).find((x) => x.id === Number(hitId));
+  if (!h) throw new Error('Esta ação é antiga demais para desfazer.');
+  if (h.mistake) throw new Error('Esta ação já foi marcada como engano.');
+  h.mistake = byId; // marcado antes: dois cliques não contam duas vezes
+  const done = [];
+  const c = C.cases(state).find((x) => x.hitId === h.id);
+  if (c && appeals.inForce(state, c)) {
+    // um castigo dado depois por outra pessoa continua valendo
+    const newer = C.cases(state).some((x) => x.id > c.id && x.userId === c.userId && x.type === c.type && x.type !== 'warn' && appeals.inForce(state, x));
+    if (newer) done.push('existe uma punição mais nova, que continua valendo');
+    else {
+      try { await appeals.undo(guild, state, c, byId, `Engano do automod (caso #${c.id})`); } catch (e) { delete h.mistake; throw e; }
+      done.push(`${C.TYPES[c.type].label.toLowerCase()} retirado`);
+    }
+  } else if (c?.type === 'kick') done.push('a expulsão não dá para desfazer: convide a pessoa de novo');
+  if (h.smartAt) {
+    const l = state.modStrikes?.[h.userId];
+    if (l) state.modStrikes[h.userId] = l.filter((t) => t !== h.smartAt);
+    done.push('não conta mais como reincidência');
+    if (!smart.HARD.has(h.rule)) {
+      const learn = (state.modLearn ??= {});
+      learn[h.rule] = Math.min(4, (learn[h.rule] || 0) + 1);
+      done.push(`"${h.rule}" ficou menos sensível neste servidor`);
+    }
+  }
+  storage.saveGuildState(guild.id);
+  return done;
+}
+
+async function onButton(interaction) {
+  const [kind, id] = String(interaction.customId).split('|');
+  if (kind !== 'vmis') return false;
+  const say = (content) => interaction.editReply({ content }).catch(() => {});
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const { guild } = interaction;
+  const perms = interaction.memberPermissions;
+  const state = guild && storage.getGuildState(guild.id);
+  const c = state && C.cases(state).find((x) => x.hitId === Number(id));
+  const need = c && /ban/.test(c.type) ? P.BanMembers : P.ModerateMembers;
+  if (!guild || !licensing.isActive(guild, 'mod') || !perms?.has(need)) { await say('Só quem modera o servidor pode fazer isso.'); return true; }
+  try {
+    const done = await undoMistake(guild, id, interaction.user.id);
+    await interaction.message?.edit?.({ components: [] }).catch(() => {});
+    await say(`Marcado como engano${done.length ? `: ${done.join('; ')}` : ''}.`);
+  } catch (e) { await say(e.message); }
+  return true;
 }
 
 const lastMiss = new Map(); // guildId -> momento do último aviso
@@ -307,7 +367,7 @@ async function onMessage(message, { edited = false } = {}) {
     // as regras que a equipe configurou vêm primeiro; o inteligente cuida do resto
     const hit = checkRules(message, mod, { edited, foreign });
     if (hit) return act(message, hit, mod);
-    if (mod.smartEnabled && (await smartCheck(message, mod, { edited, foreign }))) return;
+    if (mod.smartEnabled && (await smartCheck(message, mod, { edited, foreign }))) return true;
   }
 
   // IA: imagens (NSFW/gore) e texto tóxico
@@ -333,4 +393,4 @@ async function onMessage(message, { edited = false } = {}) {
   }
 }
 
-module.exports = { onMessage, onEdit, checkRules, normalize, wordRegex, wordMatches, PRESET, aiReady: ai.available };
+module.exports = { undoMistake, onButton, onMessage, onEdit, checkRules, normalize, wordRegex, wordMatches, PRESET, aiReady: ai.available };

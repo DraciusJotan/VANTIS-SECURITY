@@ -9,8 +9,8 @@
   const root = document.getElementById('app');
   const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
   // VANTIS Mod: área separada, com assinatura própria
-  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['config', 'Configuração']];
-  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', config: 'sliders' };
+  const MOD_TABS = [['overview', 'Visão geral'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['config', 'Configuração']];
+  const MOD_TAB_ICON = { overview: 'pulse', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', messages: 'msg', replies: 'bot', config: 'sliders' };
   const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['entrada', 'Entrada de membros']];
   const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
   const isMod = () => S.product === 'mod' && canSeeMod();
@@ -19,11 +19,12 @@
     ['overview', 'Visão geral'],
     ['guia', 'Guia inicial'],
     ['modules', 'Módulos'],
+    ['messages', 'Mensagens'],
     ['config', 'Configuração'],
     ['backups', 'Backups'],
     ['incidents', 'Incidentes'],
   ];
-  const TAB_ICON = { overview: 'pulse', guia: 'shield', modules: 'modules', config: 'sliders', backups: 'archive', incidents: 'alert' };
+  const TAB_ICON = { overview: 'pulse', guia: 'shield', modules: 'modules', messages: 'msg', config: 'sliders', backups: 'archive', incidents: 'alert' };
   // Subpáginas da Configuração (no Hub, abaixo de "Configuração").
   const CONFIG_GROUPS = [['geral', 'Geral'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Backup'], ['trusted', 'Confiáveis'], ['access', 'Acesso']];
   const GROUP_INTRO = {
@@ -773,7 +774,7 @@
       mount(loading('Carregando servidor…'));
       try {
         S.data = await api('GET', `/api/guilds/${id}`);
-        S.guildId = id;
+        S.guildId = id; S.custom = null;
       } catch (e) {
         toast(e.message, 'error');
         location.hash = '#/';
@@ -793,7 +794,7 @@
     clearTimeout(S.poll);
     S.ownerView = false; S.accountView = false;
     if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
-    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { overview: viewOverview, guia: viewGuide, modules: viewModules, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { overview: viewOverview, guia: viewGuide, modules: viewModules, messages: viewMessages, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
     mount(shell(topbar(), el('main', { class: S.tab === 'overview' && !S.data.locked ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar()));
     if (S.tab === 'config') applyDeps(securitySpecs(), valueOf);
     flashPending();
@@ -923,7 +924,7 @@
     const signal = scoreCard(d);
 
     const recent = d.incidents.slice(0, 3);
-    return [hero, stats, activityCard(d.activity || []), el('div', { class: 'section' }, signal),
+    return [hero, stats, setupCard(), activityCard(d.activity || []), el('div', { class: 'section' }, signal),
       el('div', { class: 'section' },
         el('div', { class: 'section-head' },
           el('div', {}, el('h2', {}, 'Últimos incidentes'), el('p', {}, 'O que o bot detectou e fez mais recentemente.')),
@@ -1050,6 +1051,182 @@
   const securitySpecs = () => Object.values(S.data?.spec || {}).flatMap((g) => g.options);
   const modSpecs = () => Object.values(S.data?.spec || {}).flatMap((g) => g.options);
 
+  // ================================================================ mensagens, respostas e configuração com um clique
+  async function loadCustom() {
+    if (S.custom?.gid === S.guildId) return S.custom;
+    const gid = S.guildId;
+    const data = await api('GET', `/api/guilds/${gid}/custom`);
+    if (S.guildId === gid) S.custom = { ...data, gid };
+    return S.custom;
+  }
+  /** Caixa que carrega os dados e depois desenha. */
+  function customBox(draw) {
+    const box = el('div', {}, el('p', { class: 'hint' }, 'Carregando…'));
+    const run = async () => {
+      try { await loadCustom(); box.replaceChildren(...[draw(S.custom, run)].flat().filter(Boolean)); }
+      catch (e) { box.replaceChildren(el('div', { class: 'empty' }, e.message)); }
+    };
+    run();
+    return box;
+  }
+  const customCall = async (method, path, body, text, after) => {
+    try { const r = await api(method, `/api/guilds/${S.guildId}/custom/${path}`, body); if (text) toast(text); await after?.(r); return true; }
+    catch (e) { toast(e.message, 'error'); return false; }
+  };
+
+  const BODY_FIELDS = [['content', 'Texto', 'area', 1800], ['title', 'Título do quadro', 'line', 250], ['description', 'Texto do quadro', 'area', 3500], ['image', 'Imagem grande (link https)', 'line', 500], ['thumbnail', 'Imagem pequena (link https, {avatar} ou {icon})', 'line', 500], ['footer', 'Rodapé', 'line', 300]];
+  /** Como a mensagem fica no Discord (aproximado). */
+  function msgPreview(body, style, sampleVars) {
+    const put = (t) => String(t || '').replace(/\{random:([^{}]+)\}/g, (_, o) => o.split('|')[0].trim()).replace(/\{(\w+)\}/g, (m, k) => sampleVars[k] ?? m);
+    const lines = (t) => put(t).split('\n').filter((l, i, a) => l || a[i - 1]).map((l) => el('div', {}, rich(l) || '', l ? null : '\u00a0'));
+    const pic = (u) => (/^https:\/\/cdn\.discordapp\.com\//.test(u) ? el('img', { src: u, alt: '' }) : u ? el('span', { class: 'dmsg-pic' }, 'imagem') : null);
+    const embed = body.title || body.description || body.image;
+    const card = embed ? el('div', { class: 'dmsg-embed' },
+      el('div', { class: 'dmsg-in' },
+        el('div', { class: 'grow' }, style.name ? el('small', {}, style.name) : null, body.title ? el('b', {}, put(body.title)) : null, body.description ? el('div', { class: 'dmsg-text' }, lines(body.description)) : null),
+        body.thumbnail ? el('span', { class: 'dmsg-pic small' }, 'imagem') : null),
+      body.image ? pic(body.image) : null, body.footer || style.footer ? el('small', {}, put(body.footer || style.footer)) : null) : null;
+    if (card) card.style.borderLeftColor = body.color || style.color || '#8a0f1d';
+    return el('div', { class: 'dmsg' }, el('div', { class: 'dmsg-who' }, el('b', {}, 'VANTIS'), el('span', {}, 'APP')), body.content ? el('div', { class: 'dmsg-text' }, lines(body.content)) : null, card, body.button ? el('span', { class: 'dmsg-btn' }, body.button) : null);
+  }
+  const SAMPLE_VARS = () => ({ user: '@Ana', username: 'Ana', server: S.data.guild.name, count: S.data.guild.memberCount ?? 100, reason: 'Exemplo de motivo', duration: '30min', case: 12, rule: 'Flood', warning: 'Se repetir, o castigo é de 5min.', answer: 'Resposta da equipe', days: 7, link: 'exemplo.com', appeal: 'Pedir revisão' });
+
+  /** Campos de uma mensagem + prévia ao vivo. Devolve { nodes, read }. */
+  function bodyEditor(start, { vars, style, button = false }) {
+    const state = { ...start };
+    const prev = el('div', {});
+    const draw = () => prev.replaceChildren(msgPreview(state, style, SAMPLE_VARS()));
+    let last = null;
+    const field = ([key, label, kind, max]) => {
+      const input = el(kind === 'area' ? 'textarea' : 'input', { id: `msg-${key}`, maxlength: String(max), ...(kind === 'area' ? { rows: '3' } : { type: 'text' }), oninput: (e) => { state[key] = e.target.value; draw(); }, onfocus: (e) => { last = e.target; } });
+      input.value = state[key] || '';
+      return el('div', { class: 'msg-field' }, el('label', { for: `msg-${key}` }, label), input);
+    };
+    const color = el('input', { type: 'color', id: 'msg-color', value: state.color || style.color || '#8a0f1d', oninput: (e) => { state.color = e.target.value; draw(); } });
+    const chips = el('div', { class: 'var-chips' }, Object.entries(vars).map(([k, text]) => el('button', { type: 'button', class: 'pick', title: text, onclick: () => {
+      const t = last || document.getElementById('msg-content');
+      const tag = `{${k}}`;
+      const at = t.selectionStart ?? t.value.length;
+      t.value = t.value.slice(0, at) + tag + t.value.slice(t.selectionEnd ?? at);
+      t.dispatchEvent(new Event('input')); t.focus(); t.setSelectionRange(at + tag.length, at + tag.length);
+    } }, `{${k}}`, el('small', {}, ` ${text}`))));
+    draw();
+    return {
+      nodes: el('div', { class: 'msg-edit' }, el('div', {}, BODY_FIELDS.map(field), button ? field(['button', 'Texto do botão', 'line', 80]) : null,
+        el('div', { class: 'msg-field' }, el('label', { for: 'msg-color' }, 'Cor do quadro'), color)),
+        el('div', { class: 'msg-side' }, el('h3', {}, 'Como vai ficar'), prev, el('h3', {}, 'Clique para inserir'), chips)),
+      read: () => Object.fromEntries(Object.entries(state).filter(([, v]) => v !== '' && v != null)),
+    };
+  }
+
+  function editMessage(item, redraw) {
+    const D = S.custom;
+    const start = { ...(item.custom || item.def) };
+    const on = el('input', { type: 'checkbox', checked: item.custom ? item.custom.on : true });
+    const ed = bodyEditor(start, { vars: item.vars, style: D.style, button: item.hasButton });
+    const body = () => ({ ...ed.read(), on: on.checked });
+    const test = el('button', { class: 'btn ghost', type: 'button', onclick: () => customCall('POST', `messages/${item.id}/test`, ed.read(), 'Enviei um exemplo na sua DM.') }, 'Testar na minha DM');
+    const save = el('button', { class: 'btn', type: 'button', onclick: () => customCall('PUT', `messages/${item.id}`, body(), 'Mensagem salva. Já está valendo.', (r) => { item.custom = r.custom; close(); redraw(); }) }, 'Salvar');
+    const back = item.custom ? el('button', { class: 'btn ghost', type: 'button', onclick: () => customCall('DELETE', `messages/${item.id}`, null, 'Voltou ao padrão.', () => { item.custom = null; close(); redraw(); }) }, 'Voltar ao padrão') : null;
+    const close = openDialog({ title: item.label, wide: true, body: [
+      el('p', { class: 'hint' }, item.where, item.needs ? ` · ${item.needs}` : ''),
+      item.fixed ? null : el('label', { class: 'msg-on' }, el('span', { class: 'toggle' }, on, el('span', {})), 'Enviar esta mensagem'), ed.nodes],
+    actions: [el('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Cancelar'), back, test, save].filter(Boolean) });
+  }
+
+  function styleCard(D, redraw) {
+    const st = { ...D.style };
+    const line = (key, label, max, ph) => { const i = el('input', { type: 'text', id: `sty-${key}`, maxlength: String(max), placeholder: ph, oninput: (e) => { st[key] = e.target.value; } }); i.value = st[key] || ''; return el('div', { class: 'msg-field' }, el('label', { for: `sty-${key}` }, label), i); };
+    return el('section', { class: 'set-card' },
+      el('div', { class: 'set-desc' }, el('h2', {}, 'Aparência'), el('p', {}, 'A cor e o nome do seu servidor em todas as mensagens aos membros. Os alertas da equipe não mudam.')),
+      el('div', { class: 'set-body' },
+        el('div', { class: 'msg-field' }, el('label', { for: 'sty-color' }, 'Cor'), el('input', { type: 'color', id: 'sty-color', value: st.color || '#8a0f1d', oninput: (e) => { st.color = e.target.value; } })),
+        line('name', 'Nome no topo do quadro', 60, 'VANTIS SECURITY'), line('footer', 'Rodapé', 120, 'VANTIS SECURITY'),
+        el('div', { class: 'row-actions' },
+          el('button', { class: 'btn ghost small', type: 'button', onclick: () => customCall('PUT', 'style', {}, 'Aparência padrão de volta.', (r) => { D.style = r.style; redraw(); }) }, 'Voltar ao padrão'),
+          el('button', { class: 'btn small', type: 'button', onclick: () => customCall('PUT', 'style', st, 'Aparência salva.', (r) => { D.style = r.style; redraw(); }) }, 'Salvar aparência'))));
+  }
+
+  function viewMessages() {
+    const product = isMod() ? 'mod' : 'security';
+    return [pageHead('Mensagens', 'Tudo o que o bot diz aos membros, do seu jeito. Sem mudar nada, vale o texto padrão.'), customBox((D, redraw) => {
+      const items = D.items.filter((i) => i.product === product);
+      return [styleCard(D, redraw), el('div', { class: 'msg-list' }, items.map((i) => {
+        const [st, cls] = i.custom ? (i.custom.on ? ['Personalizada', 'ok'] : ['Desligada', 'idle']) : i.optIn ? ['Desligada', 'idle'] : ['Padrão', 'idle'];
+        const text = i.custom || i.def;
+        return el('article', { class: 'appeal' },
+          el('div', { class: 'inc-top' }, el('b', {}, i.label), el('span', { class: `sig ${cls}` }, st), el('span', { class: 'inc-when' }, i.where)),
+          el('p', { class: 'hint msg-cut' }, text.title || text.content || text.description || ''),
+          el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Editar: ${i.label}`, onclick: () => editMessage(i, redraw) }, 'Editar'));
+      }))];
+    })];
+  }
+
+  // ---------------------------------------------------------------- respostas automáticas
+  function editReply(r, redraw) {
+    const D = S.custom;
+    const st = r ? JSON.parse(JSON.stringify(r)) : { name: '', on: true, triggers: [], match: 'word', channelIds: [], roleIds: [], cooldown: 10, reply: true, remove: false, body: {} };
+    const ed = bodyEditor(st.body, { vars: { user: 'marca a pessoa', username: 'nome da pessoa', server: 'nome do servidor', count: 'número de membros', 'random:a|b': 'sorteia um dos textos' }, style: D.style });
+    const F = (label, ctl, help) => el('div', { class: 'msg-field' }, el('label', {}, label, help ? el('small', { class: 'hint' }, ` ${help}`) : null, ctl));
+    const trig = el('textarea', { rows: '2', class: 'list-area', placeholder: 'um gatilho por linha, ex.: !regras' }); trig.value = st.triggers.join('\n');
+    const name = el('input', { type: 'text', maxlength: '60', placeholder: 'Regras' }); name.value = st.name;
+    const match = el('select', {}, [['word', 'Tem esta palavra ou frase'], ['exact', 'É exatamente isto'], ['starts', 'Começa com isto'], ['contains', 'Tem isto em qualquer parte']].map(([v, l]) => el('option', { value: v, selected: v === st.match }, l)));
+    const cd = el('input', { type: 'number', min: '0', max: '3600', value: String(st.cooldown) });
+    const check = (key, label) => el('label', { class: 'msg-on' }, el('span', { class: 'toggle' }, el('input', { type: 'checkbox', checked: st[key], onchange: (e) => { st[key] = e.target.checked; } }), el('span', {})), label);
+    const picks = (key, items) => { const set = new Set(st[key]); return el('div', { class: 'pick-list' }, items.map(([id, label]) => el('button', { type: 'button', class: `pick${set.has(id) ? ' on' : ''}`, 'aria-pressed': String(set.has(id)), onclick: (e) => { if (set.has(id)) set.delete(id); else set.add(id); st[key] = [...set]; e.currentTarget.classList.toggle('on'); e.currentTarget.setAttribute('aria-pressed', String(set.has(id))); } }, label))); };
+    const group = (label, node) => el('div', { class: 'msg-field' }, el('span', { class: 'msg-label' }, label), node);
+    const read = () => ({ ...st, name: name.value, triggers: trig.value.split('\n').map((x) => x.trim()).filter(Boolean), match: match.value, cooldown: Number(cd.value), body: ed.read() });
+    const save = el('button', { class: 'btn', type: 'button', onclick: () => customCall(r ? 'PUT' : 'POST', r ? `replies/${r.id}` : 'replies', read(), 'Resposta salva. Já está valendo.', async () => { S.custom = null; close(); redraw(); }) }, 'Salvar');
+    const close = openDialog({ title: r ? `Resposta: ${r.name}` : 'Nova resposta', wide: true, body: [
+      check('on', 'Ligada'), F('Nome', name), F('Gatilhos', trig), F('Quando responder', match), F('Espera entre respostas (segundos)', cd, 'no mesmo canal'),
+      check('reply', 'Responder à mensagem da pessoa'), check('remove', 'Apagar a mensagem da pessoa'),
+      group('Só nestes canais (nenhum = todos)', picks('channelIds', D.channels.map((c) => [c.id, `#${c.name}`]))), group('Só para estes cargos (nenhum = todos)', picks('roleIds', D.roles.map((x) => [x.id, `@${x.name}`]))), ed.nodes],
+    actions: [el('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Cancelar'), save] });
+  }
+
+  function viewReplies() {
+    return [pageHead('Respostas automáticas', 'Alguém escreve um gatilho e o bot responde. Serve para regras, dúvidas comuns e comandos seus, como !regras.'), customBox((D, redraw) => [
+      el('div', { class: 'row-actions' }, el('button', { class: 'btn', type: 'button', onclick: () => editReply(null, redraw) }, 'Nova resposta'), el('span', { class: 'hint' }, `${D.replies.length} de ${D.replyMax}`)),
+      D.replies.length ? el('div', { class: 'msg-list' }, D.replies.map((r) => el('article', { class: 'appeal' },
+        el('div', { class: 'inc-top' }, el('b', {}, r.name), el('span', { class: `sig ${r.on ? 'ok' : 'idle'}` }, r.on ? 'Ligada' : 'Desligada')),
+        el('p', { class: 'hint msg-cut' }, r.triggers.join(' · ')),
+        el('div', { class: 'row-actions' },
+          el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Editar: ${r.name}`, onclick: () => editReply(r, redraw) }, 'Editar'),
+          el('button', { class: 'btn danger small', type: 'button', 'aria-label': `Apagar: ${r.name}`, onclick: async () => {
+            if (!(await confirmBox({ title: `Apagar a resposta ${r.name}?`, text: 'Isso não pode ser desfeito.', ok: 'Apagar' }))) return;
+            await customCall('DELETE', `replies/${r.id}`, null, 'Resposta apagada.', () => { S.custom = null; redraw(); });
+          } }, 'Apagar'))))) : el('div', { class: 'empty mt-16' }, 'Nenhuma resposta ainda.')])];
+  }
+
+  /** "Configurar para mim": mostra o que vai fazer e só age com o clique. */
+  function setupCard() {
+    return customBox((D, redraw) => (D.setup.length ? el('section', { class: 'preset-card' },
+      el('div', {}, el('h2', {}, 'Configurar para mim'), el('p', {}, 'O bot preenche só o que falta. O que você já escolheu não muda.')),
+      el('div', {}, el('ul', { class: 'setup-list' }, D.setup.map((s) => el('li', {}, s.text))),
+        el('button', { class: 'btn', type: 'button', onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          const b = e.currentTarget;
+          const okk = await customCall('POST', 'setup', {}, null, async (r) => {
+            for (const f of r.failed) toast(f, 'error');
+            if (r.done.length) toast('Pronto, configurado.');
+            S.custom = null;
+            if (isMod()) await reloadMod(); else await refresh();
+          });
+          if (!okk) b.disabled = false;
+        } }, 'Configurar agora'))) : null));
+  }
+
+  /** O que o automod inteligente aprendeu com os enganos apontados. */
+  function learnedCard() {
+    return customBox((D, redraw) => {
+      const list = Object.entries(D.learned);
+      return list.length ? el('section', { class: 'preset-card' },
+        el('div', {}, el('h2', {}, 'O que ele aprendeu'), el('p', {}, 'Cada "Foi engano" deixa a regra menos sensível neste servidor.')),
+        el('div', {}, el('ul', { class: 'setup-list' }, list.map(([rule, n]) => el('li', {}, `${rule}: ${n} engano(s)`))),
+          el('button', { class: 'btn ghost small', type: 'button', onclick: () => customCall('DELETE', 'learned', null, 'Aprendizado zerado.', () => { S.custom = null; redraw(); }) }, 'Zerar aprendizado'))) : null;
+    });
+  }
+
   // ================================================================ VANTIS Mod
   async function openModGuild(id, tab) {
     const group = MOD_GROUPS.some(([g]) => g === tab);
@@ -1060,7 +1237,7 @@
       mount(loading('Carregando moderação…'));
       try {
         S.data = await api('GET', `/api/guilds/${id}/mod`);
-        S.guildId = id;
+        S.guildId = id; S.custom = null;
       } catch (e) {
         toast(e.message, 'error');
         location.hash = '#/';
@@ -1073,7 +1250,7 @@
   function renderModGuild() {
     clearTimeout(S.poll);
     const d = S.data;
-    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, config: viewModConfig }[S.modTab];
+    const view = d.locked ? viewModLocked : { overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, messages: viewMessages, replies: viewReplies, config: viewModConfig }[S.modTab];
     mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
     if (!d.locked && S.modTab === 'config') applyDeps(modSpecs(), modValue);
     flashPending();
@@ -1172,7 +1349,7 @@
             ok ? el('span', { class: 'sig ok' }, 'Feito') : el('a', { class: 'btn small', href: `#/g/${gid}/m/${g}` }, 'Configurar')))))
       : null;
     const recent = d.cases.slice(0, 5);
-    return [hero, stats, signal ? el('div', { class: 'section' }, signal) : null,
+    return [hero, stats, setupCard(), signal ? el('div', { class: 'section' }, signal) : null,
       el('div', { class: 'section' },
         el('div', { class: 'section-head' }, el('div', {}, el('h2', {}, 'Últimos casos'), el('p', {}, 'Ações de moderação mais recentes, manuais e automáticas.')),
           el('a', { class: 'btn ghost small', href: `#/g/${d.guild.id}/m/cases` }, 'Ver todos')),
@@ -1300,6 +1477,7 @@
   const MOD_MODULES = [
     { area: 'Automod', items: [
       { key: 'automodEnabled', name: 'Automod', desc: 'Liga todos os filtros de mensagens.', icon: 'shield', go: 'automod', master: true },
+      { key: 'smartEnabled', name: 'Automod inteligente', desc: 'Decide sozinho e aprende com os enganos.', icon: 'eye', go: 'automod' },
       { key: 'amBadWords', name: 'Palavras proibidas', desc: 'Palavrões, ofensas e a sua lista, mesmo disfarçados.', icon: 'msg', go: 'automod' },
       { key: 'amInvites', name: 'Convites', desc: 'Apaga convites de outros servidores.', icon: 'mail', go: 'automod' },
       { key: 'amLinks', name: 'Links', desc: 'Só deixa links dos sites permitidos.', icon: 'link', go: 'automod' },
@@ -1444,7 +1622,7 @@
         el('div', { class: `cfg-row${wide(spec.type) ? ' stacked' : ''}${spec.key in S.modDirty ? ' dirty' : ''}`, 'data-mkey': spec.key, 'data-key': spec.key },
           el('div', {}, el('label', { for: `mcfg-${spec.key}`, class: 'cfg-label' }, spec.label), el('div', { class: 'hint' }, spec.help)),
           el('div', { class: 'cfg-ctl' }, modControl(spec)))))));
-    const presets = !only || only === 'automod' ? presetCard() : null;
+    const presets = !only || only === 'automod' ? [presetCard(), learnedCard()] : null;
     if (only) return [pageHead(d.spec[only]?.title || 'Configuração', d.spec[only]?.description || ''), presets, cards];
     return [pageHead('Configuração do Mod', 'O Mod chega desligado: nada age até você ligar. Escolha uma área no Hub para ver só ela.'), presets, cards];
   }

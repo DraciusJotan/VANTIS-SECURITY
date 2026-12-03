@@ -12,6 +12,9 @@ const path = require('node:path');
 const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
 const storage = require('../storage');
 const backup = require('../backup');
+const messages = require('../messages');
+const replies = require('../mod/replies');
+const autosetup = require('../autosetup');
 const actions = require('../actions');
 const lockdown = require('../lockdown');
 const licensing = require('../licensing');
@@ -316,6 +319,42 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     userName: client.users.cache.get(c.userId)?.username || c.userTag || null,
     modName: c.auto ? 'automático' : client.users.cache.get(c.modId)?.username || null,
   });
+
+  /** Mensagens, aparência, respostas automáticas e configuração com um clique. */
+  async function customApi(req, res, guild, rest, method, body, session) {
+    const modOn = licensing.isActive(guild, 'mod');
+    const products = [modOn && 'mod', licensing.isActive(guild) && 'security'].filter(Boolean);
+    if (!products.length) return fail(res, 402, 'Este servidor não tem assinatura ativa.');
+    const state = storage.getGuildState(guild.id);
+    const ok = (what, extra = {}) => { console.log(`[personalizar] ${session.user.username}: ${what} em ${guild.name}`); return json(res, 200, { ok: true, ...extra }); };
+    try {
+      if (!rest.length && method === 'GET') {
+        return json(res, 200, { ...messages.view(guild, products), products, replies: modOn ? replies.list(guild) : [], replyMax: replies.MAX, channels: channelList(guild), roles: roleList(guild), setup: autosetup.plan(guild), learned: modOn ? state.modLearn || {} : {} });
+      }
+      if (rest[0] === 'messages' && Object.hasOwn(messages.CATALOG, rest[1] || '')) {
+        if (!products.includes(messages.CATALOG[rest[1]].product)) return fail(res, 402, 'Esta mensagem é de um produto que o servidor não tem.');
+        if (rest[2] === 'test' && method === 'POST') {
+          const out = messages.sample(guild, session.user, body);
+          const user = await client.users.fetch(session.user.id);
+          try { await user.send(out); } catch { return fail(res, 400, 'Não consegui te mandar DM. Libere as mensagens diretas deste servidor.'); }
+          return json(res, 200, { ok: true });
+        }
+        if (rest.length === 2 && method === 'PUT') return ok(`mudou a mensagem ${rest[1]}`, { custom: messages.set(guild, rest[1], body) });
+        if (rest.length === 2 && method === 'DELETE') { messages.reset(guild, rest[1]); return ok(`voltou a mensagem ${rest[1]} ao padrão`); }
+      }
+      if (rest[0] === 'style' && method === 'PUT') return ok('mudou a aparência', { style: messages.setStyle(guild, body) });
+      if (rest[0] === 'setup' && method === 'POST') return ok('usou a configuração com um clique', await autosetup.run(guild));
+      if (modOn && rest[0] === 'replies') {
+        if (!rest[1] && method === 'POST') return ok('criou uma resposta', { reply: replies.create(guild, body) });
+        if (rest[1] && method === 'PUT') return ok('mudou uma resposta', { reply: replies.update(guild, rest[1], body) });
+        if (rest[1] && method === 'DELETE') { replies.remove(guild, rest[1]); return ok('apagou uma resposta'); }
+      }
+      if (modOn && rest[0] === 'learned' && method === 'DELETE') { state.modLearn = {}; storage.saveGuildState(guild.id); return ok('zerou o aprendizado'); }
+    } catch (e) {
+      return fail(res, 400, e.message);
+    }
+    return fail(res, 404, 'Rota não encontrada');
+  }
 
   async function modApi(req, res, guild, rest, method, body, session) {
     const state = storage.getGuildState(guild.id);
@@ -651,6 +690,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     }
 
     // ---------------------------------------------------------------- VANTIS Mod (assinatura própria)
+    if (rest[0] === 'custom') return customApi(req, res, guild, rest.slice(1), method, body, session);
     if (rest[0] === 'mod') return modApi(req, res, guild, rest.slice(1), method, body, session);
 
     // Sem assinatura, só dá para ativar key e destrancar o servidor.

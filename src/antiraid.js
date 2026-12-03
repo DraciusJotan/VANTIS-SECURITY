@@ -8,6 +8,7 @@ const licensing = require('./licensing');
 const autorestore = require('./autorestore');
 const { BOT_NAME, COLORS, runPool, errMsg, truncate, isReactionMessage } = require('./util');
 const ui = require('./ui');
+const M = require('./messages');
 const { realEdit } = require('./edits');
 const { canEditPerms } = require('./roleperms');
 const { findScamHost } = require('./scamlinks');
@@ -176,6 +177,19 @@ async function triggerEmergency(guild, { type, summary, details = [], executorId
 // Entradas
 // ---------------------------------------------------------------------------
 
+const nameShape = (n) => String(n).toLowerCase().replace(/[^\p{L}]/gu, '');
+/** Grupo de contas novas parecidas com a última que entrou: 4 com o mesmo nome, ou 6 criadas em 48 horas. */
+function cloneWave(joins, last) {
+  const fresh = [...new Map(joins.filter((j) => j.ageDays < 30).map((j) => [j.id, j])).values()];
+  if (!last || last.ageDays >= 30) return null;
+  const shape = nameShape(last.name);
+  const twins = shape.length >= 4 ? fresh.filter((j) => nameShape(j.name) === shape) : [];
+  if (twins.length >= 4) return { list: twins, why: 'com nomes quase iguais' };
+  const batch = fresh.filter((j) => Math.abs(j.created - last.created) < 86_400_000);
+  if (batch.length >= 6) return { list: batch, why: 'criadas quase ao mesmo tempo' };
+  return null;
+}
+
 async function onMemberAdd(member) {
   const guild = member.guild;
   const state = getGuildState(guild.id);
@@ -189,7 +203,8 @@ async function onMemberAdd(member) {
       .setTitle(`${guild.name} está temporariamente fechado`)
       .setDescription('O servidor está em modo de emergência e não aceita novos membros agora. Não é nada com você: tente entrar de novo mais tarde.')
       .setThumbnail(guild.iconURL({ size: 128 }));
-    await member.send({ embeds: [dm] }).catch(() => {});
+    const out = M.build(guild, 'lockdownDm', M.varsOf(guild, member), { embeds: [dm] });
+    if (out) await member.send(out).catch(() => {});
     await member.kick(`${BOT_NAME}: entrada bloqueada durante o modo de emergência`).catch(() => {});
     state.lockdown.blockedJoins = (state.lockdown.blockedJoins || 0) + 1;
     saveGuildState(guild.id);
@@ -217,8 +232,19 @@ async function onMemberAdd(member) {
     wave = young;
     summary = `${young.length} contas com menos de ${config.minAccountAgeDays} dias entraram em ${config.newAccountWindowSec}s (limite: ${config.newAccountLimit}).`;
   }
+  // Contas em série: mesmo nome com números trocados, ou todas criadas quase juntas. Pega o raid lento, abaixo dos limites.
+  const recent = hit(`clones:${guild.id}`, 5 * 60_000, { id: member.id, ageDays, name: member.user.username || '', created: member.user.createdTimestamp });
+  if (!type) {
+    const clones = cloneWave(recent, recent[recent.length - 1]);
+    if (clones) {
+      type = 'suspicious_accounts';
+      wave = clones.list;
+      summary = `${clones.list.length} contas ${clones.why} entraram em 5 minutos.`;
+    }
+  }
   if (!type) return;
 
+  clearBucket(`clones:${guild.id}`);
   clearBucket(joinKey);
   clearBucket(youngKey);
 
@@ -1068,7 +1094,8 @@ async function checkLinks(message, member) {
     dm.addFields(ui.field('Não foi você?', 'Sua conta provavelmente foi invadida. Troque a senha agora e ative a autenticação em 2 fatores (Configurações → Minha conta).'));
   }
   Promise.resolve()
-    .then(() => message.author.send({ embeds: [dm] }))
+    .then(() => M.build(guild, isScam ? 'scamDm' : 'inviteDm', M.varsOf(guild, message.author, { link: truncate(found, 80) }), { embeds: [dm] }))
+    .then((out) => out && message.author.send(out))
     .catch(() => {});
 
   const summary = `<@${message.author.id}> enviou ${isScam ? 'um link de golpe' : 'um convite de outro servidor'} em <#${message.channelId}>: \`${found}\``;
@@ -1243,7 +1270,8 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
               ui.field('Acha que foi engano?', 'Fale com a staff do servidor.'),
             );
           Promise.resolve()
-            .then(() => message.author.send({ embeds: [dm] }))
+            .then(() => M.build(guild, 'spamDm', M.varsOf(guild, message.author, { reason, duration: `${config.spamTimeoutMin} min` }), { embeds: [dm] }))
+            .then((out) => out && message.author.send(out))
             .catch(() => {}); // DM fechada não é erro
         })
         .catch((e) => actions.push(`Falha ao aplicar castigo: ${errMsg(e)}`));

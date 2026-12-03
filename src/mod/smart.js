@@ -28,6 +28,18 @@ const EMOJI = /<a?:\w+:\d+>|\p{Extended_Pictographic}/gu;
 const LINK = /https?:\/\/[^\s<>]+/gi;
 const MASKED = /\[([^\]]{3,200})\]\(\s*<?(https?:\/\/[^\s)>]+)/gi;
 
+// Cada sinal pertence a um grupo que a equipe pode desligar.
+const GROUP = {
+  Flood: 'smartFlood', 'Mesma mensagem em vários canais': 'smartFlood', 'Mensagem repetida': 'smartFlood',
+  'Conta provavelmente invadida': 'smartScam', 'Link de golpe': 'smartScam', 'Link disfarçado': 'smartScam', 'Isca de golpe': 'smartScam', 'Link de conta nova': 'smartScam',
+  'Convite de outro servidor': 'smartInvites', 'Menções em massa': 'smartMentions', 'Tentou marcar todos com um link': 'smartMentions', 'Ofensa de ódio': 'smartHate',
+  'Excesso de maiúsculas': 'smartStyle', 'Excesso de emojis': 'smartStyle', 'Texto corrompido': 'smartStyle', 'Mensagem com linhas demais': 'smartStyle', 'Letras repetidas demais': 'smartStyle',
+};
+// Estes nunca ficam mais fracos: um engano isolado não pode abrir a porta para golpe ou ódio.
+const HARD = new Set(['Link de golpe', 'Conta provavelmente invadida', 'Ofensa de ódio']);
+/** Quanto vale um sinal depois de `n` enganos apontados pela equipe. */
+const learnedFactor = (n) => Math.max(0.4, 0.75 ** (n || 0));
+
 const people = new Map(); // guild:user -> { heat, at, msgs: [] }
 let swept = 0;
 function sweep(now) {
@@ -63,7 +75,7 @@ function maskedLink(text) {
  * Avalia uma mensagem. Devolve null ou { rule, detail, minutes, strike, burst }.
  * `norm`: texto normalizado. `foreign`: convites de outros servidores encontrados.
  */
-function judge(message, { norm, level = 'normal', strikes = [], foreign = [], edited = false, now = Date.now() }) {
+function judge(message, { norm, level = 'normal', strikes = [], foreign = [], edited = false, off = new Set(), learned = {}, ladder = LADDER, now = Date.now() }) {
   sweep(now);
   const { member } = message;
   const text = message.content || '';
@@ -76,7 +88,11 @@ function judge(message, { norm, level = 'normal', strikes = [], foreign = [], ed
   const factor = trust(member, recentStrikes, now);
   const reaction = isReactionMessage(text);
   const signals = [];
-  const add = (points, rule, detail = null, opts = {}) => signals.push({ points, rule, detail, ...opts });
+  const add = (points, rule, detail = null, opts = {}) => {
+    if (off.has(GROUP[rule])) return;
+    const n = HARD.has(rule) ? 0 : learned[rule] || 0;
+    signals.push({ rule, detail, ...opts, points: points * learnedFactor(n), fixed: Boolean(opts.fixed) && n < 2 });
+  };
 
   if (!edited) {
     const files = [...(message.attachments?.values?.() || [])].map((a) => `${a.name}:${a.size}`).sort().join('|');
@@ -128,7 +144,7 @@ function judge(message, { norm, level = 'normal', strikes = [], foreign = [], ed
   if (!signals.length || (p.heat < limit && !signals.some((s) => s.fixed))) return null;
 
   const main = signals.sort((a, b) => b.points - a.points)[0];
-  const minutes = Math.max(LADDER[Math.min(recentStrikes, LADDER.length - 1)], main.minutes || 0);
+  const minutes = Math.max(ladder[Math.min(recentStrikes, ladder.length - 1)], main.minutes || 0);
   // em flood ou repetição, apaga a rajada inteira, não só a última
   const wide = signals.some((s) => s.wide);
   const burst = wide ? p.msgs.filter((m) => m.id).map((m) => ({ id: m.id, channelId: m.channelId })) : [];
@@ -137,4 +153,4 @@ function judge(message, { norm, level = 'normal', strikes = [], foreign = [], ed
   return { rule: main.rule, detail: main.detail, minutes, strike: recentStrikes + 1, burst };
 }
 
-module.exports = { judge, trust, maskedLink, people, LADDER, STRIKE_DAYS };
+module.exports = { GROUP, HARD, learnedFactor, judge, trust, maskedLink, people, LADDER, STRIKE_DAYS };

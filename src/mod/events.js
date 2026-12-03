@@ -8,6 +8,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require('
 const storage = require('../storage');
 const licensing = require('../licensing');
 const ui = require('../ui');
+const M = require('../messages');
 const { ts, truncate, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
 
@@ -77,7 +78,8 @@ async function onMemberAdd(member) {
   if (mod.minAccountAgeDays && ageDays < mod.minAccountAgeDays) {
     const dm = ui.base('Entrada recusada').setTitle(`Sua conta é nova demais para ${truncate(guild.name, 150)}`)
       .setDescription(`Este servidor só aceita contas com pelo menos **${mod.minAccountAgeDays} dia(s)**. Tente de novo mais tarde.`);
-    await member.send({ embeds: [dm] }).catch(() => {});
+    const out = M.build(guild, 'tooNew', M.varsOf(guild, member, { days: mod.minAccountAgeDays }), { embeds: [dm] });
+    if (out) await member.send(out).catch(() => {});
     await member.kick(`${BOT_NAME}: conta com menos de ${mod.minAccountAgeDays} dia(s) (anti-alt)`).catch(() => {});
     if (mod.logMembers) await sendLog(guild, mod, log('Membros', 'Conta nova expulsa (anti-alt)').addFields(...ui.row(ui.field('Membro', `<@${member.id}>`), ui.field('Conta criada', ts(member.user.createdTimestamp, 'R')), ui.field('Mínimo', `${mod.minAccountAgeDays} dia(s)`))));
     return;
@@ -91,8 +93,11 @@ async function onMemberAdd(member) {
   }
   if (mod.welcomeEnabled && mod.welcomeChannelId) {
     const ch = await guild.channels.fetch(mod.welcomeChannelId).catch(() => null);
-    if (ch?.isTextBased()) await ch.send({ content: fill(mod.welcomeMessage, member, guild), allowedMentions: { users: [member.id] } }).catch(() => {});
+    const out = M.build(guild, 'welcome', M.varsOf(guild, member), { content: fill(mod.welcomeMessage, member, guild) });
+    if (out && ch?.isTextBased()) await ch.send({ ...out, allowedMentions: { users: [member.id] } }).catch(() => {});
   }
+  const dm = M.build(guild, 'welcomeDm', M.varsOf(guild, member));
+  if (dm) await member.send(dm).catch(() => {});
 }
 
 async function onMemberRemove(member) {
@@ -108,7 +113,8 @@ async function onMemberRemove(member) {
   }
   if (mod.leaveEnabled && (mod.leaveChannelId || mod.welcomeChannelId)) {
     const ch = await guild.channels.fetch(mod.leaveChannelId || mod.welcomeChannelId).catch(() => null);
-    if (ch?.isTextBased()) await ch.send({ content: fill(mod.leaveMessage, member, guild), allowedMentions: { parse: [] } }).catch(() => {});
+    const out = M.build(guild, 'leave', M.varsOf(guild, member), { content: fill(mod.leaveMessage, member, guild) });
+    if (out && ch?.isTextBased()) await ch.send({ ...out, allowedMentions: { parse: [] } }).catch(() => {});
   }
 }
 
@@ -164,8 +170,8 @@ async function postVerifyPanel(guild) {
   const e = ui.base('Verificação').setTitle(`Bem-vindo(a) a ${truncate(guild.name, 150)}`)
     .setDescription('Clique em **Verificar** para liberar o acesso ao servidor.')
     .setThumbnail(guild.iconURL({ size: 128 }));
-  const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(VERIFY_ID).setLabel('Verificar').setStyle(ButtonStyle.Success));
-  await ch.send({ embeds: [e], components: [row] });
+  const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(VERIFY_ID).setLabel(M.buttonOf(guild, 'verifyPanel')).setStyle(ButtonStyle.Success));
+  await ch.send({ ...M.build(guild, 'verifyPanel', M.varsOf(guild, null), { embeds: [e] }), components: [row] });
 }
 
 async function onButton(interaction) {
@@ -182,7 +188,7 @@ async function onButton(interaction) {
   }
   try {
     await member.roles.add(mod.verifyRoleId, `${BOT_NAME}: verificação por botão`);
-    await reply('Pronto, você está verificado(a). Bem-vindo(a)!');
+    await interaction.reply({ ...M.build(guild, 'verifyDone', M.varsOf(guild, member), { content: M.CATALOG.verifyDone.def.content }), flags: MessageFlags.Ephemeral }).catch(() => {});
   } catch {
     await reply('Não consegui dar o cargo. Avise a staff: o cargo do VANTIS precisa estar acima do cargo de verificado.');
   }

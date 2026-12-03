@@ -7,6 +7,7 @@
 const storage = require('../storage');
 const licensing = require('../licensing');
 const ui = require('../ui');
+const M = require('../messages');
 const { truncate, errMsg, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
 const C = require('./cases');
@@ -96,8 +97,7 @@ async function submit(guild, { userId, username, caseId, text }) {
 }
 
 /** Desfaz a punição de um recurso aceito. */
-async function undo(guild, state, c, byId) {
-  const reason = `Recurso aceito (caso #${c.id})`;
+async function undo(guild, state, c, byId, reason = `Recurso aceito (caso #${c.id})`) {
   if (c.type === 'warn') {
     c.active = false;
     storage.saveGuildState(guild.id);
@@ -140,7 +140,8 @@ async function decide(guild, id, { accept, byId, answer }) {
   const e = ui.base('Recurso').setTitle(accept ? 'Seu recurso foi aceito' : 'Seu recurso foi negado')
     .setDescription(accept ? `A punição do caso #${a.caseId} em **${truncate(guild.name, 150)}** foi retirada.` : `A punição do caso #${a.caseId} em **${truncate(guild.name, 150)}** continua valendo.`);
   if (a.answer) e.addFields(ui.field('Resposta da equipe', a.answer));
-  await user?.send({ embeds: [e] }).catch(() => {});
+  const out = M.build(guild, accept ? 'appealAccepted' : 'appealDenied', M.varsOf(guild, user, { case: a.caseId, answer: a.answer || '' }), { embeds: [e] });
+  if (out) await user?.send(out).catch(() => {});
   return a;
 }
 
@@ -161,4 +162,4 @@ function recover(state) {
   for (const a of state.modAppeals || []) if (a.status === 'working') a.status = 'pending';
 }
 
-module.exports = { setHubUrl, enabled, linkFor, mine, submit, decide, forStaff, recover };
+module.exports = { undo, inForce, setHubUrl, enabled, linkFor, mine, submit, decide, forStaff, recover };

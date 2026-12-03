@@ -5,10 +5,14 @@
  * Usado pelos comandos (/ban, /warn...) e pelo automod. Cada ação vira um caso numerado,
  * registrado no canal de casos e, se configurado, avisado ao membro por DM.
  */
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const storage = require('../storage');
 const ui = require('../ui');
 const { ts, truncate, errMsg, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
+const M = require('../messages');
+
+const DM_ID = { warn: 'dmWarn', timeout: 'dmTimeout', kick: 'dmKick', ban: 'dmBan', tempban: 'dmBan', unban: 'dmFree', untimeout: 'dmFree' };
 
 const TYPES = {
   ban: { label: 'Banimento', past: 'banido(a)' },
@@ -47,10 +51,10 @@ function cases(state) {
 }
 
 /** Registra um caso e devolve ele (com número). */
-function addCase(guild, { type, userId, userTag = null, modId, reason, durationMs = null, auto = false }) {
+function addCase(guild, { type, userId, userTag = null, modId, reason, durationMs = null, auto = false, hitId = null }) {
   const state = storage.getGuildState(guild.id);
   state.modCaseSeq = (state.modCaseSeq || 0) + 1;
-  const c = { id: state.modCaseSeq, type, userId, userTag, modId, reason: truncate(reason || 'Sem motivo informado', 500), durationMs, auto, at: Date.now(), active: true };
+  const c = { id: state.modCaseSeq, type, userId, userTag, modId, reason: truncate(reason || 'Sem motivo informado', 500), durationMs, auto, at: Date.now(), active: true, ...(hitId ? { hitId } : {}) };
   cases(state).unshift(c);
   if (state.modCases.length > 3000) state.modCases.length = 3000;
   storage.saveGuildState(guild.id);
@@ -73,12 +77,15 @@ function caseEmbed(c) {
   return ui.footer(e, `Caso #${c.id}`);
 }
 
+/** Botão que desfaz uma ação do automod e ensina o automod inteligente. */
+const mistakeRow = (hitId) => new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`vmis|${hitId}`).setLabel('Foi engano').setStyle(ButtonStyle.Secondary));
+
 /** Publica o caso no canal de casos (se configurado). */
 async function postCase(guild, c) {
   const mod = getMod(storage.getGuildState(guild.id));
   if (!mod.modLogChannelId) return;
   const ch = await guild.channels.fetch(mod.modLogChannelId).catch(() => null);
-  if (ch?.isTextBased()) await ch.send({ embeds: [caseEmbed(c)], allowedMentions: { parse: [] } }).catch(() => {});
+  if (ch?.isTextBased()) await ch.send({ embeds: [caseEmbed(c)], ...(c.hitId ? { components: [mistakeRow(c.hitId)] } : {}), allowedMentions: { parse: [] } }).catch(() => {});
 }
 
 /** Avisa o membro por DM (antes de banir/expulsar, senão a DM não chega). */
@@ -99,7 +106,10 @@ async function dmUser(user, guild, c) {
   const appeal = require('./appeals').linkFor(guild, c.type);
   if (appeal) e.addFields(ui.field('Discorda?', `Você pode pedir revisão uma vez: [abrir meus recursos](${appeal})`));
   ui.footer(e, `Caso #${c.id}  ·  fale com a staff do servidor se achar que foi engano`);
-  return user.send({ embeds: [e] }).then(() => true).catch(() => false);
+  const out = M.build(guild, DM_ID[c.type], M.varsOf(guild, user, {
+    reason: c.reason, duration: fmtDuration(c.durationMs), case: c.id, appeal: appeal ? `[Pedir revisão](${appeal})` : '',
+  }), { embeds: [e] });
+  return out ? user.send(out).then(() => true).catch(() => false) : false;
 }
 
 /** Warns que ainda contam (não apagados e dentro do prazo). */
@@ -126,12 +136,12 @@ function hierarchyError(guild, actorMember, targetMember) {
  * Executa uma punição. `kind`: ban, tempban, kick, timeout, warn, untimeout, unban.
  * Devolve { case, dm, extra: [punições automáticas por acúmulo] } ou lança erro amigável.
  */
-async function punish(guild, { kind, user, member, modId, reason, durationMs = null, deleteDays = 0, auto = false }) {
+async function punish(guild, { kind, user, member, modId, reason, durationMs = null, deleteDays = 0, auto = false, hitId = null }) {
   const state = storage.getGuildState(guild.id);
   const tag = user?.username || member?.user?.username || null;
   const userId = user?.id || member?.id;
   const audit = truncate(`${BOT_NAME}: ${reason || 'sem motivo'}${auto ? ' (automático)' : ''}`, 500);
-  const c = addCase(guild, { type: kind, userId, userTag: tag, modId, reason, durationMs, auto });
+  const c = addCase(guild, { type: kind, userId, userTag: tag, modId, reason, durationMs, auto, hitId });
   let dm = false;
 
   if (kind === 'ban' || kind === 'tempban' || kind === 'kick') dm = await dmUser(user || member?.user, guild, c);
@@ -248,4 +258,4 @@ async function tickTempBans(guild) {
   }
 }
 
-module.exports = { TYPES, parseDuration, fmtDuration, cases, addCase, caseEmbed, postCase, dmUser, activeWarns, hierarchyError, punish, tickTempBans };
+module.exports = { mistakeRow, TYPES, parseDuration, fmtDuration, cases, addCase, caseEmbed, postCase, dmUser, activeWarns, hierarchyError, punish, tickTempBans };

@@ -33,9 +33,9 @@ function introEmbeds(guild) {
     .addFields(
       ui.field('Passo a passo', ui.steps([
         'Abra o **Hub**, escolha este servidor e troque para **Mod** no topo da barra lateral',
-        'Em **Configuração → Moderação**, escolha o canal dos casos (um canal só da staff)',
-        'Em **Configuração → Logs**, escolha o canal de logs e ligue o que quer registrar',
-        'Em **Configuração → Automod**, ligue os filtros um por um ou aplique um **pacote pronto** (Leve, Equilibrado ou Rígido)',
+        'Em **Punições → Opções de moderação**, escolha o canal dos casos (um canal só da staff)',
+        'Em **Logs e números → Logs básicos**, escolha o canal de logs e ligue o que quer registrar',
+        'Em **Automod e canais → Filtros do automod**, ligue os filtros um por um ou aplique um **pacote pronto** (Leve, Equilibrado ou Rígido)',
         'Se quiser, ligue o **anti-NSFW e anti-gore** e a **verificação de novos membros**',
       ])),
       ui.field('Dica', 'Comece com a punição "Só apagar a mensagem" e endureça depois de ver como o servidor reage. Risadas como KKKKK nunca são tratadas como spam ou CAPS.'),

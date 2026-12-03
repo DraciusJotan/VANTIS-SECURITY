@@ -192,7 +192,7 @@ async function securityStatus(interaction) {
     description = `Trancado ${ts(ld.since, 'R')}${ld.auto ? ', automaticamente pelo bot' : ld.byId ? ` por <@${ld.byId}>` : ''}.\n> ${truncate(ld.reason, 300)}`;
   } else if (!config.enabled) {
     title = 'Proteção desligada';
-    description = 'O anti-raid não está monitorando nada. Ligue em **Hub → Módulos → Proteção geral**.';
+    description = 'O anti-raid não está monitorando nada. Ligue em **Hub → Proteção**.';
   } else {
     title = 'Servidor protegido';
     description = 'Entradas, canais, cargos, permissões e mensagens estão sendo monitorados agora.';
@@ -590,8 +590,8 @@ function welcomeEmbed(guild) {
       ui.field('Primeiros passos', ui.steps([
         ...(active ? [] : ['Compre um plano na loja ou ative sua key no Hub (seu perfil → Assinatura)']),
         'Arraste o cargo do VANTIS para o **topo** em Configurações do servidor → Cargos',
-        'No Hub, escolha o canal e o cargo de alerta em **Configuração → Geral**',
-        'Adicione admins e bots de confiança em **Whitelist**',
+        'No Hub, escolha o canal e o cargo de alerta em **Proteção → Geral e emergência**',
+        'Adicione admins e bots de confiança em **Acesso → Whitelist**',
       ])),
       ...ui.row(
         ui.field('Status', '`/security status`'),

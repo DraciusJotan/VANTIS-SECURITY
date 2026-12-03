@@ -98,7 +98,7 @@ function onAudit(ctx, entry) {
 const textOf = (m) => m.content || (m.embeds?.length ? '*(quadro)*' : '*(sem texto)*');
 K.add({
   id: 'registros', group: 'moderacao', name: 'Registros detalhados', desc: `${CHOICES.length} tipos de acontecimento, cada um no canal que você quiser.`, icon: 'archive',
-  help: 'Use canais que só a equipe vê. O que estiver marcado aqui não se repete nos logs simples da Configuração.',
+  help: 'Use canais que só a equipe vê. O que estiver marcado aqui não se repete nos Logs básicos.',
   fields: [
     f.channel('channel', 'Canal principal', { required: true }),
     f.multi('events', 'O que registrar', CHOICES, { def: ['msgDelete', 'msgEdit', 'ban', 'unban', 'kick', 'timeout'] }),

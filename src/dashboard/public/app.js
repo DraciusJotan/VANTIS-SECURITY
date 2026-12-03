@@ -9,25 +9,48 @@
   const root = document.getElementById('app');
   const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
   // VANTIS Mod: área separada, com assinatura própria
-  const MOD_TABS = [['overview', 'Visão geral'], ['functions', 'Funções'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['whitelist', 'Whitelist'], ['rules', 'Regras'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Configuração'], ['history', 'Histórico']];
+  const MOD_TABS = [['overview', 'Visão geral'], ['functions', 'Todas as funções'], ['modules', 'Todos os módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['whitelist', 'Whitelist'], ['rules', 'Regras'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Todas as opções'], ['history', 'Histórico']];
   const MOD_TAB_ICON = { overview: 'pulse', functions: 'gear', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', whitelist: 'key', messages: 'msg', replies: 'bot', invites: 'link', config: 'sliders', rules: 'shield', history: 'restore' };
-  const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['convites', 'Convites'], ['entrada', 'Entrada de membros']];
+  const MOD_GROUPS = [['moderacao', 'Opções de moderação'], ['automod', 'Filtros do automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs básicos'], ['convites', 'Opções de convites'], ['entrada', 'Boas-vindas e verificação']];
+  // Setores do menu: [id, nome, ícone, explicação, páginas]. Páginas misturam abas, áreas da configuração e funções.
+  const MOD_SECTORS = [
+    ['inicio', 'Início', 'pulse', 'Resumo do servidor e listas com tudo.', ['overview', 'functions', 'modules', 'config']],
+    ['punicoes', 'Punições', 'archive', 'Casos, recursos, equipe e como as punições funcionam.', ['cases', 'appeals', 'staff', 'moderacao', 'modextra']],
+    ['filtros', 'Automod e canais', 'shield', 'O que o VANTIS apaga ou barra sozinho.', ['automod', 'rules', 'ia', 'autodelete', 'limpeza', 'lento', 'fechar']],
+    ['entradas', 'Entrada e convites', 'door', 'Boas-vindas, verificação, quem pode entrar e quem convidou.', ['entrada', 'bloqueio', 'invites', 'convites']],
+    ['cargosset', 'Cargos', 'users', 'Cargos automáticos, por painel, por comando e com prazo.', ['autocargos', 'cargos', 'ranks', 'cargostemp']],
+    ['textos', 'Mensagens e comandos', 'msg', 'Textos do VANTIS, respostas e comandos criados por você.', ['messages', 'mensagens', 'programadas', 'replies', 'proprios', 'tags', 'reacoes', 'voztexto']],
+    ['atende', 'Atendimento', 'mail', 'Tickets e formulários.', ['tickets', 'forms']],
+    ['comuni', 'Comunidade', 'modules', 'Níveis, pontos, sorteios e o que anima o servidor.', ['niveis', 'pontos', 'sorteios', 'enquetes', 'mural', 'avisos', 'lembretes', 'ausente']],
+    ['sociais', 'Redes sociais', 'link', 'Avisos de vídeos, lives e posts.', ['youtube', 'reddit', 'twitch', 'kick']],
+    ['dados', 'Logs e números', 'eye', 'Registros, estatísticas e o que mudou na configuração.', ['logs', 'registros', 'estatisticas', 'history']],
+    ['acessos', 'Acesso', 'key', 'Quem o VANTIS ignora e quem pode usar cada coisa.', ['whitelist', 'comandos', 'acesso']],
+  ];
+  const SECTORS = [
+    ['inicio', 'Início', 'pulse', 'Resumo do servidor e listas com tudo.', ['overview', 'guia', 'modules', 'config']],
+    ['raids', 'Proteção', 'shield', 'O que o VANTIS detecta e como ele reage.', ['geral', 'entradas', 'protecao']],
+    ['chat', 'Mensagens do chat', 'msg', 'Spam, links de golpe e convites.', ['spam', 'links']],
+    ['copias', 'Backups', 'archive', 'Cópias do servidor e de quanto em quanto tempo elas são feitas.', ['backups', 'backup']],
+    ['avisos', 'Alertas e textos', 'alert', 'O que aconteceu no servidor e o que o VANTIS escreve.', ['incidents', 'messages']],
+    ['acessos', 'Acesso', 'key', 'Quem o VANTIS ignora e quem liga e desliga a proteção.', ['whitelist', 'access']],
+  ];
+  const PAGE_DESC = { overview: 'Como está o servidor agora.', functions: 'Todas as funções numa lista só.', modules: 'Liga e desliga rápido.', config: 'Todas as opções numa página só.', cases: 'Punições já aplicadas.', appeals: 'Pedidos de revisão.', staff: 'O que cada moderador fez.', rules: 'Regras criadas por você.', messages: 'Textos que o VANTIS envia.', replies: 'Respostas automáticas.', invites: 'Quem convidou quem, e prêmios.', history: 'Veja e desfaça mudanças.', whitelist: 'Contas com que o VANTIS não faz nada.', guia: 'Primeiros passos.', backups: 'Cópias salvas.', incidents: 'Ataques e alertas.', access: 'Quem liga e desliga a proteção.' };
   const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
   const isMod = () => S.product === 'mod' && canSeeMod();
 
   const TABS = [
     ['overview', 'Visão geral'],
     ['guia', 'Guia inicial'],
-    ['modules', 'Módulos'],
+    ['modules', 'Todos os módulos'],
     ['whitelist', 'Whitelist'],
     ['messages', 'Mensagens'],
-    ['config', 'Configuração'],
+    ['config', 'Todas as opções'],
     ['backups', 'Backups'],
     ['incidents', 'Incidentes'],
   ];
   const TAB_ICON = { overview: 'pulse', guia: 'shield', modules: 'modules', whitelist: 'key', messages: 'msg', config: 'sliders', backups: 'archive', incidents: 'alert' };
   // Subpáginas da Configuração (no Hub, abaixo de "Configuração").
-  const CONFIG_GROUPS = [['geral', 'Geral'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Backup'], ['access', 'Acesso']];
+  const CONFIG_GROUPS = [['geral', 'Geral e emergência'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Opções de backup'], ['access', 'Quem liga e desliga']];
   const GROUP_INTRO = {
     geral: 'Liga e desliga a proteção, define onde chegam os alertas e como o modo de emergência se comporta.',
     entradas: 'Detecta raids pela quantidade de pessoas entrando ao mesmo tempo e pela idade das contas.',
@@ -420,24 +443,67 @@
     list.addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); btn.focus(); } });
     const wrap = el('div', { class: 'switcher-wrap' }, btn, list);
 
-    const tabs = d.locked ? [['overview', 'Situação']] : TABS;
-    const link = (id, label) => {
-      const active = S.tab === id && !(id === 'config' && S.section);
-      return el('a', {
-        class: `hub-item${active ? ' active' : ''}`, href: `#/g/${S.guildId}/${id}`, title: label, 'aria-current': active ? 'page' : null,
-      }, icon(TAB_ICON[id] || 'pulse'), el('span', { class: 'hub-label' }, label),
-        id === 'incidents' && crit ? el('span', { class: 'hub-badge', 'aria-label': `${crit} críticos em 24h` }, crit) : null);
-    };
-    return el('nav', { class: 'hub-group guild', 'aria-label': 'Servidor' },
-      wrap,
-      tabs.map(([id, label]) => [
-        link(id, label),
-        id === 'config' && S.tab === 'config'
-          ? el('div', { class: 'hub-sub' }, CONFIG_GROUPS.map(([gid, glabel]) => el('a', {
-              class: `hub-subitem${S.section === gid ? ' active' : ''}`, href: `#/g/${S.guildId}/${gid}`, 'aria-current': S.section === gid ? 'page' : null,
-            }, glabel)))
-          : null,
-      ]));
+    return el('nav', { class: 'hub-group guild', 'aria-label': 'Servidor' }, wrap, sectorNav({ incidents: crit }));
+  }
+
+  // ---------------------------------------------------------------- setores
+  const inMod = () => S.data?.product === 'mod';
+  const modOnlyHere = () => (S.me.guilds || []).some((g) => g.id === S.guildId && g.modOnly);
+  const pageHref = (id) => `#/g/${S.guildId}/${inMod() ? 'm/' : ''}${id}`;
+  const curPage = () => (inMod() ? S.modSection || S.modFeat || S.modTab : S.section || S.tab);
+  const curSector = () => (inMod() ? S.modSector : S.sector);
+  function pageInfo(id) {
+    if (!inMod()) {
+      const t = TABS.find(([x]) => x === id) || CONFIG_GROUPS.find(([x]) => x === id);
+      return t && { id, name: t[1], icon: TAB_ICON[id] || (id === 'access' ? 'users' : 'sliders'), desc: PAGE_DESC[id] || GROUP_INTRO[id] || '' };
+    }
+    if (id === 'whitelist' && modOnlyHere()) return null;
+    const t = MOD_TABS.find(([x]) => x === id); if (t) return { id, name: t[1], icon: MOD_TAB_ICON[id], desc: PAGE_DESC[id] || '' };
+    const c = MOD_GROUPS.find(([x]) => x === id); if (c) return { id, name: c[1], icon: 'sliders', desc: S.data.spec?.[id]?.description || '' };
+    const x = S.data.features?.find((y) => y.id === id); return x ? { id, name: x.name, icon: x.icon, desc: x.desc, feat: x } : null;
+  }
+  /** Setores do produto aberto. Função nova que ninguém encaixou num setor aparece em "Início". */
+  function sectors() {
+    const list = inMod() ? MOD_SECTORS : SECTORS; const used = new Set(list.flatMap((x) => x[4]));
+    const lost = inMod() ? (S.data.features || []).map((x) => x.id).filter((x) => !used.has(x)) : [];
+    return list.map(([id, name, ico, desc, pages]) => ({ id, name, icon: ico, desc, pages: [...pages, ...(id === 'inicio' ? lost : [])].map(pageInfo).filter(Boolean) }));
+  }
+  const sectorOf = (page) => sectors().find((x) => x.pages.some((p) => p.id === page));
+  const sectorHref = (x) => pageHref(x.id === 'inicio' ? 'overview' : `s_${x.id}`);
+  function sectorNav(badges) {
+    if (S.data.locked || S.data.limited) return el('a', { class: 'hub-item active', href: pageHref('overview'), 'aria-current': 'page' }, icon('pulse'), el('span', { class: 'hub-label' }, 'Situação'));
+    const at = curSector() || sectorOf(curPage())?.id; const page = curSector() ? null : curPage();
+    const badge = (n) => (n ? el('span', { class: 'hub-badge', 'aria-label': `${n} para ver` }, String(n)) : null);
+    return sectors().map((x) => {
+      const open = x.id === at; const here = curSector() === x.id;
+      return [
+        el('a', { class: `hub-item${open ? (page ? ' within' : ' active') : ''}`, href: sectorHref(x), title: x.name, 'aria-current': here ? 'page' : null }, icon(x.icon), el('span', { class: 'hub-label' }, x.name), badge(x.pages.reduce((n, p) => n + (badges[p.id] || 0), 0))),
+        open ? el('div', { class: 'hub-sub feat-sub-nav' }, x.pages.map((p) => el('a', { class: `hub-subitem${page === p.id ? ' active' : ''}`, href: pageHref(p.id), 'aria-current': page === p.id ? 'page' : null }, p.feat ? el('span', { class: `dot ${p.feat.on ? 'ok' : 'off'}`, 'aria-hidden': 'true' }) : null, p.name, badges[p.id] ? ` (${badges[p.id]})` : ''))) : null,
+      ];
+    });
+  }
+  /** Caminho de volta para o setor, no alto de cada página. */
+  function sectorBack() {
+    if (S.data.locked || S.data.limited || curSector()) return null;
+    const x = sectorOf(curPage());
+    if (x?.id === 'inicio') return el('nav', { class: 'chips home-pages', 'aria-label': 'Páginas do início' }, x.pages.map((p) => el('a', { class: 'chip', href: pageHref(p.id), 'aria-current': p.id === curPage() ? 'page' : null }, p.name)));
+    return x ? el('div', { class: 'feat-crumb' }, el('a', { href: sectorHref(x) }, x.name), ` / ${pageInfo(curPage()).name}`) : null;
+  }
+  function sectorCrumbs() {
+    if (S.data.locked || S.data.limited) return [el('span', {}, 'Situação')];
+    if (curSector()) return [el('span', {}, sectors().find((x) => x.id === curSector()).name)];
+    const x = sectorOf(curPage()); const p = pageInfo(curPage());
+    return [x && x.id !== 'inicio' ? el('a', { href: sectorHref(x) }, x.name) : null, p ? el('span', {}, p.name) : null].filter(Boolean);
+  }
+  function viewSector() {
+    const x = sectors().find((y) => y.id === curSector()); const ids = new Set(x.pages.map((p) => p.id));
+    const card = (p) => (p.feat ? featTile(p.feat, () => (inMod() ? renderModGuild() : null)) : el('article', { class: 'module page-card' },
+      el('div', { class: 'module-head' }, el('span', { class: 'module-ico' }, icon(p.icon))), el('h3', {}, p.name), el('p', {}, p.desc),
+      el('div', { class: 'module-foot' }, el('span', { class: 'module-state' }, ''), el('a', { href: pageHref(p.id), 'aria-label': `Abrir ${p.name}` }, 'Abrir'))));
+    const quick = (inMod() ? modModuleSections : moduleSections)(ids);
+    return [pageHead(x.name, x.desc),
+      el('section', { class: 'module-area' }, quick.length ? el('h2', {}, 'Páginas deste setor') : null, el('div', { class: 'module-grid' }, x.pages.map(card))),
+      quick.length ? el('section', { class: 'module-area' }, el('h2', {}, 'Liga e desliga rápido'), el('div', { class: 'module-grid' }, quick)) : null];
   }
 
   /** Tela logada: Hub à esquerda, barra de cima e conteúdo à direita. */
@@ -510,15 +576,10 @@
     const crumbs = [];
     if (inGuild && S.data.product === 'mod') {
       crumbs.push(el('a', { href: `#/g/${S.guildId}/m/overview` }, S.data.guild.name), el('span', { class: 'crumb-tag mod' }, 'Mod'));
-      const tab = S.data.locked ? 'Situação' : (MOD_TABS.find(([id]) => id === S.modTab) || [])[1];
-      if (tab) crumbs.push(S.modSection ? el('a', { href: `#/g/${S.guildId}/m/config` }, tab) : el('span', {}, tab));
-      if (S.modFeat) crumbs.push(el('span', {}, S.data.features.find((x) => x.id === S.modFeat)?.name));
-      if (S.modSection) crumbs.push(el('span', {}, (MOD_GROUPS.find(([id]) => id === S.modSection) || [])[1]));
+      crumbs.push(...sectorCrumbs());
     } else if (inGuild) {
       crumbs.push(el('a', { href: `#/g/${S.guildId}/overview` }, S.data.guild.name));
-      const tab = S.data.locked ? 'Situação' : (TABS.find(([id]) => id === S.tab) || [])[1];
-      if (tab) crumbs.push(S.section ? el('a', { href: `#/g/${S.guildId}/config` }, tab) : el('span', {}, tab));
-      if (S.section) crumbs.push(el('span', {}, (CONFIG_GROUPS.find(([id]) => id === S.section) || [])[1]));
+      crumbs.push(...sectorCrumbs());
     } else {
       crumbs.push(el('span', {}, S.appealsView ? 'Minhas punições' : S.ownerView ? 'Pagamento' : S.commandsView ? 'Comandos' : S.accountView ? 'Assinatura' : 'Servidores'));
       if (S.ownerView) { crumbs.push(el('span', { class: 'crumb-tag' }, 'somente dono')); const t = OWNER_TABS.find(([id]) => id === S.ownerTab); if (t) crumbs.push(el('span', {}, t[1])); }
@@ -769,8 +830,9 @@
   // ---------------------------------------------------------------- servidor
   async function openGuild(id, tab) {
     if (tab === 'trusted') tab = 'whitelist'; // endereço antigo
+    S.sector = SECTORS.find(([x]) => tab === `s_${x}`)?.[0] || null;
     const group = CONFIG_GROUPS.some(([g]) => g === tab);
-    S.tab = TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : 'overview');
+    S.tab = TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : S.sector ? 'sector' : 'overview');
     S.section = group ? tab : null;
     if (S.guildId !== id || !S.data || S.data.product === 'mod') {
       S.dirty = {};
@@ -797,8 +859,8 @@
     clearTimeout(S.poll);
     S.ownerView = false; S.accountView = false;
     if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
-    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { overview: viewOverview, guia: viewGuide, modules: viewModules, whitelist: viewWhitelist, messages: viewMessages, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
-    mount(shell(topbar(), el('main', { class: S.tab === 'overview' && !S.data.locked ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar()));
+    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { sector: viewSector, overview: viewOverview, guia: viewGuide, modules: viewModules, whitelist: viewWhitelist, messages: viewMessages, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    mount(shell(topbar(), el('main', { class: S.tab === 'overview' && !S.data.locked ? 'page home' : 'page', id: 'main' }, sectorBack(), view()), footer(), saveBar()));
     if (S.tab === 'config') applyDeps(securitySpecs(), valueOf);
     flashPending();
   }
@@ -1535,7 +1597,7 @@
       const blank = { conds: [{ type: 'words', list: [], mode: 'word' }], steps: [{ at: 1, actions: [{ type: 'delete' }] }] };
       box.replaceChildren(
         el('div', { class: 'row-actions' }, el('button', { class: 'btn', type: 'button', onclick: () => editRule(blank, D, draw) }, 'Criar regra'), el('span', { class: 'hint' }, `${D.rules.length} de ${D.catalog.max}. Vale a primeira que combinar, de cima para baixo.`)),
-        S.data.mod.enabled ? '' : el('p', { class: 'form-msg info mt-16' }, 'A moderação está pausada: nenhuma regra age até você ligar em Módulos.'),
+        S.data.mod.enabled ? '' : el('p', { class: 'form-msg info mt-16' }, 'A moderação está pausada: nenhuma regra age até você ligar em Todos os módulos.'),
         D.rules.length ? el('div', { class: 'msg-list' }, D.rules.map((r, i) => el('article', { class: 'appeal rule-card' },
           el('div', { class: 'inc-top' }, el('b', {}, r.name), el('span', { class: `sig ${r.on && !r.dry ? 'ok' : 'idle'}` }, !r.on ? 'Desligada' : r.dry ? 'Em teste' : 'Ligada'),
             el('label', { class: 'toggle rule-on' }, el('input', { type: 'checkbox', checked: r.on, 'aria-label': `Ligar a regra ${r.name}`, onchange: async (e) => { const x = await modCall('PUT', `rules/${r.id}`, { ...r, on: e.target.checked }); if (x) D.rules = x.rules; draw(); } }), el('span', {}))),
@@ -1547,7 +1609,7 @@
             el('button', { class: 'btn ghost small', type: 'button', disabled: i === 0, 'aria-label': `Subir: ${r.name}`, onclick: () => move(i, -1) }, 'Subir'),
             el('button', { class: 'btn ghost small', type: 'button', disabled: i === D.rules.length - 1, 'aria-label': `Descer: ${r.name}`, onclick: () => move(i, 1) }, 'Descer'),
             el('button', { class: 'btn danger small', type: 'button', 'aria-label': `Apagar: ${r.name}`, onclick: async () => {
-              if (!(await confirmBox({ title: `Apagar a regra ${r.name}?`, text: 'Você pode trazer de volta na aba Histórico.', ok: 'Apagar' }))) return;
+              if (!(await confirmBox({ title: `Apagar a regra ${r.name}?`, text: 'Você pode trazer de volta em Logs e números → Histórico.', ok: 'Apagar' }))) return;
               const x = await modCall('DELETE', `rules/${r.id}`, null, 'Regra apagada.'); if (x) { D.rules = x.rules; draw(); }
             } }, 'Apagar'))))) : el('div', { class: 'empty mt-16' }, 'Nenhuma regra ainda. Crie do zero ou comece por um modelo abaixo.'),
         el('section', { class: 'preset-card mt-16' }, el('div', {}, el('h2', {}, 'Começar por um modelo'), el('p', {}, 'Abre no editor para você mudar o que quiser. Nada vale antes de salvar.')),
@@ -1725,7 +1787,6 @@
       if (!r) { e.target.checked = !on; e.target.disabled = false; return; }
       renderModGuild();
     } }), el('span', {}));
-    const group = S.feat.groups.find(([g]) => g === feat.group)?.[1];
     const L = feat.list;
     const items = L ? el('section', { class: 'feat-list' },
       el('div', { class: 'row-actions' }, el('button', { class: 'btn', type: 'button', disabled: feat.items.length >= L.max, onclick: () => editFeatItem(feat, null, redraw) }, `Criar ${L.name}`), el('span', { class: 'hint' }, `${feat.items.length} de ${L.max}`)),
@@ -1737,13 +1798,12 @@
           el('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Editar: ${it._title}`, onclick: () => editFeatItem(feat, it, redraw) }, 'Editar'),
           L.actions.map((a) => el('button', { class: `btn small${a.danger ? ' danger' : a.id === 'publish' || a.id === 'start' ? '' : ' ghost'}`, type: 'button', 'aria-label': `${a.label}: ${it._title}`, onclick: async (e) => { const b = e.currentTarget; if (a.confirm && !(await confirmBox({ title: `${a.label}?`, text: a.confirm, ok: a.label, danger: Boolean(a.danger) }))) return; b.disabled = true; const r = await featCall('POST', `${feat.id}/items/${it.id}/${a.id}`, {}); b.disabled = false; if (r) redraw(); } }, a.label)),
           el('button', { class: 'btn ghost small', type: 'button', disabled: feat.items.length >= L.max, 'aria-label': `Duplicar: ${it._title}`, onclick: () => { const c = JSON.parse(JSON.stringify(it)); for (const k of ['id', 'msgId', 'msgChannel', 'ref', 'refOf']) delete c[k]; if (c.name) c.name = `${c.name} 2`.slice(0, 60); editFeatItem(feat, c, redraw); } }, 'Duplicar'),
-          el('button', { class: 'btn danger small', type: 'button', 'aria-label': `Apagar: ${it._title}`, onclick: async () => { if (!(await confirmBox({ title: `Apagar ${it._title || L.name}?`, text: 'Você pode trazer de volta na aba Histórico.', ok: 'Apagar' }))) return; if (await featCall('DELETE', `${feat.id}/items/${it.id}`, null, 'Apagado.')) redraw(); } }, 'Apagar'))))) : el('div', { class: 'empty mt-16' }, L.fem ? `Nenhuma ${L.name} ainda.` : `Nenhum ${L.name} ainda.`),
+          el('button', { class: 'btn danger small', type: 'button', 'aria-label': `Apagar: ${it._title}`, onclick: async () => { if (!(await confirmBox({ title: `Apagar ${it._title || L.name}?`, text: 'Você pode trazer de volta em Logs e números → Histórico.', ok: 'Apagar' }))) return; if (await featCall('DELETE', `${feat.id}/items/${it.id}`, null, 'Apagado.')) redraw(); } }, 'Apagar'))))) : el('div', { class: 'empty mt-16' }, L.fem ? `Nenhuma ${L.name} ainda.` : `Nenhum ${L.name} ainda.`),
       L.templates.length ? el('section', { class: 'preset-card mt-16' }, el('div', {}, el('h2', {}, 'Começar por um modelo'), el('p', {}, 'Abre no editor para você mudar o que quiser.')), el('div', { class: 'preset-grid' }, L.templates.map((t) => el('button', { class: 'preset', type: 'button', onclick: () => editFeatItem(feat, t, redraw) }, el('b', {}, t.name))))) : null) : null;
     return [
-      el('div', { class: 'feat-crumb' }, el('a', { href: `#/g/${S.guildId}/m/functions` }, 'Funções'), ` / ${group}`),
       el('div', { class: 'feat-head' }, pageHead(feat.name, feat.desc), sw),
       feat.help ? el('p', { class: 'form-msg info' }, feat.help) : null,
-      S.data.mod.enabled ? null : el('p', { class: 'form-msg info' }, 'A moderação está pausada: nada funciona até você ligar em Módulos.'),
+      S.data.mod.enabled ? null : el('p', { class: 'form-msg info' }, 'A moderação está pausada: nada funciona até você ligar em Todos os módulos.'),
       feat.commands.length ? el('p', { class: 'hint' }, 'Comandos: ', feat.commands.map((c) => [el('code', {}, `/${c}`), ' '])) : null,
       feat.fields.length ? el('section', { class: 'feat-opts' }, el('h2', {}, 'Opções'), featForm(feat.fields, cfg, () => { save.disabled = false; }), el('div', { class: 'row-actions' }, save, feat.actions.map((a) => el('button', { class: `btn small${a.danger ? ' danger' : ' ghost'}`, type: 'button', onclick: async () => { if (a.confirm && !(await confirmBox({ title: `${a.label}?`, text: a.confirm, ok: a.label }))) return; if (await featCall('POST', `${feat.id}/action/${a.id}`, {})) redraw(); } }, a.label)))) : null,
       feat.id === 'comandos' ? commandControl(feat, redraw) : items,
@@ -1822,21 +1882,26 @@
     ];
   }
 
+  function featTile(m, done) {
+    return el('article', { class: `module${m.on ? ' live' : ''}` },
+      el('div', { class: 'module-head' }, el('span', { class: 'module-ico' }, icon(m.icon)), m.always ? null : el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: m.on, 'aria-label': `${m.name}: ${m.on ? 'ligada' : 'desligada'}`, onchange: async (e) => { const on = e.target.checked; const r = await featCall('PUT', `${m.id}/on`, { on }, `${m.name}: ${on ? 'ligado' : 'desligado'}.`); if (!r) { e.target.checked = !on; if (on) location.hash = `#/g/${S.guildId}/m/${m.id}`; } else { m.on = on; done(); } } }), el('span', {}))),
+      el('h3', {}, m.name), el('p', {}, m.desc), el('div', { class: 'module-foot' }, el('span', { class: 'module-state' }, m.always ? 'Sempre ativo' : m.on ? 'Ligado' : 'Desligado', m.n ? ` · ${m.n}` : ''), el('a', { href: `#/g/${S.guildId}/m/${m.id}` }, 'Ajustar')));
+  }
+
   // ---------------------------------------------------------------- todas as funções
   function viewFunctions() {
     const d = S.data; const out = el('div', {}); const q = el('input', { class: 'cmd-search', type: 'text', placeholder: 'Buscar função (ex.: ticket, cargo, sorteio)', 'aria-label': 'Buscar função', autocomplete: 'off' });
-    const tile = (m) => el('article', { class: `module${m.on ? ' live' : ''}` },
-      el('div', { class: 'module-head' }, el('span', { class: 'module-ico' }, icon(m.icon)), m.always ? null : el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: m.on, 'aria-label': `${m.name}: ${m.on ? 'ligada' : 'desligada'}`, onchange: async (e) => { const on = e.target.checked; const r = await featCall('PUT', `${m.id}/on`, { on }, `${m.name}: ${on ? 'ligado' : 'desligado'}.`); if (!r) { e.target.checked = !on; if (on) location.hash = `#/g/${S.guildId}/m/${m.id}`; } else { m.on = on; paint(); } } }), el('span', {}))),
-      el('h3', {}, m.name), el('p', {}, m.desc), el('div', { class: 'module-foot' }, el('span', { class: 'module-state' }, m.always ? 'Sempre ativo' : m.on ? 'Ligado' : 'Desligado', m.n ? ` · ${m.n}` : ''), el('a', { href: `#/g/${S.guildId}/m/${m.id}` }, 'Ajustar')));
+    const tile = (m) => featTile(m, () => paint());
     const paint = () => { const l = S.data.features.filter((m) => fold(`${m.name} ${m.desc} ${m.commands.join(' ')}`).includes(fold(q.value.trim()))); out.replaceChildren(...(l.length ? d.featureGroups.map(([g, label]) => { const x = l.filter((m) => m.group === g); return x.length ? el('section', { class: 'module-area' }, el('h2', {}, label), el('div', { class: 'module-grid' }, x.map(tile))) : null; }).filter(Boolean) : [el('div', { class: 'empty' }, 'Nada encontrado.')])); };
     q.addEventListener('input', paint); paint();
-    return [pageHead('Funções', `${d.features.filter((m) => m.on && !m.always).length} de ${d.features.filter((m) => !m.always).length} ligadas. Todas começam desligadas.`), el('div', { class: 'cmd-toolbar' }, q), out];
+    return [pageHead('Todas as funções', `${d.features.filter((m) => m.on && !m.always).length} de ${d.features.filter((m) => !m.always).length} ligadas. Todas começam desligadas.`), el('div', { class: 'cmd-toolbar' }, q), out];
   }
 
   // ================================================================ VANTIS Mod
   async function openModGuild(id, tab) {
+    S.modSector = MOD_SECTORS.find(([x]) => tab === `s_${x}`)?.[0] || null;
     const group = MOD_GROUPS.some(([g]) => g === tab);
-    S.modTab = MOD_TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : 'overview');
+    S.modTab = MOD_TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : S.modSector ? 'sector' : 'overview');
     S.modSection = group ? tab : null;
     S.modFeat = null;
     if (S.guildId !== id || !S.data || S.data.product !== 'mod') {
@@ -1858,8 +1923,8 @@
   function renderModGuild() {
     clearTimeout(S.poll);
     const d = S.data;
-    const view = d.locked ? viewModLocked : { functions: S.modFeat ? viewFeature : viewFunctions, overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, whitelist: viewWhitelist, messages: viewMessages, replies: viewReplies, invites: viewInvites, rules: viewRules, history: viewHistory, config: viewModConfig }[S.modTab];
-    mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
+    const view = d.locked ? viewModLocked : { sector: viewSector, functions: S.modFeat ? viewFeature : viewFunctions, overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, whitelist: viewWhitelist, messages: viewMessages, replies: viewReplies, invites: viewInvites, rules: viewRules, history: viewHistory, config: viewModConfig }[S.modTab];
+    mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, sectorBack(), view()), footer(), modSaveBar()));
     if (!d.locked && S.modTab === 'config') applyDeps(modSpecs(), modValue);
     flashPending();
   }
@@ -1881,22 +1946,7 @@
     const close = () => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', onDoc); };
     const onDoc = (e) => { if (!wrap.contains(e.target)) close(); };
     btn.addEventListener('click', (e) => { e.stopPropagation(); if (list.hidden) { list.hidden = false; btn.setAttribute('aria-expanded', 'true'); document.addEventListener('click', onDoc); } else close(); });
-    const tabs = d.locked ? [['overview', 'Situação']] : MOD_TABS.filter(([t]) => t !== 'whitelist' || !(S.me.guilds || []).some((g) => g.id === S.guildId && g.modOnly));
-    return el('nav', { class: 'hub-group guild', 'aria-label': 'Moderação do servidor' }, wrap,
-      tabs.map(([id, label]) => {
-        const active = S.modTab === id && !(id === 'config' && S.modSection) && !(id === 'functions' && S.modFeat);
-        return [
-          el('a', { class: `hub-item${active ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${id}`, title: label, 'aria-current': active ? 'page' : null },
-            icon(MOD_TAB_ICON[id]), el('span', { class: 'hub-label' }, label),
-            id === 'appeals' && d.appeals?.some((a) => a.status === 'pending') ? el('span', { class: 'hub-badge' }, String(d.appeals.filter((a) => a.status === 'pending').length)) : null),
-          id === 'config' && S.modTab === 'config'
-            ? el('div', { class: 'hub-sub' }, MOD_GROUPS.map(([gid, gl]) => el('a', { class: `hub-subitem${S.modSection === gid ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${gid}` }, gl)))
-            : null,
-          id === 'functions' && S.modTab === 'functions'
-            ? el('div', { class: 'hub-sub feat-sub-nav' }, d.featureGroups.map(([gid, gl]) => [el('span', { class: 'hub-subhead' }, gl), d.features.filter((x) => x.group === gid).map((x) => el('a', { class: `hub-subitem${S.modFeat === x.id ? ' active' : ''}`, href: `#/g/${S.guildId}/m/${x.id}`, 'aria-current': S.modFeat === x.id ? 'page' : null }, el('span', { class: `dot ${x.on ? 'ok' : 'off'}`, 'aria-hidden': 'true' }), x.name))]))
-            : null,
-        ];
-      }));
+    return el('nav', { class: 'hub-group guild', 'aria-label': 'Moderação do servidor' }, wrap, sectorNav({ appeals: (d.appeals || []).filter((x) => x.status === 'pending').length }));
   }
 
   function viewModLocked() {
@@ -2123,10 +2173,10 @@
   const MOD_MODULE_COUNT = MOD_SWITCHABLE.length;
   const modModulesOn = (mod) => MOD_SWITCHABLE.filter((m) => mod[m.key]).length;
 
-  function viewModModules() {
+  const modModuleSections = (ids) => MOD_MODULES.flatMap((g) => g.items).filter((m) => ids.has(m.go)).map(modTile);
+  function modTile(m) {
     const d = S.data;
     const mod = d.mod;
-    const tile = (m) => {
       const on = Boolean(mod[m.key]);
       const needsAi = m.ai && !d.aiAvailable;
       const live = on && mod.enabled && (!m.ai || d.aiAvailable) && (m.master || m.go !== 'automod' || mod.automodEnabled);
@@ -2138,11 +2188,14 @@
         el('div', { class: 'module-foot' },
           el('span', { class: 'module-state' }, !on ? 'Desligado' : needsAi ? 'Ligado, mas a IA não está configurada' : live ? 'Armado' : 'Ligado, mas o automod está desligado'),
           el('a', { href: `#/g/${S.guildId}/m/${m.go}` }, 'Ajustar')));
-    };
+  }
+  function viewModModules() {
+    const d = S.data;
+    const mod = d.mod;
     return [pageHead('Módulos do Mod', `${modModulesOn(mod)} de ${MOD_MODULE_COUNT} módulos ligados. Cada um vale na hora.`),
       !mod.enabled ? el('div', { class: 'signal-card alert' }, el('h2', {}, 'A moderação está pausada'), el('p', {}, 'Nenhum módulo age enquanto ela estiver pausada.'),
         el('div', { class: 'signal-facts' }, el('button', { class: 'btn', type: 'button', onclick: () => saveMod({ enabled: true }) }, 'Ligar moderação'))) : null,
-      MOD_MODULES.map((g) => el('section', { class: 'module-area' }, el('h2', {}, g.area), el('div', { class: 'module-grid' }, g.items.map(tile))))];
+      MOD_MODULES.map((g) => el('section', { class: 'module-area' }, el('h2', {}, g.area), el('div', { class: 'module-grid' }, g.items.map(modTile))))];
   }
 
   async function toggleModModule(m, on, ctl) {
@@ -2238,7 +2291,7 @@
           el('div', { class: 'cfg-ctl' }, modControl(spec))), modValue))));
     const presets = !only || only === 'automod' ? [presetCard(), learnedCard()] : null;
     if (only) return [pageHead(d.spec[only]?.title || 'Configuração', d.spec[only]?.description || ''), presets, optionSearch(), cards];
-    return [pageHead('Configuração do Mod', 'O Mod chega desligado: nada age até você ligar. Escolha uma área no Hub para ver só ela.'), presets, optionSearch(), cards];
+    return [pageHead('Configuração do Mod', 'O Mod chega desligado: nada age até você ligar. As mesmas opções também estão separadas por setor no menu.'), presets, optionSearch(), cards];
   }
 
   /** Pacotes prontos: atalho para quem não quer ligar filtro por filtro. Só aplica com confirmação. */
@@ -2289,11 +2342,11 @@
   const moduleOn = (cfg, m) => (m.hours ? Number(cfg[m.key]) > 0 : Boolean(cfg[m.key]));
   const modulesOn = (cfg) => SWITCHABLE.filter((m) => moduleOn(cfg, m)).length;
 
-  function viewModules() {
+  const moduleSections = (ids) => MODULES.flatMap((g) => g.items).filter((m) => m.key && ids.has(m.go)).map(secTile);
+  function secTile(m) {
     const d = S.data;
     const cfg = d.config;
     const master = Boolean(cfg.enabled);
-    const tile = (m) => {
       const on = m.key ? moduleOn(cfg, m) : master;
       const live = m.master ? on : master && on;
       const sw = m.key
@@ -2310,7 +2363,11 @@
         el('div', { class: 'module-foot' },
           el('span', { class: 'module-state' }, m.key ? (on ? (live ? 'Armado' : 'Ligado, mas a proteção geral está desligada') : 'Desligado') : (master ? 'Sempre ativo com a proteção geral' : 'Parado: proteção geral desligada')),
           el('a', { href: `#/g/${S.guildId}/${m.go}` }, 'Ajustar')));
-    };
+  }
+  function viewModules() {
+    const d = S.data;
+    const cfg = d.config;
+    const master = Boolean(cfg.enabled);
     return [
       pageHead('Módulos', `${modulesOn(cfg)} de ${MODULE_COUNT} módulos ligados. Cada um vale na hora em que você liga ou desliga.`),
       !master ? el('div', { class: 'signal-card alert' },
@@ -2319,7 +2376,7 @@
         el('div', { class: 'signal-facts' }, d.access.canToggle ? el('button', { class: 'btn', type: 'button', onclick: (e) => toggleModule(MODULES[0].items[0], true, e.currentTarget) }, 'Ligar proteção geral') : el('span', {}, 'Só o Owner do Servidor, ou quem ele autorizou, pode ligar.'))) : null,
       MODULES.map((g) => el('section', { class: 'module-area' },
         el('h2', {}, g.area),
-        el('div', { class: 'module-grid' }, g.items.map(tile)))),
+        el('div', { class: 'module-grid' }, g.items.map(secTile)))),
     ];
   }
 
@@ -2394,13 +2451,11 @@
     for (const g of S.me.guilds || []) add('Servidores', g.name, 'Abrir o servidor', `#/g/${g.id}/overview`);
     if (S.data && S.guildId && !S.data.locked && S.data.product === 'mod') {
       const gid = S.guildId;
-      for (const [id, label] of MOD_TABS) add(`${S.data.guild.name} · Mod`, label, 'Seção do Mod', `#/g/${gid}/m/${id}`);
-      for (const x of S.data.features || []) add('Mod · Funções', x.name, x.desc, `#/g/${gid}/m/${x.id}`);
+      for (const x of sectors()) { if (x.id !== 'inicio') add('Setores', x.name, x.desc, sectorHref(x)); for (const p of x.pages) add(x.name, p.name, p.desc, pageHref(p.id)); }
       for (const [id, group] of Object.entries(S.data.spec || {})) for (const o of group.options) add(`Mod · ${group.title}`, o.label, o.help, `#/g/${gid}/m/${id}`, o.key);
     } else if (S.data && S.guildId && !S.data.locked) {
       const gid = S.guildId;
-      for (const [id, label] of TABS) add(S.data.guild.name, label, 'Seção do servidor', `#/g/${gid}/${id}`);
-      for (const [id, label] of CONFIG_GROUPS) add('Configuração', label, 'Área da configuração', `#/g/${gid}/${id}`);
+      for (const x of sectors()) { if (x.id !== 'inicio') add('Setores', x.name, x.desc, sectorHref(x)); for (const p of x.pages) add(x.name, p.name, p.desc, pageHref(p.id)); }
       for (const [id, group] of Object.entries(S.data.spec || {})) {
         for (const o of group.options) add(`Ajuste · ${group.title}`, o.label, o.help, `#/g/${gid}/${id}`, o.key);
       }
@@ -3284,7 +3339,7 @@
               el('div', {}, el('label', { for: `cfg-${spec.key}`, class: 'cfg-label' }, cleanLabel(spec.label)), el('div', { class: 'hint' }, spec.help, spec.key === 'enabled' && !d.access.canToggle ? ' Só o Owner do Servidor, ou quem ele autorizou, pode mudar.' : '')),
               el('div', { class: 'cfg-ctl' }, control(spec)))))));
     if (only) return [pageHead(d.spec[only]?.title || 'Configuração', GROUP_INTRO[only] || ''), cards];
-    return [pageHead('Configuração', 'Ajuste como o bot detecta e responde a ataques. As mudanças valem na hora em que você salva. Escolha uma área no Hub para ver só ela.'),
+    return [pageHead('Configuração', 'Ajuste como o bot detecta e responde a ataques. As mudanças valem na hora em que você salva. As mesmas opções também estão separadas por setor no menu.'),
       optionSearch(), cards, trustedCard(), accessCard()];
   }
 

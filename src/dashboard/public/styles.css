@@ -1591,3 +1591,12 @@ html { color-scheme: dark; }
 .wl-more { margin-top: 14px; text-align: center; }
 .page .chips + .wl-note + div { margin-top: 14px; }
 .wl-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; }
+
+/* ---------- setores ---------- */
+.hub-item.within { color: #fff; background: rgba(255, 255, 255, 0.04); }
+.page > .feat-crumb { margin-bottom: 14px; }
+.module-foot .module-state:empty { flex: 1; }
+.home-pages { display: none; }
+@media (max-width: 760px) { .home-pages { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; } .home-pages .chip { text-decoration: none; } .home-pages .chip[aria-current] { border-color: rgba(226, 59, 72, 0.55); color: #ffb0b6; } }
+.page-card { position: relative; }
+.page-card .module-foot a::after { content: ''; position: absolute; inset: 0; }

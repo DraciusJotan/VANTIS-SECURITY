@@ -387,7 +387,7 @@ async function handleModCommand(interaction) {
     if (name === 'invites') {
       const sub = o.getSubcommand();
       const mod = getMod(state);
-      if (!mod.enabled || !mod.invEnabled) return reply(interaction, ui.error('Convites desligados', 'Um administrador pode ligar no site: **Mod → Configuração → Convites**.'));
+      if (!mod.enabled || !mod.invEnabled) return reply(interaction, ui.error('Convites desligados', 'Um administrador pode ligar no site: **Mod → Entrada e convites → Opções de convites**.'));
       const user = o.getUser('membro') || interaction.user;
       const line = (s) => `**${s.total}** convite(s)\n-# ${s.real} no servidor · ${s.left} saíram · ${s.fake} não contaram${s.bonus ? ` · ${s.bonus > 0 ? '+' : ''}${s.bonus} da equipe` : ''}${s.imported ? ` · ${s.imported} de antes do bot` : ''}`;
       const open = { embeds: [], allowedMentions: { parse: [] } };

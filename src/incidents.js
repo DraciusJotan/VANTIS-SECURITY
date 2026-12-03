@@ -28,14 +28,14 @@ const INCIDENT_INFO = {
     next: [
       'Recrie o que foi apagado com `/backup restore id:{backup}`',
       'Revise quem tem a permissão **Gerenciar canais**',
-      'Se foi alguém de confiança, adicione em **Hub → Whitelist**',
+      'Se foi alguém de confiança, adicione em **Hub → Acesso → Whitelist**',
     ],
   },
   channel_create: {
     emoji: '',
     label: 'Criação excessiva de canais',
     meaning: 'Uma pessoa criou muitos canais em pouco tempo. Atacantes fazem isso para poluir o servidor e espalhar spam.',
-    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em **Hub → Whitelist**'],
+    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em **Hub → Acesso → Whitelist**'],
   },
   role_create: {
     emoji: '',
@@ -59,7 +59,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Permissão crítica concedida',
     meaning: 'Alguém que não está na whitelist deu uma permissão poderosa (como Administrador) a um cargo ou membro. Com ela, quem recebe pode destruir o servidor.',
-    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em **Hub → Whitelist** e refaça a alteração'],
+    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em **Hub → Acesso → Whitelist** e refaça a alteração'],
   },
   ban_kick: {
     emoji: '',
@@ -105,7 +105,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Servidor alterado sem autorização',
     meaning: 'Alguém fora da whitelist mudou o nome, o ícone ou configurações do servidor. Raids fazem isso para "assinar" o ataque. O bot voltou tudo como estava.',
-    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em **Hub → Whitelist** e refaça'],
+    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em **Hub → Acesso → Whitelist** e refaça'],
   },
   rename: {
     emoji: '',
@@ -135,7 +135,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Bot adicionado sem autorização',
     meaning: 'Alguém que não está na whitelist adicionou um bot ao servidor. Bots de "nuke" entram assim, com permissão de administrador, para apagar tudo em segundos.',
-    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em **Hub → Whitelist** (ou o próprio bot) e convide-o de novo'],
+    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em **Hub → Acesso → Whitelist** (ou o próprio bot) e convide-o de novo'],
   },
   webhook_create: {
     emoji: '',
@@ -147,7 +147,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Link de golpe bloqueado',
     meaning: 'Uma mensagem com link que imita Discord, Nitro ou Steam foi apagada. Esses links roubam contas; quem envia normalmente teve a própria conta invadida.',
-    next: ['Avise o membro para trocar a senha e ativar a autenticação em 2 fatores', 'Se o link era legítimo, desative em **Hub → Configuração → Links**'],
+    next: ['Avise o membro para trocar a senha e ativar a autenticação em 2 fatores', 'Se o link era legítimo, desative em **Hub → Mensagens do chat → Links**'],
   },
   invite_link: {
     emoji: '',
@@ -189,7 +189,7 @@ const INCIDENT_INFO = {
     emoji: '',
     label: 'Cargo autorizado recebido',
     meaning: 'Um membro passou a ter um cargo que o Owner do Servidor escolheu para ligar e desligar a proteção. Ele só vale depois que o Owner do Servidor confirmar a pessoa.',
-    next: ['Se foi você, confirme a pessoa em **Hub → Configuração → Acesso**', 'Se não foi, tire o cargo e revise quem pode dar cargos'],
+    next: ['Se foi você, confirme a pessoa em **Hub → Acesso → Quem liga e desliga**', 'Se não foi, tire o cargo e revise quem pode dar cargos'],
   },
   backup_restore: {
     emoji: '',
@@ -293,7 +293,7 @@ async function alert(guild, incident, { ping = false, dmOwner = false, component
   if (!sent || ping || dmOwner) {
     const owner = await guild.fetchOwner().catch(() => null);
     if (owner) {
-      const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (**Hub → Configuração → Geral**).';
+      const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (**Hub → Proteção → Geral e emergência**).';
       await owner
         .send({ content: `Alerta de segurança em **${guild.name}**${note}`, embeds: [embed], ...(components.length ? { components } : {}) })
         .catch(() => {});

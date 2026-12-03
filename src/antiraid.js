@@ -1,6 +1,6 @@
 'use strict';
 
-const { AuditLogEvent, PermissionFlagsBits: P, PermissionsBitField } = require('discord.js');
+const { AuditLogEvent, PermissionFlagsBits: P, PermissionsBitField, UserFlags, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { getGuildState, saveGuildState } = require('./storage');
 const { report, addIncident } = require('./incidents');
 const lockdown = require('./lockdown');
@@ -9,6 +9,8 @@ const autorestore = require('./autorestore');
 const { BOT_NAME, COLORS, runPool, errMsg, truncate, isReactionMessage } = require('./util');
 const ui = require('./ui');
 const { realEdit } = require('./edits');
+const { canEditPerms } = require('./roleperms');
+const { findScamHost } = require('./scamlinks');
 
 /** Permissões que, concedidas de repente, indicam tomada de controle. */
 const CRITICAL_BITS = P.Administrator | P.ManageGuild | P.ManageRoles | P.ManageWebhooks;
@@ -264,6 +266,7 @@ async function onAuditLogEntry(entry, guild) {
   const { config } = getGuildState(guild.id);
   if (!config.enabled || !licensing.isActive(guild)) return;
   const executorId = entry.executorId;
+  if (entry.action === AuditLogEvent.BotAdd && executorId) rememberInviter(guild, entry.targetId, executorId);
   if (isExempt(guild, executorId)) return;
 
   const A = AuditLogEvent;
@@ -353,7 +356,8 @@ async function track(guild, executorId, kind, entry, extra = {}) {
   if (CREATION_KINDS.has(kind)) hit(`created:${guild.id}:${executorId}`, 10 * 60_000, { kind, targetId: entry.targetId });
   if (kind === 'rename' && extra.revert) hit(`renamed:${guild.id}:${executorId}`, 10 * 60_000, { revert: extra.revert });
   const events = hit(key, config.actionWindowSec * 1000, { targetId: entry.targetId, label: targetLabel(entry), ...extra });
-  if (events.length < config[info.limitKey]) return;
+  const limit = limitFor(guild, executorId, kind, config[info.limitKey]);
+  if (events.length < limit) return;
 
   // Já contido há pouco: só desfaz a ação nova, sem novo alerta.
   if (onCooldown(`nuke:${guild.id}:${executorId}`, 30_000)) {
@@ -376,7 +380,7 @@ async function track(guild, executorId, kind, entry, extra = {}) {
 
   await triggerEmergency(guild, {
     type: kind,
-    summary: `<@${executorId}> fez ${events.length} ${info.noun} em ${config.actionWindowSec}s (limite: ${config[info.limitKey]}).`,
+    summary: `<@${executorId}> fez ${events.length} ${info.noun} em ${config.actionWindowSec}s (limite: ${limit}).`,
     details: events.slice(0, 15).map((e) => e.label),
     executorId,
     containment,
@@ -462,7 +466,7 @@ async function checkRolePermissions(guild, executorId, entry, change) {
   const role = guild.roles.cache.get(entry.targetId);
   const actions = [];
   if (config.revertDangerousPerms) {
-    if (role?.editable) {
+    if (canEditPerms(guild, role)) {
       await role
         .setPermissions(oldBits, `${BOT_NAME}: permissão perigosa revertida`)
         .then(() => actions.push('Permissões do cargo revertidas'))
@@ -517,15 +521,47 @@ async function checkMemberRoleGrant(guild, executorId, entry, added) {
   );
 }
 
-/** Bot adicionado por alguém fora da lista de confiáveis: expulsa na hora. */
+// ---- bots novos: quem convidou decide o tratamento
+const inviters = new Map(); // guild:bot -> { by, at }
+const judged = new Set(); // guild:bot já tratado por handleBotAdd
+
+function rememberInviter(guild, botId, by) {
+  const k = `${guild.id}:${botId}`;
+  inviters.set(k, { by, at: Date.now() });
+  judged.delete(k);
+  if (inviters.size > 2000) inviters.delete(inviters.keys().next().value);
+}
+
+/** Quem convidou este bot? Espera o registro de auditoria e, se não chegar, consulta. null = não deu para saber. */
+async function inviterOf(guild, botId) {
+  const k = `${guild.id}:${botId}`;
+  const known = () => { const r = inviters.get(k); return r && Date.now() - r.at < 10 * 60_000 ? r.by : null; };
+  for (let i = 0; i < 4 && !known(); i++) await new Promise((r) => setTimeout(r, 500));
+  if (known()) return known();
+  const logs = await guild.fetchAuditLogs?.({ type: AuditLogEvent.BotAdd, limit: 5 }).catch(() => null);
+  const e = logs?.entries?.find((x) => x.targetId === botId && Date.now() - (x.createdTimestamp || 0) < 10 * 60_000);
+  return e?.executorId || null;
+}
+
+const isVerifiedBot = (user) => Boolean(user?.flags?.has?.(UserFlags.VerifiedBot));
+
+/** Bot adicionado por alguém fora da lista de confiáveis: verificado pelo Discord vai para a quarentena; os outros saem na hora. */
 async function handleBotAdd(guild, executorId, entry) {
   const { config } = getGuildState(guild.id);
   if (!config.blockBotAdds) return;
-  markHostile(guild, entry.targetId); // até ser expulso, o bot intruso é tratado como atacante
   const botId = entry.targetId;
-  if (config.trustedUserIds.includes(botId)) return;
+  if (botId === client.user.id || config.trustedUserIds.includes(botId) || isApproved(guild, botId)) return;
+  const k = `${guild.id}:${botId}`;
+  if (judged.has(k)) return;
+  judged.add(k);
+  if (judged.size > 2000) judged.delete(judged.values().next().value);
   const member = await guild.members.fetch(botId).catch(() => null);
   const name = member?.user.tag || entry.target?.tag || entry.target?.username || botId;
+  if (config.quarantineBots && isVerifiedBot(member?.user)) {
+    await applyQuarantine(member, executorId, { always: true });
+    return;
+  }
+  markHostile(guild, botId); // até ser expulso, o bot intruso é tratado como atacante
   const actions = [];
   if (!member) actions.push('O bot já tinha saído do servidor');
   else if (!member.kickable) actions.push('Não consegui expulsar o bot (o cargo dele está acima do meu)');
@@ -714,7 +750,7 @@ async function counterHostile(guild, executorId, entry) {
         if (rv && (await revertRename(guild, rv))) done.push(`Renomeação desfeita ("${rv.name}")`);
         const perm = entry.action === A.RoleUpdate && entry.changes?.find((c) => c.key === 'permissions');
         const role = perm && guild.roles.cache.get(entry.targetId);
-        if (role?.editable) {
+        if (canEditPerms(guild, role)) {
           await role.setPermissions(BigInt(perm.old ?? 0), `${BOT_NAME}: ação de atacante desfeita`);
           done.push(`Permissões do cargo ${role.name} revertidas`);
         }
@@ -820,113 +856,167 @@ const QUARANTINE_BITS =
   P.Administrator | P.ManageGuild | P.ManageRoles | P.ManageChannels | P.ManageWebhooks | P.BanMembers | P.KickMembers |
   P.MentionEveryone | P.ModerateMembers | P.ManageMessages | (P.ManageGuildExpressions ?? 0n);
 
+/** Bot aprovado num alerta: mantém as permissões, mas continua vigiado (diferente de "confiável", que é ignorado). */
+const isApproved = (guild, botId) => Boolean(getGuildState(guild.id).approvedBots?.includes(botId));
+
 async function quarantineBot(member) {
   const guild = member.guild;
   const { config } = getGuildState(guild.id);
-  if (!config.quarantineBots || member.id === client.user.id || config.trustedUserIds.includes(member.id)) return;
+  if (member.id === client.user.id || config.trustedUserIds.includes(member.id) || isApproved(guild, member.id)) return;
+  if (!config.quarantineBots && !config.blockBotAdds) return;
+  const by = await inviterOf(guild, member.id);
+  // Convidado pelo Owner ou por alguém de confiança: foi de propósito. Só registra; o bot continua vigiado.
+  if (by && isExempt(guild, by)) {
+    const role = await botRoleOf(member);
+    const bits = role ? role.permissions.bitfield & QUARANTINE_BITS : 0n;
+    if (bits) addIncident(guild, { type: 'bot_allowed', severity: 'low', summary: `<@${by}> adicionou o bot **${member.user.tag}** (\`${member.id}\`).`, executorId: by, actions: [`Permissões mantidas: ${permNames(bits)}`, 'Vigiado com limites mais rígidos por 24 horas'] });
+    return;
+  }
+  if (by && config.blockBotAdds) return handleBotAdd(guild, by, { targetId: member.id, target: member.user });
+  if (config.quarantineBots) await applyQuarantine(member, by);
+}
 
+async function botRoleOf(member) {
+  const { guild } = member;
   // O cargo gerenciado do bot pode chegar um instante depois do próprio bot.
-  let role = guild.roles.botRoleFor?.(member.user) || member.roles.botRole;
+  const get = () => guild.roles.botRoleFor?.(member.user) || member.roles.botRole;
+  let role = get();
   for (let i = 0; !role && i < 5; i++) {
     await new Promise((r) => setTimeout(r, 800));
     await guild.roles.fetch().catch(() => {});
-    role = guild.roles.botRoleFor?.(member.user) || member.roles.botRole;
+    role = get();
   }
-  if (!role) return;
-  const dangerous = role.permissions.bitfield & QUARANTINE_BITS;
-  if (!dangerous) return;
+  return role || null;
+}
+
+/** Cada cargo do bot com permissão perigosa: tira as permissões do cargo dele e retira os cargos comuns. */
+async function applyQuarantine(member, by, { always = false } = {}) {
+  const guild = member.guild;
+  await botRoleOf(member);
+  const roles = new Map();
+  const own = guild.roles.botRoleFor?.(member.user) || member.roles.botRole;
+  if (own) roles.set(own.id, own);
+  for (const r of member.roles.cache?.values?.() || []) if (r.id !== guild.id) roles.set(r.id, r);
+  const bad = [...roles.values()].filter((r) => r.permissions.bitfield & QUARANTINE_BITS);
+  if (!bad.length && !always) return;
 
   const actions = [];
-  let severity = 'medium';
-  if (role.editable) {
-    await role
-      .setPermissions(role.permissions.bitfield & ~QUARANTINE_BITS, `${BOT_NAME}: quarentena de bot novo`)
-      .then(() => actions.push(`Removido do cargo **${role.name}**: ${permNames(dangerous)}`))
-      .catch((e) => actions.push(`Falha ao aplicar a quarentena: ${errMsg(e)}`));
-  } else {
-    severity = 'high';
-    actions.push(`Falha: o cargo **${role.name}** ficou acima do meu, então não consigo tirar as permissões. Arraste o cargo do VANTIS para cima dele ou expulse o bot`);
+  const saved = [];
+  const stuck = [];
+  for (const role of bad) {
+    const bits = role.permissions.bitfield & QUARANTINE_BITS;
+    try {
+      if (role.managed || role.id === own?.id) {
+        if (!canEditPerms(guild, role)) { stuck.push(role); continue; }
+        await role.setPermissions(role.permissions.bitfield & ~QUARANTINE_BITS, `${BOT_NAME}: quarentena de bot novo`);
+        saved.push({ roleId: role.id, bits: String(bits) });
+        actions.push(`Removido do cargo **${role.name}**: ${permNames(bits)}`);
+      } else {
+        if (!role.editable) { stuck.push(role); continue; }
+        await member.roles.remove(role, `${BOT_NAME}: quarentena de bot novo`);
+        saved.push({ roleId: role.id, given: true });
+        actions.push(`Cargo **${role.name}** retirado do bot`);
+      }
+    } catch (e) {
+      stuck.push(role);
+      actions.push(`Falha no cargo **${role.name}**: ${errMsg(e)}`);
+    }
   }
+  // Não deu para desarmar: um bot perigoso e desconhecido não fica solto.
+  if (stuck.length) {
+    if (member.kickable) {
+      await member.kick(`${BOT_NAME}: bot perigoso que não deu para pôr em quarentena`)
+        .then(() => actions.push('Bot expulso, porque não deu para tirar todas as permissões'))
+        .catch((e) => actions.push(`Falha ao expulsar o bot: ${errMsg(e)}`));
+    } else {
+      const me = guild.members.me;
+      const above = me?.roles?.highest?.comparePositionTo && stuck.some((r) => me.roles.highest.comparePositionTo(r) <= 0);
+      actions.push(above ? 'Falha: o bot tem cargo acima do meu. Arraste o cargo do VANTIS para o topo ou expulse o bot' : 'Falha: faltou permissão para agir. Confira se o VANTIS tem Administrador');
+    }
+  }
+  const state = getGuildState(guild.id);
+  if (saved.length) {
+    (state.botQuarantine ??= {})[member.id] = { at: Date.now(), name: member.user.tag, saved };
+    saveGuildState(guild.id);
+  }
+  const severity = stuck.length ? 'high' : 'medium';
+  const what = bad.length ? `entrou com permissões perigosas: **${permNames(bad.reduce((a, r) => a | (r.permissions.bitfield & QUARANTINE_BITS), 0n) || saved.reduce((a, x) => a | BigInt(x.bits || 0), 0n))}**` : 'entrou sem permissões perigosas';
+  const id = `${guild.id}|${member.id}`;
   await report(
     guild,
     {
       type: 'bot_quarantine',
       severity,
-      summary: `O bot **${member.user.tag}** (\`${member.id}\`) entrou com permissões perigosas: **${permNames(dangerous)}**.`,
-      executorId: member.id,
+      summary: `O bot **${member.user.tag}** (\`${member.id}\`) ${what}.${by ? ` Convidado por <@${by}>, que não está nos confiáveis.` : ' Não deu para saber quem convidou.'}`,
+      executorId: by || member.id,
       actions,
     },
-    { ping: severity === 'high' },
+    {
+      ping: true,
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`vbot|ok|${id}`).setLabel('Liberar o bot').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`vbot|kick|${id}`).setLabel('Expulsar o bot').setStyle(ButtonStyle.Danger),
+      )],
+    },
   );
 }
 
+/** Botões do alerta (no canal de logs ou na DM do Owner). Devolve true se era daqui. */
+async function onButton(interaction) {
+  if (!interaction.customId?.startsWith('vbot|')) return false;
+  const [, what, guildId, botId] = interaction.customId.split('|');
+  await interaction.deferReply(interaction.guildId ? { flags: MessageFlags.Ephemeral } : {});
+  const say = (content) => interaction.editReply({ content, allowedMentions: { parse: [] } });
+  const guild = client.guilds?.cache.get(guildId);
+  if (!guild || (interaction.guildId && interaction.guildId !== guildId)) { await say('Não encontrei este servidor.'); return true; }
+  if (!isExempt(guild, interaction.user.id)) { await say('Só o Owner do Servidor e os confiáveis podem decidir.'); return true; }
+  const state = getGuildState(guild.id);
+  const member = await guild.members.fetch(botId).catch(() => null);
+  if (what === 'kick') {
+    if (!member) await say('O bot já saiu do servidor.');
+    else {
+      const done = await member.kick(`${BOT_NAME}: expulso por ${interaction.user.id}`).then(() => true, (e) => errMsg(e));
+      await say(done === true ? 'Bot expulso.' : `Não consegui expulsar: ${done}`);
+      if (done !== true) return true;
+    }
+    if (state.botQuarantine) delete state.botQuarantine[botId];
+    saveGuildState(guild.id);
+    return true;
+  }
+  state.approvedBots = [...new Set([...(state.approvedBots || []), botId])].slice(-200);
+  hostiles.delete(`${guild.id}:${botId}`);
+  if (!member) { saveGuildState(guild.id); await say('Bot liberado. Ele não está no servidor: convide de novo.'); return true; }
+  const failed = [];
+  const left = [];
+  for (const x of state.botQuarantine?.[botId]?.saved || []) {
+    const role = guild.roles.cache.get(x.roleId);
+    if (!role) continue; // o cargo não existe mais
+    const why = `${BOT_NAME}: bot liberado por ${interaction.user.id}`;
+    try {
+      if (x.given) await member.roles.add(role, why);
+      else await role.setPermissions(role.permissions.bitfield | BigInt(x.bits), why);
+    } catch (e) { left.push(x); failed.push(`${role.name}: ${errMsg(e)}`); }
+  }
+  if (state.botQuarantine?.[botId]) { if (left.length) state.botQuarantine[botId].saved = left; else delete state.botQuarantine[botId]; }
+  saveGuildState(guild.id);
+  addIncident(guild, { type: 'bot_allowed', severity: 'low', summary: `<@${interaction.user.id}> liberou o bot <@${botId}>.`, executorId: interaction.user.id });
+  await say(failed.length ? `Bot liberado, mas não consegui devolver tudo:\n${failed.join('\n')}` : 'Bot liberado e permissões devolvidas. Ele continua vigiado contra ataques.');
+  return true;
+}
+
+/** Bot que chegou há menos de 24h: limites mais baixos para o que destrói o servidor. */
+const STRICT_KINDS = new Set(['channel_delete', 'role_delete', 'ban_kick', 'webhook_create']);
+function limitFor(guild, executorId, kind, limit) {
+  const m = guild.members.cache?.get?.(executorId);
+  const fresh = m?.user?.bot && m.joinedTimestamp && Date.now() - m.joinedTimestamp < 24 * 3600_000;
+  return fresh && STRICT_KINDS.has(kind) ? Math.min(limit, Math.max(2, Math.ceil(limit / 2))) : limit;
+}
 
 // ---------------------------------------------------------------------------
 // Links de golpe e convites
 // ---------------------------------------------------------------------------
 
-/** Domínios oficiais que nunca são tratados como golpe. */
-const OFFICIAL_DOMAINS = [
-  'discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.media', 'discord.new', 'discord.gift', 'discord.co',
-  'discordstatus.com', 'dis.gd', 'steampowered.com', 'steamcommunity.com', 'steamstatic.com', 'steamdeck.com', 'steam.tv',
-];
-const URL_RE = /\bhttps?:\/\/([^\s/<>"'?#]+)/gi;
 const INVITE_RE = /(?:discord(?:app)?\.com\/invite|discord\.gg|dsc\.gg)\/([\w-]{2,32})/i;
-
-const isOfficial = (host) => OFFICIAL_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
-
-/** Troca letras/números parecidos (0→o, 1→l, rn→m…) para pegar imitações como "dlscord" ou "disc0rd". */
-function deconfuse(host) {
-  return host
-    .toLowerCase()
-    .replace(/rn/g, 'm')
-    .replace(/0/g, 'o')
-    .replace(/[1!|]/g, 'l')
-    .replace(/3/g, 'e')
-    .replace(/[4@]/g, 'a')
-    .replace(/[5$]/g, 's')
-    .replace(/7/g, 't')
-    .replace(/[^a-z.-]/g, '');
-}
-
-/** Distância de edição até `max`, contando troca de letras vizinhas ("discrod", "dicsord"…). */
-function closeTo(word, target, max) {
-  if (word === target || Math.abs(word.length - target.length) > max) return false;
-  const dp = Array.from({ length: word.length + 1 }, (_, i) => [i]);
-  for (let j = 1; j <= target.length; j++) dp[0][j] = j;
-  for (let i = 1; i <= word.length; i++) {
-    for (let j = 1; j <= target.length; j++) {
-      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (word[i - 1] === target[j - 1] ? 0 : 1));
-      if (i > 1 && j > 1 && word[i - 1] === target[j - 2] && word[i - 2] === target[j - 1]) {
-        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
-      }
-    }
-  }
-  return dp[word.length][target.length] <= max;
-}
-
-/** Palavras que, junto com "discord" num domínio não oficial, indicam golpe. */
-const BAIT = ['nitro', 'gift', 'free', 'promo', 'claim', 'login', 'verify', 'airdrop', 'giveaway', 'drop', 'app', 'auth', 'secur', 'support', 'boost'];
-const TYPO_TARGETS = ['discord', 'discordapp', 'steamcommunity', 'steampowered'];
-
-/** Devolve o domínio suspeito encontrado no texto, ou null. */
-function findScamHost(content) {
-  for (const m of String(content).matchAll(URL_RE)) {
-    const host = m[1].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '');
-    if (isOfficial(host)) continue;
-    const plain = deconfuse(host);
-    const flat = plain.replace(/[.-]/g, '');
-    const disguised = plain !== host.replace(/[^a-z.-]/g, ''); // usou 0→o, 1→l etc.
-    // Marcas que golpistas imitam e que não aparecem em sites legítimos de terceiros.
-    if (['nitro', 'steamcommunity', 'steampowered', 'steamgift', 'steamtrade'].some((b) => flat.includes(b))) return host;
-    // "discord" num domínio não oficial: golpe se estiver disfarçado ou vier com isca (gift, login, app…).
-    if (flat.includes('discord') && (disguised || BAIT.some((w) => flat.replace('discord', '').includes(w)))) return host;
-    // Erros de digitação de propósito: "dlscord", "discrod", "steamcommunlty".
-    const labels = plain.split(/[.-]/).filter((l) => l.length >= 6);
-    if (labels.some((l) => TYPO_TARGETS.some((t) => closeTo(l, t, t.length >= 10 ? 2 : 1)))) return host;
-  }
-  return null;
-}
 
 /** Verifica links da mensagem. Devolve true se a mensagem foi apagada. */
 async function checkLinks(message, member) {
@@ -1184,4 +1274,4 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
   else await report(guild, { type: 'spam', severity: 'medium', summary, executorId, actions });
 }
 
-module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onMessageEdit, onChannelCreate, onSelfUpdate, triggerEmergency, findScamHost, isHostile, hasActiveHostiles, activeHostileIds };
+module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onMessageEdit, onChannelCreate, onSelfUpdate, onButton, triggerEmergency, findScamHost, isHostile, hasActiveHostiles, activeHostileIds };

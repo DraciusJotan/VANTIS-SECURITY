@@ -309,7 +309,7 @@ function startDashboardIfConfigured() {
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isAutocomplete()) return await handleAutocomplete(interaction);
-    if (interaction.isButton() && ((await modEvents.onButton(interaction)) || (await pings.onButton(interaction)))) return;
+    if (interaction.isButton() && ((await antiraid.onButton(interaction)) || (await modEvents.onButton(interaction)) || (await pings.onButton(interaction)))) return;
     if (interaction.isChatInputCommand() && interaction.inGuild() && pings.COMMANDS.has(interaction.commandName)) return await pings.handle(interaction);
     if (interaction.isChatInputCommand() && interaction.inGuild() && modCommands.MOD_COMMANDS.has(interaction.commandName)) {
       return await modCommands.handleModCommand(interaction);

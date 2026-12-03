@@ -13,6 +13,7 @@ const { getMod } = require('./config');
 const C = require('./cases');
 const ai = require('./ai');
 const { realEdit } = require('../edits');
+const smart = require('./smart');
 
 // Lista pronta de palavrões e ofensas comuns (PT/EN). As do servidor somam a ela.
 const PRESET = [
@@ -23,8 +24,14 @@ const PRESET = [
 ];
 
 /** Texto "normalizado": minúsculo, sem acento, leetspeak traduzido. */
+const LOOKALIKE = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ѕ': 's', 'ј': 'j', 'к': 'k', 'т': 't', 'н': 'h', 'м': 'm', 'в': 'b', 'α': 'a', 'ο': 'o', 'ρ': 'p', 'ι': 'i', 'ν': 'v', 'ε': 'e', 'υ': 'u', 'κ': 'k', 'τ': 't' };
+/** Tira caracteres invisíveis e troca letras de outro alfabeto escondidas numa palavra latina ("pоrra" com "о" russo). */
+function unmask(text) {
+  return String(text || '').replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g, '').normalize('NFKC')
+    .replace(/[\p{L}\p{M}\d]+/gu, (w) => (/[a-z]/i.test(w) && /[\u0370-\u03ff\u0400-\u04ff]/.test(w) ? w.toLowerCase().replace(/[\u0370-\u03ff\u0400-\u04ff]/g, (c) => LOOKALIKE[c] || c) : w));
+}
 function normalize(text) {
-  return String(text || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  return unmask(text).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[0@4]/g, (c) => ({ 0: 'o', '@': 'a', 4: 'a' }[c])).replace(/1|!/g, 'i').replace(/3/g, 'e').replace(/[5$]/g, 's').replace(/7/g, 't');
 }
 
@@ -92,7 +99,7 @@ function wordMatches(word, text, norm = normalize(text)) {
   return m(text, norm);
 }
 
-const INVITE_RE = /(?:discord(?:app)?\.com\/invite|discord\.gg)\/([\w-]+)/gi;
+const INVITE_RE = /(?:discord(?:app)?\.com\/invite|discord\.gg|dsc\.gg)\/([\w-]+)/gi;
 const LINK_RE = /https?:\/\/([^\s/<>]+)/gi;
 const EMOJI_RE = /<a?:\w+:\d+>|\p{Extended_Pictographic}/gu;
 const ZALGO_RE = /[̀-ͯ҃-҉᪰-᫿᷀-᷿⃐-⃿︠-︯]/g;
@@ -101,7 +108,7 @@ const flood = new Map(); // guild:user -> [timestamps]
 const noticeCooldown = new Map();
 
 /** Primeira regra que a mensagem quebra: { rule, detail, action } ou null. Cada filtro tem a sua punição. */
-function checkRules(message, mod, { edited = false } = {}) {
+function checkRules(message, mod, { edited = false, foreign = null } = {}) {
   const text = message.content || '';
   const norm = normalize(text);
   const reaction = isReactionMessage(text); // risada/emoji: nunca é CAPS nem conta no flood de texto
@@ -111,8 +118,8 @@ function checkRules(message, mod, { edited = false } = {}) {
     if (hit) return { rule: 'Palavra proibida', detail: hit, action: mod.badWordsAction };
   }
   if (mod.amInvites) {
-    for (const m of text.matchAll(INVITE_RE)) {
-      if (m[1] && m[1] !== message.guild.vanityURLCode) return { rule: 'Convite de outro servidor', detail: m[0], action: mod.invitesAction };
+    for (const m of unmask(text).matchAll(INVITE_RE)) {
+      if (m[1] && (foreign ? foreign.includes(m[0]) : m[1] !== message.guild.vanityURLCode)) return { rule: 'Convite de outro servidor', detail: m[0], action: mod.invitesAction };
     }
   }
   if (mod.amLinks) {
@@ -149,11 +156,11 @@ function checkRules(message, mod, { edited = false } = {}) {
   if (mod.amFlood && !edited) { // corrigir uma mensagem não é flood
     const k = `${message.guild.id}:${message.author.id}`;
     const now = Date.now();
-    const list = (flood.get(k) || []).filter((t) => now - t < mod.floodWindowSec * 1000);
-    list.push(now);
+    const list = (flood.get(k) || []).filter((x) => now - x.at < mod.floodWindowSec * 1000);
+    list.push({ at: now, id: message.id, channelId: message.channelId });
     flood.set(k, list);
     if (flood.size > 20000) flood.clear();
-    if (list.length >= mod.floodMessages) { flood.set(k, []); return { rule: 'Flood', detail: `${list.length} mensagens em ${mod.floodWindowSec}s`, action: mod.floodAction }; }
+    if (list.length >= mod.floodMessages) { flood.set(k, []); return { rule: 'Flood', detail: `${list.length} mensagens em ${mod.floodWindowSec}s`, action: mod.floodAction, burst: list }; }
   }
   return null;
 }
@@ -186,10 +193,56 @@ function exempt(message, mod) {
   return (mod.amExemptRoleIds || []).some((id) => m.roles.cache.has(id));
 }
 
+/** Apaga o resto da rajada (a mensagem atual já foi), canal por canal. */
+async function deleteBurst(message, burst) {
+  const by = new Map();
+  for (const m of burst) if (m.id && m.id !== message.id) by.set(m.channelId, [...(by.get(m.channelId) || []), m.id]);
+  for (const [channelId, ids] of by) {
+    const ch = message.guild.channels.cache.get(channelId) || (channelId === message.channelId ? message.channel : null);
+    if (ch?.bulkDelete) await ch.bulkDelete(ids.slice(-100), true).catch(() => {});
+  }
+}
+
+const inviteCache = new Map(); // código -> { guildId, at }
+/** Convites da mensagem que levam para OUTRO servidor (o convite do próprio servidor é permitido). */
+async function foreignInvites(message) {
+  const out = [];
+  for (const m of unmask(message.content).matchAll(INVITE_RE)) {
+    if (m[1].toLowerCase() === (message.guild.vanityURLCode || '').toLowerCase()) continue;
+    if (out.length >= 3) break;
+    let c = inviteCache.get(m[1]);
+    if (!c || Date.now() - c.at > 10 * 60_000) {
+      const inv = await Promise.resolve(message.client?.fetchInvite?.(m[1])).catch(() => null);
+      c = { guildId: inv?.guild?.id || null, at: Date.now() };
+      if (inviteCache.size > 2000) inviteCache.clear();
+      inviteCache.set(m[1], c);
+    }
+    if (c.guildId !== message.guild.id) out.push(m[0]);
+  }
+  return out;
+}
+
+/** Automod inteligente: decide sozinho e guarda a reincidência. */
+async function smartCheck(message, mod, { edited, foreign }) {
+  const state = storage.getGuildState(message.guild.id);
+  const all = (state.modStrikes ??= {});
+  const cut = Date.now() - smart.STRIKE_DAYS * 864e5;
+  const strikes = (all[message.author.id] || []).filter((t) => t > cut);
+  const hit = smart.judge(message, { norm: normalize(message.content), level: mod.smartLevel, strikes, foreign, edited });
+  if (!hit) return false;
+  all[message.author.id] = [...strikes, Date.now()].slice(-10);
+  if (Object.keys(all).length > 3000) for (const [id, l] of Object.entries(all)) if (!l.some((t) => t > cut)) delete all[id];
+  storage.saveGuildState(message.guild.id);
+  const next = smart.LADDER[Math.min(hit.strike, smart.LADDER.length - 1)];
+  await act(message, { ...hit, action: hit.minutes ? 'delete_timeout' : 'delete', notice: hit.minutes ? null : `Se repetir, o castigo é de ${next} min.` }, mod);
+  return true;
+}
+
 /** Apaga, avisa e pune conforme a punição do filtro. */
-async function act(message, { rule, detail, action = 'delete' }, mod) {
+async function act(message, { rule, detail, action = 'delete', burst = [], minutes = null, notice = null }, mod) {
   const guild = message.guild;
   await message.delete().catch(() => {});
+  await deleteBurst(message, burst);
   const reason = `Automod: ${rule}${detail ? ` (${truncate(detail, 80)})` : ''}`;
   const state = storage.getGuildState(guild.id);
   state.modHits = state.modHits || [];
@@ -201,7 +254,7 @@ async function act(message, { rule, detail, action = 'delete' }, mod) {
   const ck = `${guild.id}:${message.author.id}`;
   if (mod.automodNotice !== false && Date.now() - (noticeCooldown.get(ck) || 0) > 10_000) {
     noticeCooldown.set(ck, Date.now());
-    message.channel.send({ content: `<@${message.author.id}>, sua mensagem foi removida: **${rule}**.`, allowedMentions: { users: [message.author.id] } })
+    message.channel.send({ content: `<@${message.author.id}>, sua mensagem foi removida: **${rule}**.${notice ? ` ${notice}` : ''}`, allowedMentions: { users: [message.author.id] } })
       .then((m) => setTimeout(() => m.delete().catch(() => {}), 6000)).catch(() => {});
   }
 
@@ -209,7 +262,7 @@ async function act(message, { rule, detail, action = 'delete' }, mod) {
   if (action === 'delete_warn' && member) {
     await C.punish(guild, { kind: 'warn', member, user: message.author, modId: guild.client.user.id, reason, auto: true }).catch(() => {});
   } else if (action === 'delete_timeout' && member?.moderatable) {
-    await C.punish(guild, { kind: 'timeout', member, user: message.author, modId: guild.client.user.id, reason, durationMs: mod.automodTimeoutMin * 6e4, auto: true }).catch(() => {});
+    await C.punish(guild, { kind: 'timeout', member, user: message.author, modId: guild.client.user.id, reason, durationMs: (minutes ?? mod.automodTimeoutMin) * 6e4, auto: true }).catch(() => {});
   } else if (action === 'delete_kick' && member?.kickable) {
     await C.punish(guild, { kind: 'kick', member, user: message.author, modId: guild.client.user.id, reason, auto: true }).catch(() => {});
   } else if (action === 'delete_ban' && member?.bannable) {
@@ -250,8 +303,11 @@ async function onMessage(message, { edited = false } = {}) {
   if (!mod.enabled || exempt(message, mod)) return;
 
   if (mod.automodEnabled) {
-    const hit = checkRules(message, mod, { edited });
+    const foreign = mod.amInvites || mod.smartEnabled ? await foreignInvites(message) : null;
+    // as regras que a equipe configurou vêm primeiro; o inteligente cuida do resto
+    const hit = checkRules(message, mod, { edited, foreign });
     if (hit) return act(message, hit, mod);
+    if (mod.smartEnabled && (await smartCheck(message, mod, { edited, foreign }))) return;
   }
 
   // IA: imagens (NSFW/gore) e texto tóxico

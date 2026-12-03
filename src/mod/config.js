@@ -24,6 +24,8 @@ const MOD_DEFAULTS = {
   automodEnabled: false,
   automodNotice: true, // aviso rápido no canal quando uma mensagem é apagada
   automodTimeoutMin: 10, // duração do castigo quando a punição escolhida é "castigar"
+  smartEnabled: false, // automod inteligente: decide sozinho, sem limites para configurar
+  smartLevel: 'normal',
   amBadWords: false,
   amBadWordsPreset: false,
   badWords: [],
@@ -126,9 +128,11 @@ const MOD_SPEC = {
   automod: {
     title: 'Automod',
     description: 'Filtros que apagam mensagens problemáticas na hora. Cada filtro tem a sua própria punição.',
-    guide: 'Ligue o Automod e depois só os filtros que fazem sentido para o seu servidor. Comece com "Só apagar a mensagem" e endureça depois. Risadas e reações curtas (kkkk, hahaha, emojis) nunca contam como CAPS.',
+    guide: 'O jeito mais fácil é o pacote Inteligente: um clique e pronto. Se preferir, ligue os filtros um por um. Comece com "Só apagar a mensagem" e endureça depois. Risadas e reações curtas (kkkk, hahaha, emojis) nunca contam como CAPS.',
     options: [
       { key: 'automodEnabled', type: 'bool', label: 'Ligar o Automod', help: 'Chave geral dos filtros abaixo. Desligada, nenhum filtro age.' },
+      { key: 'smartEnabled', type: 'bool', label: 'Automod inteligente', help: 'Cuida sozinho de flood, repetição, golpes, conta invadida, menções, convites e ofensas de ódio. Avisa na primeira vez e aumenta o castigo se a pessoa repetir. Nunca expulsa nem bane.', dependsOn: on('automodEnabled') },
+      { key: 'smartLevel', type: 'choice', choices: [{ name: 'Leve', value: 'leve' }, { name: 'Normal (recomendado)', value: 'normal' }, { name: 'Rigoroso', value: 'rigoroso' }], label: 'Sensibilidade do inteligente', help: 'Quanto precisa acontecer para ele agir.', dependsOn: on('smartEnabled') },
       { key: 'automodNotice', type: 'bool', label: 'Avisar no canal quando apagar', help: 'Mostra por 6 segundos "sua mensagem foi removida" para quem quebrou a regra.', dependsOn: on('automodEnabled') },
       { key: 'automodTimeoutMin', type: 'int', min: 1, max: 40320, label: 'Duração do castigo (minutos)', help: 'Usada pelos filtros cuja punição é "Apagar e castigar".', dependsOn: on('automodEnabled') },
       { key: 'amBadWords', type: 'bool', label: 'Palavras proibidas', help: 'Apaga mensagens com palavras da lista, mesmo disfarçadas (p.u.t.a, PUUUTA).', dependsOn: on('automodEnabled') },
@@ -210,6 +214,11 @@ const MOD_SPEC = {
 
 /** Pacotes prontos: só aplicados quando o administrador escolhe um no Hub. */
 const PRESETS = {
+  inteligente: {
+    label: 'Inteligente (recomendado)',
+    text: 'Um clique e pronto: o bot decide sozinho, avisa primeiro e castiga quem insiste. Golpe e conta invadida levam 24 horas na hora.',
+    values: { automodEnabled: true, smartEnabled: true, smartLevel: 'normal', dmOnAction: true },
+  },
   leve: {
     label: 'Leve',
     text: 'Só apaga convites e palavrões da lista pronta. Ninguém é punido.',

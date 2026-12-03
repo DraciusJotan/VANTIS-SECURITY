@@ -86,8 +86,14 @@ const INCIDENT_INFO = {
   bot_quarantine: {
     emoji: '',
     label: 'Bot novo em quarentena',
-    meaning: 'Um bot entrou com permissões perigosas (como Administrador). Bots de raid entram assim, então o VANTIS retirou essas permissões do cargo do bot.',
-    next: ['Se o bot é legítimo: adicione-o em **Hub → Configuração → Confiáveis** e devolva as permissões ao cargo dele', 'Se você não reconhece o bot, expulse-o'],
+    meaning: 'Um bot que não foi convidado por alguém de confiança entrou no servidor. Bots de raid entram assim, então o VANTIS segura as permissões perigosas até alguém decidir.',
+    next: ['Se você conhece o bot, clique em **Liberar o bot**: as permissões voltam sozinhas', 'Se não conhece, clique em **Expulsar o bot**'],
+  },
+  bot_allowed: {
+    emoji: '',
+    label: 'Bot permitido',
+    meaning: 'Alguém de confiança adicionou ou liberou um bot. Ele continua vigiado contra ataques.',
+    next: [],
   },
   backup_paused: {
     emoji: '',
@@ -259,7 +265,7 @@ function incidentEmbed(incident, guildId) {
  * Envia o incidente para o canal de logs. Se `ping` for verdadeiro, menciona o cargo
  * de alerta e também avisa o dono do servidor por DM.
  */
-async function alert(guild, incident, { ping = false, dmOwner = false } = {}) {
+async function alert(guild, incident, { ping = false, dmOwner = false, components = [] } = {}) {
   const { config } = getGuildState(guild.id);
   const embed = incidentEmbed(incident, guild.id);
   let sent = false;
@@ -272,6 +278,7 @@ async function alert(guild, incident, { ping = false, dmOwner = false } = {}) {
         .send({
           content: mention,
           embeds: [embed],
+          ...(components.length ? { components } : {}),
           allowedMentions: { roles: ping && config.alertRoleId ? [config.alertRoleId] : [] },
         })
         .then(() => true)
@@ -288,7 +295,7 @@ async function alert(guild, incident, { ping = false, dmOwner = false } = {}) {
     if (owner) {
       const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (**Hub → Configuração → Geral**).';
       await owner
-        .send({ content: `Alerta de segurança em **${guild.name}**${note}`, embeds: [embed] })
+        .send({ content: `Alerta de segurança em **${guild.name}**${note}`, embeds: [embed], ...(components.length ? { components } : {}) })
         .catch(() => {});
     }
   }

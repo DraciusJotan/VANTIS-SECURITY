@@ -6,6 +6,7 @@
  */
 const { ChannelType } = require('discord.js');
 const storage = require('./storage');
+const whitelist = require('./whitelist');
 const lockdown = require('./lockdown');
 const backup = require('./backup');
 const { report } = require('./incidents');
@@ -90,10 +91,16 @@ function setTrusted(guild, userId, trusted) {
   const state = storage.getGuildState(guild.id);
   const list = state.config.trustedUserIds;
   const has = list.includes(userId);
+  // bot verificado: quem entrou sozinho sai de verdade, e só volta se o Owner ligar de novo
+  const removed = (state.config.whitelistRemoved ??= []);
+  const before = whitelist.has(guild, userId);
+  if (trusted) state.config.whitelistRemoved = removed.filter((id) => id !== userId);
+  else if (whitelist.verified(guild, userId) && !removed.includes(userId)) removed.push(userId);
+  if (trusted && whitelist.has(guild, userId)) { storage.saveGuildState(guild.id); return !before; }
   if (trusted && !has) list.push(userId);
   if (!trusted && has) state.config.trustedUserIds = list.filter((id) => id !== userId);
   storage.saveGuildState(guild.id);
-  return has !== trusted;
+  return before !== trusted;
 }
 
 const restoring = new Set();

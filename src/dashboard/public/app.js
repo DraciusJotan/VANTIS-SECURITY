@@ -3390,15 +3390,20 @@
     const tabs = el('div', { class: 'chips wl-tabs', role: 'tablist', 'aria-label': 'Quem mostrar' });
     const note = el('p', { class: 'hint wl-note' }); const box = el('div', {}); const more = el('div', { class: 'wl-more' });
     const q = el('input', { class: 'cmd-search', type: 'text', placeholder: 'Buscar por nome ou colar um ID', 'aria-label': 'Buscar na lista', autocomplete: 'off' });
+    const autoIn = el('input', { type: 'checkbox', disabled: true, 'aria-label': 'Bots verificados entram sozinhos' });
+    autoIn.addEventListener('change', async () => {
+      autoIn.disabled = true;
+      try { await api('PUT', `/api/guilds/${gid}/whitelist/auto`, { on: autoIn.checked }); toast(autoIn.checked ? 'Bots verificados entram sozinhos.' : 'Bots verificados não entram mais sozinhos.'); } catch (e) { toast(e.message, 'error'); }
+      load();
+    });
     const TYPES = [['people', 'Membros'], ['bots', 'Bots'], ['listed', 'Na whitelist']];
     const paintTabs = () => tabs.replaceChildren(...TYPES.map(([id, label]) => el('button', { class: `chip${W.type === id ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(W.type === id), onclick: () => { if (W.type !== id) { W.type = id; paintTabs(); load(); } } }, label, W.counts && !(W.partial && id !== 'listed') ? ` ${W.counts[id]}` : '')));
     const change = async (u, input) => {
       input.disabled = true;
       try {
         if (input.checked) await api('POST', `/api/guilds/${gid}/trusted`, { userId: u.id }); else await api('DELETE', `/api/guilds/${gid}/trusted/${u.id}`);
-        u.listed = input.checked; W.counts.listed += u.listed ? 1 : -1;
+        u.listed = input.checked; u.auto = u.listed && u.verified && W.autoVerified; W.counts.listed += u.listed ? 1 : -1;
         toast(u.listed ? `${u.name} entrou na whitelist.` : `${u.name} saiu da whitelist.`);
-        if (S.data?.config?.trustedUserIds) S.data.config.trustedUserIds = u.listed ? [...S.data.config.trustedUserIds, u.id] : S.data.config.trustedUserIds.filter((x) => x !== u.id);
         paint();
       } catch (e) { input.checked = !input.checked; input.disabled = false; toast(e.message, 'error'); }
     };
@@ -3407,13 +3412,14 @@
       input.addEventListener('change', () => change(u, input));
       return el('li', { class: u.listed ? 'wl-on' : '' },
         u.avatarUrl ? el('img', { class: 'avatar', src: u.avatarUrl, alt: '', loading: 'lazy' }) : el('span', { class: 'avatar' }, '?'),
-        el('div', { class: 'grow' }, el('b', {}, u.name, u.bot ? el('span', { class: 'wl-tag' }, 'Bot') : null, u.inServer ? null : el('span', { class: 'wl-tag' }, 'Fora do servidor')), el('small', {}, u.username ? `@${u.username} · ${u.id}` : u.id)),
+        el('div', { class: 'grow' }, el('b', {}, u.name, u.bot ? el('span', { class: 'wl-tag' }, u.verified ? 'Bot verificado' : 'Bot') : null, u.auto ? el('span', { class: 'wl-tag auto' }, 'Automático') : null, u.inServer ? null : el('span', { class: 'wl-tag' }, 'Fora do servidor')), el('small', {}, u.username ? `@${u.username} · ${u.id}` : u.id)),
         u.owner ? el('span', { class: 'hint' }, 'Owner: sempre livre') : el('label', { class: 'toggle' }, input, el('span', {})));
     };
     const paint = () => {
       paintTabs();
       note.textContent = [W.canEdit ? '' : 'Só o Owner do Servidor pode mudar esta lista.', W.partial ? 'Servidor grande: a lista mostra uma parte. Use a busca para achar o resto.' : ''].filter(Boolean).join(' ');
       note.hidden = !note.textContent;
+      autoIn.checked = W.autoVerified; autoIn.disabled = !W.canEdit;
       box.replaceChildren(W.rows.length ? el('ul', { class: 'trust-list' }, W.rows.map(row)) : el('p', { class: 'hint' }, W.q ? 'Ninguém encontrado.' : W.type === 'listed' ? 'Ninguém na whitelist ainda.' : 'Nada para mostrar.'));
       more.replaceChildren(...(W.next ? [el('button', { class: 'btn ghost', type: 'button', onclick: (e) => { e.currentTarget.disabled = true; load(W.next); } }, `Mostrar mais (${W.total - W.rows.length})`)] : []));
     };
@@ -3424,7 +3430,7 @@
         const x = await api('GET', `/api/guilds/${gid}/whitelist?type=${W.type}&offset=${offset}&q=${encodeURIComponent(W.q)}`);
         if (seq !== W.seq) return; // a pessoa já trocou de aba ou de busca
         W.rows = offset ? [...W.rows, ...x.rows] : x.rows;
-        Object.assign(W, { next: x.next, total: x.total, counts: x.counts, partial: x.partial, canEdit: x.canEdit });
+        Object.assign(W, { next: x.next, total: x.total, counts: x.counts, partial: x.partial, canEdit: x.canEdit, autoVerified: x.autoVerified });
         paint();
       } catch (e) { if (seq === W.seq) box.replaceChildren(el('p', { class: 'hint' }, e.message)); }
     }
@@ -3432,6 +3438,7 @@
     paintTabs(); load();
     return [pageHead('Whitelist', 'O VANTIS não faz nada com quem está aqui: não pune, não expulsa, não apaga mensagens e não tira cargos. Vale para o Anti-raid e para o Mod.'),
       el('div', { class: 'form-msg info wl-warn' }, 'Use só com quem você confia muito. Se uma dessas contas for invadida, o VANTIS não vai impedir o ataque.'),
+      el('label', { class: 'msg-on wl-auto' }, el('span', { class: 'toggle' }, autoIn, el('span', {})), el('span', {}, el('b', {}, 'Bots verificados entram sozinhos'), el('small', { class: 'hint' }, 'Vale para todo bot com o selo do Discord, novo ou que já está aqui. Você pode tirar um por um.'))),
       el('div', { class: 'cmd-toolbar' }, q), tabs, note, box, more];
   }
 

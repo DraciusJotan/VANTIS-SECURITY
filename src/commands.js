@@ -225,7 +225,7 @@ async function securityStatus(interaction) {
     ...ui.row(
       ui.field('Contra o responsável', `${ACTION_CHOICES.executor.find((c) => c.value === config.executorAction)?.name}`),
       ui.field('Alertas', alertTarget(guild, config)),
-      ui.field('Whitelist', `**${config.trustedUserIds.length}**\n-# o VANTIS não faz nada com eles`),
+      ui.field('Whitelist', `**${require('./whitelist').ids(guild).length}**\n-# o VANTIS não faz nada com eles`),
     ),
   );
   if (health.length) embed.addFields(ui.field('Precisa de atenção', ui.bullets(health)));

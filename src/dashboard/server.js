@@ -833,6 +833,17 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       return json(res, 200, { ...(await whitelist.list(guild, client, Object.fromEntries(url.searchParams))), canEdit: access.isOwner(guild, by) });
     }
 
+    // PUT /api/guilds/:id/whitelist/auto — bots verificados entram sozinhos (só o Owner)
+    if (rest[0] === 'whitelist' && rest[1] === 'auto' && method === 'PUT' && (licensing.isActive(guild) || licensing.isActive(guild, 'mod'))) {
+      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o Owner do Servidor pode mudar a whitelist.');
+      const on = body.on === true; const st = storage.getGuildState(guild.id);
+      if (st.config.whitelistVerified !== on) {
+        st.config.whitelistVerified = on; storage.saveGuildState(guild.id);
+        access.recordOwnerAction(guild, by, `<@${by}> ${on ? 'ligou' : 'desligou'} a entrada automática de bots verificados na whitelist.`).catch(() => {});
+      }
+      return json(res, 200, { ok: true });
+    }
+
     if (rest[0] === 'mod') return modApi(req, res, guild, rest.slice(1), method, body, session);
 
     // Sem assinatura, só dá para ativar key e destrancar o servidor.

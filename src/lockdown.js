@@ -125,7 +125,7 @@ async function applyOverwrites(channel, list, reason) {
 
 async function lockChannel(channel, reason) {
   const { config } = getGuildState(channel.guild.id);
-  await applyOverwrites(channel, lockedOverwrites(channel, config.trustedUserIds), reason);
+  await applyOverwrites(channel, lockedOverwrites(channel, require('./whitelist').ids(channel.guild)), reason);
 }
 
 async function setInvitesDisabled(guild, disabled, reason) {

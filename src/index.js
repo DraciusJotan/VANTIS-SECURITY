@@ -237,6 +237,7 @@ client.once(Events.ClientReady, async (c) => {
   for (const guild of c.guilds.cache.values()) {
     await registerCommands(guild);
     storage.getGuildState(guild.id);
+    await require('./whitelist').scan(guild).catch(() => {});
     for (const issue of botHealth(guild)) console.warn(`[${guild.name}] ${issue}`);
   }
   require('./store').recoverPending()
@@ -256,6 +257,7 @@ client.once(Events.ClientReady, async (c) => {
 client.on(Events.GuildCreate, async (guild) => {
   console.log(`[+] Entrei em ${guild.name} (${guild.id})`);
   await registerCommands(guild);
+  await require('./whitelist').scan(guild).catch(() => {});
 
   // Boas-vindas com o passo a passo: no canal de sistema, ou por DM ao dono.
   const embed = welcomeEmbed(guild);

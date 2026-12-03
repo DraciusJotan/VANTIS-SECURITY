@@ -56,8 +56,10 @@ const isAdmin = (r) => r.permissions.has(P.Administrator, false);
   await enter(b, null); assert.ok(isAdmin(r)); guild.fetchAuditLogs = noLogs;
   // 4. convidado por quem não é de confiança: não verificado sai, verificado fica em quarentena
   r = mkRole('E', admin, 5, true); b = mkBot(r); await enter(b, ADMIN); assert.ok(b.kicked); assert.equal(st.incidents.filter((x) => x.type === 'bot_add').length, 1);
-  r = mkRole('F', admin, 5, true); b = mkBot(r, { verified: true }); await enter(b, ADMIN); assert.ok(!b.kicked); assert.ok(!isAdmin(r));
+  r = mkRole('F', admin, 5, true); b = mkBot(r, { verified: true }); await enter(b, ADMIN); assert.ok(!b.kicked); assert.ok(isAdmin(r)); assert.equal(st.incidents[0].type, 'bot_verified'); // verificado: whitelist na hora
+  st.config.whitelistVerified = false; r = mkRole('F2', admin, 5, true); b = mkBot(r, { verified: true }); await enter(b, ADMIN); assert.ok(!b.kicked); assert.ok(!isAdmin(r)); // desligado: quarentena, como antes
   assert.match(await press('kick', b.id, OWNER, false), /expulso/); assert.ok(b.kicked);
+  st.config.whitelistVerified = true;
   // 5. cargo comum perigoso também sai; não deu para desarmar, expulsa; nem isso, diz o motivo certo
   const staff = mkRole('Staff', P.BanMembers, 4, false); r = mkRole('G', P.SendMessages, 5, true); b = mkBot(r, { extra: [staff] }); await enter(b, null); assert.ok(!b.roles.cache.has(staff.id)); await press('ok', b.id, OWNER); assert.ok(b.roles.cache.has(staff.id));
   r = mkRole('H', admin, 5, true); r.setPermissions = async () => { throw new Error('x'); }; b = mkBot(r); await enter(b, null); assert.ok(b.kicked);

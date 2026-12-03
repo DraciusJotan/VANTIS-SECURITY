@@ -10,6 +10,8 @@ const DEFAULT_CONFIG = {
   logChannelId: null,
   alertRoleId: null,
   trustedUserIds: [],
+  whitelistVerified: true, // bots verificados pelo Discord entram sozinhos na whitelist
+  whitelistRemoved: [], // bots verificados que o Owner tirou à mão: não voltam sozinhos
   autoLockdown: true,
   autoUnlockMin: 0, // 0 = só desbloqueia manualmente
   blockJoinsInLockdown: true,

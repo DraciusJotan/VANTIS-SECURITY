@@ -1,6 +1,6 @@
 'use strict';
 
-const { AuditLogEvent, PermissionFlagsBits: P, PermissionsBitField, UserFlags, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { AuditLogEvent, PermissionFlagsBits: P, PermissionsBitField, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { getGuildState, saveGuildState } = require('./storage');
 const { report, addIncident } = require('./incidents');
 const lockdown = require('./lockdown');
@@ -75,7 +75,7 @@ function init(c) {
 function isExempt(guild, userId) {
   if (!userId) return true;
   if (userId === client.user.id || userId === guild.ownerId) return true;
-  return getGuildState(guild.id).config.trustedUserIds.includes(userId);
+  return WL.has(guild, userId);
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +196,10 @@ async function onMemberAdd(member) {
   const guild = member.guild;
   const state = getGuildState(guild.id);
   const { config } = state;
+  // antes de tudo: bot verificado entra na whitelist no mesmo instante
+  if (WL.note(guild, member.user) && config.enabled && licensing.isActive(guild) && WL.has(guild, member.id)) {
+    addIncident(guild, { type: 'bot_verified', severity: 'low', summary: `O bot verificado **${member.user.tag}** (\`${member.id}\`) entrou e foi para a whitelist.`, executorId: null, actions: ['Nada foi feito com ele'] });
+  }
   if (!config.enabled || !licensing.isActive(guild) || isExempt(guild, member.id)) return;
 
   // Durante o bloqueio, ninguém novo entra.
@@ -573,19 +577,20 @@ async function inviterOf(guild, botId) {
   return e?.executorId || null;
 }
 
-const isVerifiedBot = (user) => Boolean(user?.flags?.has?.(UserFlags.VerifiedBot));
+const isVerifiedBot = (user) => WL.isVerified(user);
 
 /** Bot adicionado por alguém fora da lista de confiáveis: verificado pelo Discord vai para a quarentena; os outros saem na hora. */
 async function handleBotAdd(guild, executorId, entry) {
   const { config } = getGuildState(guild.id);
   if (!config.blockBotAdds) return;
   const botId = entry.targetId;
-  if (botId === client.user.id || config.trustedUserIds.includes(botId) || isApproved(guild, botId)) return;
+  if (botId === client.user.id || WL.has(guild, botId) || isApproved(guild, botId)) return;
   const k = `${guild.id}:${botId}`;
   if (judged.has(k)) return;
   judged.add(k);
   if (judged.size > 2000) judged.delete(judged.values().next().value);
   const member = await guild.members.fetch(botId).catch(() => null);
+  if (member && WL.has(guild, botId)) return; // verificado pelo Discord: já está na whitelist
   const name = member?.user.tag || entry.target?.tag || entry.target?.username || botId;
   if (config.quarantineBots && isVerifiedBot(member?.user)) {
     await applyQuarantine(member, executorId, { always: true });
@@ -892,7 +897,7 @@ const isApproved = (guild, botId) => Boolean(getGuildState(guild.id).approvedBot
 async function quarantineBot(member) {
   const guild = member.guild;
   const { config } = getGuildState(guild.id);
-  if (member.id === client.user.id || config.trustedUserIds.includes(member.id) || isApproved(guild, member.id)) return;
+  if (member.id === client.user.id || WL.has(guild, member.id) || isApproved(guild, member.id)) return;
   if (!config.quarantineBots && !config.blockBotAdds) return;
   const by = await inviterOf(guild, member.id);
   // Convidado pelo Owner ou por alguém de confiança: foi de propósito. Só registra; o bot continua vigiado.

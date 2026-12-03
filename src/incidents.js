@@ -95,6 +95,12 @@ const INCIDENT_INFO = {
     meaning: 'Alguém de confiança adicionou ou liberou um bot. Ele continua vigiado contra ataques.',
     next: [],
   },
+  bot_verified: {
+    emoji: '',
+    label: 'Bot verificado na whitelist',
+    meaning: 'Bots verificados pelo Discord entram sozinhos na whitelist, para o VANTIS não atrapalhar o trabalho deles.',
+    next: [],
+  },
   backup_paused: {
     emoji: '',
     label: 'Backup automático pausado',

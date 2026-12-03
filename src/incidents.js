@@ -4,6 +4,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { getGuildState, saveGuildState, listBackups } = require('./storage');
 const { COLORS, incidentId, truncate, ts } = require('./util');
 const ui = require('./ui');
+const prefs = require('./alertprefs');
 const { CONFIG_SPEC } = require('./config');
 
 /**
@@ -334,7 +335,8 @@ async function alert(guild, incident, { ping = false, dmOwner = false, component
   }
 
   // Sem canal de logs funcionando, ou ataque grave: avisa o dono direto.
-  if (!sent || ping || dmOwner) {
+  // o Owner pode escolher o que recebe; crítico e mudanças sensíveis sempre chegam
+  if (prefs.ownerWants(guild, incident.severity, !sent || ping || dmOwner, dmOwner)) {
     const owner = await guild.fetchOwner().catch(() => null);
     if (owner) {
       const note = sent ? '' : '\n-# Você recebeu isto por DM porque o servidor não tem canal de logs configurado (**Hub → Proteção → Geral e emergência**).';
@@ -343,6 +345,7 @@ async function alert(guild, incident, { ping = false, dmOwner = false, component
         .catch(() => {});
     }
   }
+  await prefs.notify(guild, incident.severity, { content: `Alerta de segurança em **${guild.name}**`, embeds: [embed], ...(components.length ? { components } : {}) });
 }
 
 /** Atalho: registra e alerta. */

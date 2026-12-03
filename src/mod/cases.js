@@ -12,6 +12,7 @@ const WL = require('../whitelist');
 const { ts, truncate, errMsg, BOT_NAME } = require('../util');
 const { getMod, stepsOf } = require('./config');
 const M = require('../messages');
+const L = require('../lang');
 
 const DM_ID = { warn: 'dmWarn', timeout: 'dmTimeout', kick: 'dmKick', ban: 'dmBan', tempban: 'dmBan', unban: 'dmFree', untimeout: 'dmFree' };
 
@@ -107,8 +108,9 @@ async function dmUser(user, guild, c) {
   const appeal = require('./appeals').linkFor(guild, c.type);
   if (appeal) e.addFields(ui.field('Discorda?', `Você pode pedir revisão uma vez: [abrir meus recursos](${appeal})`));
   ui.footer(e, `Caso #${c.id}  ·  fale com a staff do servidor se achar que foi engano`);
+  const lang = M.langOf(guild);
   const out = M.build(guild, DM_ID[c.type], M.varsOf(guild, user, {
-    reason: c.reason, duration: fmtDuration(c.durationMs), case: c.id, appeal: appeal ? `[Pedir revisão](${appeal})` : '',
+    reason: c.reason === 'Sem motivo informado' ? L.bit(lang, 'noReason') : c.reason, duration: c.durationMs ? fmtDuration(c.durationMs) : L.bit(lang, 'forever'), case: c.id, appeal: appeal ? `[${L.bit(lang, 'appeal')}](${appeal})` : '',
   }), { embeds: [e] });
   return out ? user.send(out).then(() => true).catch(() => false) : false;
 }

@@ -189,7 +189,7 @@ async function onButton(interaction) {
   const reply = (text) => interaction.reply({ content: text, flags: MessageFlags.Ephemeral }).catch(() => {});
   if (!mod?.verifyEnabled || !mod.verifyRoleId) { await reply('A verificação está desligada neste servidor.'); return true; }
   const member = interaction.member;
-  if (member.roles.cache.has(mod.verifyRoleId)) { await reply('Você já está verificado(a).'); return true; }
+  if (member.roles.cache.has(mod.verifyRoleId)) { await reply(require('../lang').bit(M.langOf(guild), 'verified')); return true; }
   if (mod.minAccountAgeDays && (Date.now() - member.user.createdTimestamp) / 864e5 < mod.minAccountAgeDays) {
     await reply(`Sua conta precisa ter pelo menos ${mod.minAccountAgeDays} dia(s) para se verificar.`);
     return true;

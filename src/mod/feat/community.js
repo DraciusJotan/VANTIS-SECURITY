@@ -36,7 +36,7 @@ async function addXp(ctx, member, n, channel) {
   if (level === before) return;
   await levelRoles(ctx, member, level);
   if (level < before || ctx.cfg.where === 'none') return;
-  const body = ctx.cfg.message || { content: '{user} chegou ao nível **{level}**!' };
+  const body = ctx.cfg.message || { content: require('../../lang').bit(M.langOf(ctx.guild), 'levelUp') };
   const out = { ...M.payload(ctx.guild, body, M.varsOf(ctx.guild, member, { level, xp: xp[member.id] || 0 })), allowedMentions: { users: ctx.cfg.ping ? [member.id] : [] } };
   if (ctx.cfg.where === 'dm') await member.send(out).catch(() => {}); else if (ctx.cfg.where === 'channel') await K.send(ctx.guild, ctx.cfg.channel, out); else if (channel) await channel.send(out).catch(() => {});
 }

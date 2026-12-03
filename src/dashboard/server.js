@@ -30,6 +30,9 @@ const { CONFIG_SPEC } = require('../config');
 const { INCIDENT_INFO, whyText } = require('../incidents');
 const observe = require('../observe');
 const conflicts = require('../conflicts');
+const alertprefs = require('../alertprefs');
+const copy = require('../copy');
+const modMember = require('../mod/member');
 const { botHealth } = require('../commands');
 const { BOT_NAME, errMsg } = require('../util');
 const { termsHtml } = require('./terms');
@@ -38,6 +41,8 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
+  '/help.js': ['help.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/vantis-base.css': ['vantis-base.css', 'text/css; charset=utf-8'],
   '/vantis.webp': ['vantis.webp', 'image/webp'],
@@ -515,6 +520,23 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       }
     }
     // /api/guilds/:id/mod/history — quem mudou o quê; export e import da configuração
+    // /api/guilds/:id/mod/member — busca e ficha de um membro
+    if (rest[0] === 'member') {
+      const full = await isAdmin(guild, session.user.id);
+      const id = rest[1];
+      try {
+        if (!id && method === 'GET') {
+          const q = new URL(req.url, baseUrl).searchParams.get('q') || '';
+          const { rows, partial } = await whitelist.list(guild, client, { type: 'people', q });
+          return json(res, 200, { partial, rows: rows.slice(0, 20).map(({ id: uid, name, username, avatarUrl, inServer }) => ({ id: uid, name, username, avatarUrl, inServer })) });
+        }
+        if (!SNOWFLAKE.test(id || '')) return fail(res, 400, 'ID inválido.');
+        const read = async () => { const x = await modMember.file(guild, id, { security: full && licensing.isActive(guild) }); return { ...x, alerts: x.alerts.map((a) => ({ ...a, label: INCIDENT_INFO[a.type]?.label || a.type })) }; };
+        if (!rest[2] && method === 'GET') return json(res, 200, await read());
+        if (rest[2] === 'notes' && method === 'POST') { modMember.note(guild, id, session.user, body.text); return json(res, 200, await read()); }
+      } catch (e) { return fail(res, 400, e.message); }
+      return fail(res, 404, 'Rota não encontrada');
+    }
     if (rest[0] === 'history') {
       try {
         if (!rest[1] && method === 'GET') return json(res, 200, { history: modHistory.view(guild) });
@@ -721,6 +743,16 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       return fail(res, 404, 'Rota não encontrada');
     }
 
+    // GET /api/member — o que cada servidor sabe da própria pessoa
+    if (parts[1] === 'member' && method === 'GET') {
+      const servers = [];
+      for (const g of client.guilds.cache.values()) {
+        const s = modMember.self(g, await g.members.fetch(session.user.id).catch(() => null), session.user.id);
+        if (s) servers.push(s);
+      }
+      return json(res, 200, { servers: servers.sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+
     // GET /api/appeals — minhas punições que aceitam recurso  |  POST {guildId, caseId, text}
     if (parts[1] === 'appeals' && !parts[2]) {
       if (method === 'GET') {
@@ -854,11 +886,41 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       return json(res, 200, { ok: true });
     }
 
+    // /api/guilds/:id/copy — copiar a configuração de outro servidor meu
+    if (rest[0] === 'copy') {
+      const products = (g) => ({ security: licensing.isActive(g), mod: licensing.isActive(g, 'mod') });
+      const here = products(guild);
+      if (!here.security && !here.mod) return fail(res, 402, 'Este servidor não tem assinatura ativa.');
+      if (method === 'GET') {
+        const servers = [];
+        for (const g of client.guilds.cache.values()) if (g.id !== guild.id && (await isAdmin(g, by))) { const p = products(g); if ((p.security && here.security) || (p.mod && here.mod)) servers.push({ id: g.id, name: g.name, security: p.security && here.security, mod: p.mod && here.mod }); }
+        return json(res, 200, { servers, last: copy.last(guild) });
+      }
+      try {
+        if (rest[1] === 'undo' && method === 'POST') { copy.undo(guild, session.user); return json(res, 200, { ok: true }); }
+        if (!rest[1] && method === 'POST') {
+          const from = client.guilds.cache.get(String(body.from || ''));
+          if (!from || !(await isAdmin(from, by))) return fail(res, 403, 'Você precisa ser administrador dos dois servidores.');
+          const p = products(from);
+          const parts = { security: body.security === true && p.security && here.security, mod: body.mod === true && p.mod && here.mod };
+          console.log(`[copiar] ${session.user.username}: ${from.name} → ${guild.name}`);
+          return json(res, 200, copy.run(from, guild, session.user, parts));
+        }
+      } catch (e) { return fail(res, 400, e.message); }
+    }
+
     if (rest[0] === 'mod') return modApi(req, res, guild, rest.slice(1), method, body, session);
 
     // Sem assinatura, só dá para ativar key e destrancar o servidor.
     if (!licensing.isActive(guild) && !(rest[0] === 'unlock' && method === 'POST') && !(rest[0] === 'trusted' && licensing.isActive(guild, 'mod'))) {
       return fail(res, 402, 'Este servidor não tem assinatura ativa. Ative uma key no Hub, em seu perfil → Assinatura.');
+    }
+
+    // /api/guilds/:id/alerts — quais alertas EU quero por DM
+    if (rest[0] === 'alerts') {
+      const view = () => ({ pref: alertprefs.get(guild, by), owner: access.isOwner(guild, by) });
+      if (method === 'GET') return json(res, 200, view());
+      if (method === 'PUT') { try { alertprefs.set(guild, by, body); } catch (e) { return fail(res, 400, e.message); } return json(res, 200, view()); }
     }
 
     // POST /api/guilds/:id/undo — foi engano: devolve o que o alerta tirou

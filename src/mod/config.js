@@ -84,6 +84,7 @@ const MOD_DEFAULTS = {
 
   // Recursos
   appealsEnabled: false,
+  memberPanel: true, // a pessoa vê os próprios avisos, nível e tickets no site
 
   // Entrada de membros
   verifyEnabled: false,
@@ -136,6 +137,7 @@ const MOD_SPEC = {
       { key: 'modLogChannelId', type: 'channel', label: 'Canal dos casos', help: 'Cada ban, kick, castigo e warn vira um caso numerado e é registrado aqui.' },
       { key: 'dmOnAction', type: 'bool', label: 'Avisar o membro por DM', help: 'Quem for punido recebe uma mensagem privada com o motivo.' },
       { key: 'appealsEnabled', type: 'bool', label: 'Aceitar recursos pelo site', help: 'Quem for banido, castigado ou receber warn pode pedir revisão no Hub. A equipe responde em Recursos.' },
+      { key: 'memberPanel', type: 'bool', label: 'Painel do membro no site', help: 'Cada pessoa entra com o Discord e vê as próprias punições, nível, pontos, convites e tickets. Notas da equipe e quem puniu nunca aparecem.' },
       { key: 'warnExpireDays', type: 'int', min: 0, max: 365, label: 'Validade do warn (dias)', help: 'Warns mais velhos que isso deixam de contar. Use 0 para nunca expirar.' },
       { key: 'warnSteps', type: 'steps', label: 'Punições por acúmulo de warns', help: 'O que acontece ao chegar em cada número de warns. Sem nenhuma, nada é automático.' },
       { key: 'warnTimeoutAt', hidden: true, type: 'int', min: 0, max: 50, label: 'Castigar automaticamente ao chegar em (warns)', help: 'Quantos warns válidos levam a um castigo automático. 0 = desligado.' },

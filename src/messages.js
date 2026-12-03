@@ -7,6 +7,7 @@
 const { EmbedBuilder } = require('discord.js');
 const storage = require('./storage');
 const { truncate } = require('./util');
+const L = require('./lang');
 
 const INV = { inviter: 'quem convidou', invitername: 'nome de quem convidou', invites: 'convites de quem convidou', code: 'código do convite', source: 'nome da divulgação' };
 const COMMON = { user: 'marca a pessoa', username: 'nome da pessoa', server: 'nome do servidor', count: 'número de membros' };
@@ -81,6 +82,7 @@ function setStyle(guild, raw) {
   const out = {};
   for (const [k, max] of Object.entries(STYLE_KEYS)) { const v = clean(raw?.[k], max).trim(); if (v) out[k] = v; }
   if (out.color && !isColor(out.color)) throw new Error('Cor inválida.');
+  if (raw?.lang && raw.lang !== 'pt' && L.LANGS.includes(raw.lang)) out.lang = raw.lang;
   storage.getGuildState(guild.id).style = out;
   storage.saveGuildState(guild.id);
   return out;
@@ -132,6 +134,15 @@ function restyle(guild, embed) {
   return embed;
 }
 
+const langOf = (guild) => style(guild).lang || 'pt';
+/** Boas-vindas ou saída escritas pelo servidor na Configuração: ninguém traduz por cima. */
+function legacyText(guild, id) {
+  const key = { welcome: 'welcomeMessage', leave: 'leaveMessage' }[id];
+  if (!key) return false;
+  const conf = require('./mod/config');
+  return conf.getMod(storage.getGuildState(guild.id))[key] !== conf.MOD_DEFAULTS[key];
+}
+
 /**
  * Mensagem pronta para enviar, ou null se o servidor a desligou.
  * `fallback`: mensagem padrão ({ content } ou { embeds }), usada quando ninguém personalizou.
@@ -140,24 +151,28 @@ function build(guild, id, vars, fallback) {
   const own = store(guild)[id];
   if (own) return own.on === false ? null : payload(guild, own, vars);
   if (CATALOG[id]?.optIn || !fallback) return null;
+  const lang = langOf(guild);
+  const tr = L.get(lang, id);
+  if (tr && !legacyText(guild, id)) return payload(guild, tr, vars);
   for (const e of fallback.embeds || []) restyle(guild, e);
   return fallback;
 }
 
 /** Texto do botão (quando a mensagem tem um). */
-const buttonOf = (guild, id) => store(guild)[id]?.button || CATALOG[id]?.button;
+const buttonOf = (guild, id) => store(guild)[id]?.button || L.get(langOf(guild), id)?.button || CATALOG[id]?.button;
 
 /** Para o Hub. */
 function view(guild, products) {
   const mine = store(guild);
   const mod = products.includes('mod') ? require('./mod/config').getMod(storage.getGuildState(guild.id)) : null;
   // boas-vindas e saída já tinham um texto próprio na Configuração: ele é o padrão
+  const lang = langOf(guild);
   const legacy = mod ? { welcome: { content: mod.welcomeMessage }, leave: { content: mod.leaveMessage } } : {};
   return {
     style: style(guild),
     items: Object.entries(CATALOG).filter(([, s]) => products.includes(s.product)).map(([id, s]) => ({
       id, label: s.label, where: s.where, vars: { ...s.vars, 'random:a|b': 'sorteia um dos textos' }, product: s.product, needs: s.needs || null, optIn: Boolean(s.optIn), fixed: Boolean(s.fixed), hasButton: Boolean(s.button),
-      def: { ...s.def, ...(legacy[id] || {}), ...(s.button ? { button: s.button } : {}) }, custom: mine[id] || null,
+      def: { ...s.def, ...(legacy[id] || {}), ...(s.button ? { button: s.button } : {}), ...(legacyText(guild, id) ? {} : L.get(lang, id)) }, custom: mine[id] || null,
     })),
   };
 }
@@ -165,4 +180,4 @@ function view(guild, products) {
 const SAMPLE = { reason: 'Exemplo de motivo', duration: '30min', case: 12, rule: 'Flood', warning: 'Se repetir, o castigo é de 5 min.', answer: 'Resposta de exemplo da equipe', days: 7, link: 'exemplo.com', inviter: '@Carlos', invitername: 'Carlos', invites: 10, code: 'abc123', source: 'YouTube', role: 'Divulgador', appeal: '[Pedir revisão](https://discord.com)' };
 const sample = (guild, user, raw) => payload(guild, cleanBody(raw), varsOf(guild, user, SAMPLE));
 
-module.exports = { restyle, CATALOG, cleanBody, set, reset, setStyle, style, fill, varsOf, payload, build, buttonOf, view, sample };
+module.exports = { langOf, restyle, CATALOG, cleanBody, set, reset, setStyle, style, fill, varsOf, payload, build, buttonOf, view, sample };

@@ -6,6 +6,7 @@ const K = require('./core');
 const C = require('../cases');
 const storage = require('../../storage');
 const ui = require('../../ui');
+const WL = require('../../whitelist');
 const { slash, userOpt, ok, bad } = require('./entry');
 const { ts, truncate, BOT_NAME } = require('../../util');
 
@@ -49,6 +50,7 @@ const HANDLERS = {
       if (!(m.communicationDisabledUntilTimestamp > Date.now())) return bad(i, 'Castigo já acabou', 'Use `/timeout` para um castigo novo.');
       await m.timeout(ms, `${BOT_NAME}: /duration por ${i.user.username}`);
     } else {
+      if (WL.has(guild, c.userId)) return bad(i, 'Não é possível', WL.DENIED);
       if (!(await guild.bans.fetch(c.userId).catch(() => null))) return bad(i, 'Não está banido', 'Essa pessoa já foi desbanida.');
       st.modTempBans = [...(st.modTempBans || []).filter((b) => b.userId !== c.userId), { userId: c.userId, until: Date.now() + ms, caseId: c.id }]; c.type = 'tempban';
     }

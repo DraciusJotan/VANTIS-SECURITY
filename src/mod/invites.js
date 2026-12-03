@@ -11,6 +11,7 @@ const { PermissionFlagsBits: P } = require('discord.js');
 const storage = require('../storage');
 const licensing = require('../licensing');
 const M = require('../messages');
+const WL = require('../whitelist');
 const { getMod } = require('./config');
 const { BOT_NAME } = require('../util');
 
@@ -279,7 +280,7 @@ async function syncRewards(guild, userId) {
     const has = member.roles.cache.has(r.roleId);
     if (total >= r.at && !has) {
       if (await member.roles.add(r.roleId, `${BOT_NAME}: ${r.at} convites`).then(() => true).catch(() => false)) won.push({ ...r, name: role.name });
-    } else if (total < r.at && has && mod.invRemoveRoles) await member.roles.remove(r.roleId, `${BOT_NAME}: menos de ${r.at} convites`).catch(() => {});
+    } else if (total < r.at && has && mod.invRemoveRoles && !WL.has(guild, userId)) await member.roles.remove(r.roleId, `${BOT_NAME}: menos de ${r.at} convites`).catch(() => {});
   }
   if (won.length && mod.invChannelId) {
     const ch = await guild.channels.fetch(mod.invChannelId).catch(() => null);

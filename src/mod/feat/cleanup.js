@@ -6,6 +6,7 @@ const K = require('./core');
 const C = require('../cases');
 const M = require('../../messages');
 const ui = require('../../ui');
+const WL = require('../../whitelist');
 const { slash, plain } = require('./entry');
 const { BOT_NAME } = require('../../util');
 
@@ -56,7 +57,7 @@ K.add({
   on: {
     anyMessage(ctx, m) {
       const r = ctx.items.find((x) => x.on && x.channel === m.channelId);
-      if (!r || m.pinned || (m.author.bot && !r.bots) || m.author.id === ctx.guild.client.user.id || (!ctx.cfg.staff && m.member?.permissions?.has?.(P.ManageMessages))) return;
+      if (!r || m.pinned || WL.has(ctx.guild, m.author.id) || (m.author.bot && !r.bots) || m.author.id === ctx.guild.client.user.id || (!ctx.cfg.staff && m.member?.permissions?.has?.(P.ManageMessages))) return;
       if (r.filters[r.match === 'any' ? 'some' : 'every']((x) => filterHit(x, m))) later(m, r.sec);
     },
   },
@@ -71,11 +72,11 @@ async function purge(ctx, it) {
     const got = [...(await ch.messages.fetch({ limit: 100, ...(before ? { before } : {}) })).values()];
     if (!got.length) break;
     before = got[got.length - 1].id;
-    const pick = got.filter((m) => { seen++; return seen > it.keep && !m.pinned && m.createdTimestamp > cut && it.filters.every((x) => filterHit(x, m)); });
+    const pick = got.filter((m) => { seen++; return seen > it.keep && !m.pinned && !WL.has(ctx.guild, m.author?.id) && m.createdTimestamp > cut && it.filters.every((x) => filterHit(x, m)); });
     if (pick.length === 1) { await ch.messages.delete(pick[0].id).catch(() => {}); n++; } else if (pick.length) n += (await ch.bulkDelete(pick.map((m) => m.id), true)).size;
     if (got.length < 100 || got[got.length - 1].createdTimestamp < cut) break;
   }
-  if (ctx.cfg.log && n) await K.send(ctx.guild, ctx.cfg.log, { embeds: [ui.base('Limpeza').setTitle(it.name).setDescription(`**${n}** mensagem(ns) apagada(s) em <#${it.channel}>.`)] });
+  if (ctx.cfg.log && n) await K.send(ctx.guild, ctx.cfg.log, { embeds: [ui.mod('Limpeza').setTitle(it.name).setDescription(`**${n}** mensagem(ns) apagada(s) em <#${it.channel}>.`)] });
   return n;
 }
 K.add({
@@ -150,7 +151,7 @@ K.add({
   on: {
     async message(ctx, m) {
       const r = ctx.items.find((x) => x.on && x.channel === m.channelId);
-      if (!r || m.member.permissions?.has?.(P.ManageMessages) || K.hasAny(m.member, ctx.cfg.free)) return false;
+      if (!r || WL.has(ctx.guild, m.author.id) || m.member.permissions?.has?.(P.ManageMessages) || K.hasAny(m.member, ctx.cfg.free)) return false;
       const k = `${m.channelId}:${r.mode === 'user' ? m.author.id : ''}`; const now = Date.now(); const last = lastMsg.get(k) || 0;
       if (now - last >= r.sec * 1000) { if (lastMsg.size > 20_000) lastMsg.clear(); lastMsg.set(k, now); return false; }
       await m.delete().catch(() => {});

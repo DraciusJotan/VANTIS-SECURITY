@@ -22,6 +22,7 @@ const licensing = require('../licensing');
 const store = require('../store');
 const antiraid = require('../antiraid');
 const access = require('../access');
+const whitelist = require('../whitelist');
 const status = require('../status');
 const snapshots = require('../snapshots');
 const { score } = require('../score');
@@ -827,10 +828,15 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
     // ---------------------------------------------------------------- VANTIS Mod (assinatura própria)
     if (rest[0] === 'custom') return customApi(req, res, guild, rest.slice(1), method, body, session);
+    // GET /api/guilds/:id/whitelist — membros e bots do servidor. Vale para o Anti-raid e para o Mod.
+    if (rest[0] === 'whitelist' && method === 'GET' && (licensing.isActive(guild) || licensing.isActive(guild, 'mod'))) {
+      return json(res, 200, { ...(await whitelist.list(guild, client, Object.fromEntries(url.searchParams))), canEdit: access.isOwner(guild, by) });
+    }
+
     if (rest[0] === 'mod') return modApi(req, res, guild, rest.slice(1), method, body, session);
 
     // Sem assinatura, só dá para ativar key e destrancar o servidor.
-    if (!licensing.isActive(guild) && !(rest[0] === 'unlock' && method === 'POST')) {
+    if (!licensing.isActive(guild) && !(rest[0] === 'unlock' && method === 'POST') && !(rest[0] === 'trusted' && licensing.isActive(guild, 'mod'))) {
       return fail(res, 402, 'Este servidor não tem assinatura ativa. Ative uma key no Hub, em seu perfil → Assinatura.');
     }
 
@@ -846,17 +852,17 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
 
     // POST /api/guilds/:id/trusted  |  DELETE /api/guilds/:id/trusted/:userId
     if (rest[0] === 'trusted') {
-      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o Owner do Servidor pode mudar a lista de confiáveis.');
+      if (!access.isOwner(guild, by)) return fail(res, 403, 'Só o Owner do Servidor pode mudar a whitelist.');
       const userId = method === 'DELETE' ? rest[1] : String(body.userId || '').trim();
       if (!SNOWFLAKE.test(userId || '')) return fail(res, 400, 'ID de usuário inválido. Ele tem 17 a 20 dígitos.');
       if (method === 'POST') {
         const user = await client.users.fetch(userId).catch(() => null);
         if (!user) return fail(res, 404, 'Nenhum usuário do Discord com esse ID.');
-        if (actions.setTrusted(guild, userId, true)) access.recordOwnerAction(guild, by, `<@${by}> adicionou <@${userId}> aos confiáveis.`).catch(() => {});
+        if (actions.setTrusted(guild, userId, true)) access.recordOwnerAction(guild, by, `<@${by}> adicionou <@${userId}> à whitelist.`).catch(() => {});
         return json(res, 200, { ok: true });
       }
       if (method === 'DELETE') {
-        if (actions.setTrusted(guild, userId, false)) access.recordOwnerAction(guild, by, `<@${by}> tirou <@${userId}> dos confiáveis.`).catch(() => {});
+        if (actions.setTrusted(guild, userId, false)) access.recordOwnerAction(guild, by, `<@${by}> tirou <@${userId}> da whitelist.`).catch(() => {});
         return json(res, 200, { ok: true });
       }
     }

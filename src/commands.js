@@ -225,7 +225,7 @@ async function securityStatus(interaction) {
     ...ui.row(
       ui.field('Contra o responsável', `${ACTION_CHOICES.executor.find((c) => c.value === config.executorAction)?.name}`),
       ui.field('Alertas', alertTarget(guild, config)),
-      ui.field('Confiáveis', `**${config.trustedUserIds.length}**\n-# ignorados pelo anti-raid`),
+      ui.field('Whitelist', `**${config.trustedUserIds.length}**\n-# o VANTIS não faz nada com eles`),
     ),
   );
   if (health.length) embed.addFields(ui.field('Precisa de atenção', ui.bullets(health)));
@@ -257,7 +257,7 @@ async function securityDashboard(interaction) {
   const embed = ui.info('VANTIS Hub', 'Toda a configuração do VANTIS fica no Hub. Entre com a sua conta do Discord: você vê os servidores em que é Owner do Servidor ou administrador.')
     .addFields(...ui.row(
       ui.field('Módulos', 'Ligue e desligue cada proteção'),
-      ui.field('Configuração', 'Limites, alertas e confiáveis'),
+      ui.field('Configuração', 'Limites, alertas e whitelist'),
       ui.field('Backups', 'Crie e restaure a estrutura'),
     ));
   await reply(interaction, embed, { components: hubButtons(`/#/g/${interaction.guild.id}/overview`) });
@@ -591,7 +591,7 @@ function welcomeEmbed(guild) {
         ...(active ? [] : ['Compre um plano na loja ou ative sua key no Hub (seu perfil → Assinatura)']),
         'Arraste o cargo do VANTIS para o **topo** em Configurações do servidor → Cargos',
         'No Hub, escolha o canal e o cargo de alerta em **Configuração → Geral**',
-        'Adicione admins e bots de confiança em **Configuração → Confiáveis**',
+        'Adicione admins e bots de confiança em **Whitelist**',
       ])),
       ...ui.row(
         ui.field('Status', '`/security status`'),
@@ -624,7 +624,7 @@ async function handleMention(message) {
   const embed = ui.info(
     'VANTIS Hub',
     dashboardUrl
-      ? 'Toda a configuração do VANTIS fica no **Hub**: módulos, limites, alertas, confiáveis, backups e assinatura. Entre com a sua conta do Discord.'
+      ? 'Toda a configuração do VANTIS fica no **Hub**: módulos, limites, alertas, whitelist, backups e assinatura. Entre com a sua conta do Discord.'
       : 'O Hub ainda não foi configurado neste bot.',
   ).addFields(...ui.row(
     ui.field('Neste servidor', lic.active ? '`PROTEGIDO`' : '`SEM ASSINATURA`'),

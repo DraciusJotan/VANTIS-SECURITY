@@ -1579,3 +1579,15 @@ html { color-scheme: dark; }
 .msg-field label.check input[type=checkbox] { width: 16px; margin: 0; }
 .msg-field .toggle input { margin: 0; }
 .feat-opts .row-actions, .feat-list .row-actions, .feat-panel .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ---------- whitelist ---------- */
+.wl-warn { margin-bottom: 18px; }
+.wl-note { margin: 12px 0 0; }
+.trust-list li.wl-on { background: rgba(226, 59, 72, 0.07); }
+.trust-list li .toggle { flex: none; }
+.trust-list .grow b, .trust-list .grow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trust-list .grow small { display: block; }
+.wl-tag { margin-left: 8px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--hair); color: var(--dim); font-size: 11px; font-weight: 500; }
+.wl-more { margin-top: 14px; text-align: center; }
+.page .chips + .wl-note + div { margin-top: 14px; }
+.wl-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; }

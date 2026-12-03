@@ -8,6 +8,7 @@ const { MessageFlags, PermissionFlagsBits: P } = require('discord.js');
 const storage = require('../storage');
 const licensing = require('../licensing');
 const ui = require('../ui');
+const WL = require('../whitelist');
 const { truncate, isReactionMessage } = require('../util');
 const { getMod } = require('./config');
 const C = require('./cases');
@@ -190,7 +191,7 @@ function imagesOf(message) {
 
 function exempt(message, mod) {
   const m = message.member;
-  if (!m) return true;
+  if (!m || WL.has(message.guild, message.author.id)) return true;
   if (m.permissions.has(P.ManageMessages) || m.permissions.has(P.ModerateMembers) || m.permissions.has(P.Administrator)) return true; // staff
   if ((mod.amExemptChannelIds || []).includes(message.channelId) || (mod.amExemptChannelIds || []).includes(message.channel?.parentId)) return true;
   return (mod.amExemptRoleIds || []).some((id) => m.roles.cache.has(id));
@@ -290,7 +291,7 @@ async function act(message, { rule, detail, action = 'delete', burst = [], minut
   } else if ((mod.logMessagesChannelId || mod.logChannelId) && mod.logMessages) {
     const ch = await guild.channels.fetch(mod.logMessagesChannelId || mod.logChannelId).catch(() => null);
     if (ch?.isTextBased()) {
-      const e = ui.base('Automod').setTitle('Mensagem apagada pelo automod')
+      const e = ui.mod('Automod').setTitle('Mensagem apagada pelo automod')
         .addFields(...ui.row(ui.field('Membro', `<@${message.author.id}>`), ui.field('Canal', `<#${message.channelId}>`), ui.field('Regra', rule)),
           ui.field('Conteúdo', truncate(message.content || '*(sem texto)*', 1000)));
       ch.send({ embeds: [e], components: [C.mistakeRow(hitId)], allowedMentions: { parse: [] } }).catch(() => {});
@@ -358,7 +359,7 @@ async function warnMissed(guild, mod) {
   lastMiss.set(guild.id, Date.now());
   const ch = await guild.channels.fetch(mod.logChannelId).catch(() => null);
   if (!ch?.isTextBased()) return;
-  const e = ui.base('Automod').setTitle('Parte do conteúdo não foi analisada')
+  const e = ui.mod('Automod').setTitle('Parte do conteúdo não foi analisada')
     .setDescription('A análise por IA está sobrecarregada ou fora do ar. Alguma imagem ou texto passou sem checagem: fique de olho nos canais por alguns minutos.');
   await ch.send({ embeds: [e], allowedMentions: { parse: [] } }).catch(() => {});
 }

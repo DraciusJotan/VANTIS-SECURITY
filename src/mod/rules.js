@@ -313,7 +313,7 @@ async function logDry(message, rule) {
   const id = mod.logChannelId || mod.modLogChannelId;
   const ch = id && await message.guild.channels.fetch(id).catch(() => null);
   if (!ch?.isTextBased()) return;
-  const e = ui.base('Regra em teste').setTitle(`${rule.name}: teria agido`).setDescription('Esta regra está em teste. Nada foi feito com a mensagem.')
+  const e = ui.mod('Regra em teste').setTitle(`${rule.name}: teria agido`).setDescription('Esta regra está em teste. Nada foi feito com a mensagem.')
     .addFields(...ui.row(ui.field('Membro', `<@${message.author.id}>`), ui.field('Canal', `<#${message.channelId}>`)), ui.field('Conteúdo', truncate(message.content || '*(sem texto)*', 800)));
   await ch.send({ embeds: [e], allowedMentions: { parse: [] } }).catch(() => {});
 }
@@ -342,7 +342,7 @@ async function apply(message, { rule, burst }, tools) {
     else if (a.type === 'removeRole' && guild.roles.cache.has(a.roleId)) await member.roles.remove(a.roleId, `${BOT_NAME}: ${reason}`).catch(() => {});
     else if (a.type === 'log') {
       const ch = await guild.channels.fetch(a.channelId).catch(() => null);
-      const e = ui.base('Regras').setTitle(rule.name).addFields(...ui.row(ui.field('Membro', `<@${author.id}>`), ui.field('Canal', `<#${message.channelId}>`), ui.field('Vez', `${times}ª`)), ui.field('Conteúdo', truncate(message.content || '*(sem texto)*', 1000)));
+      const e = ui.mod('Regras').setTitle(rule.name).addFields(...ui.row(ui.field('Membro', `<@${author.id}>`), ui.field('Canal', `<#${message.channelId}>`), ui.field('Vez', `${times}ª`)), ui.field('Conteúdo', truncate(message.content || '*(sem texto)*', 1000)));
       if (ch?.isTextBased()) await ch.send({ embeds: [e], components: [C.mistakeRow(hitId)], allowedMentions: { parse: [] } }).catch(() => {});
     }
   }

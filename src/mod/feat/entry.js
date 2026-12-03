@@ -7,6 +7,7 @@ const C = require('../cases');
 const M = require('../../messages');
 const rules = require('../rules');
 const ui = require('../../ui');
+const WL = require('../../whitelist');
 const { roleProblem } = require('../invites');
 const { ts, errMsg, BOT_NAME } = require('../../util');
 
@@ -44,7 +45,7 @@ K.add({
   },
   on: {
     async memberAdd(ctx, m) {
-      if (ctx.cfg.allow.includes(m.id)) return false;
+      if (ctx.cfg.allow.includes(m.id) || WL.has(ctx.guild, m.id)) return false;
       const r = ctx.items.find((x) => x.on && (!m.user.bot || x.kind === 'bot') && entryHit(x, m));
       if (!r) return false;
       const why = `Bloqueio de entrada: ${r.name}`;
@@ -57,7 +58,7 @@ K.add({
           done = { timeout: 'Castigado', kick: 'Expulso', ban: 'Banido' }[r.action]; gone = r.action !== 'timeout';
         }
       } catch (e) { done = errMsg(e); }
-      await K.send(ctx.guild, ctx.cfg.log, { embeds: [ui.base('Entrada').setTitle(r.name).addFields(...ui.row(ui.field('Pessoa', `<@${m.id}>\n-# \`${m.id}\``), ui.field('Conta criada', ts(m.user.createdTimestamp, 'R')), ui.field('Resultado', done)))] });
+      await K.send(ctx.guild, ctx.cfg.log, { embeds: [ui.mod('Entrada').setTitle(r.name).addFields(...ui.row(ui.field('Pessoa', `<@${m.id}>\n-# \`${m.id}\``), ui.field('Conta criada', ts(m.user.createdTimestamp, 'R')), ui.field('Resultado', done)))] });
       return gone;
     },
   },
@@ -67,7 +68,7 @@ K.add({
 async function queueRoles(ctx, m) {
   const d = ctx.data();
   for (const it of ctx.items) {
-    if (!it.on || (it.who === 'humans' && m.user.bot) || (it.who === 'bots' && !m.user.bot)) continue;
+    if (!it.on || (it.mode !== 'add' && WL.has(ctx.guild, m.id)) || (it.who === 'humans' && m.user.bot) || (it.who === 'bots' && !m.user.bot)) continue;
     if (!it.min) await K.giveRole(m, it.role, it.mode === 'add', `${BOT_NAME}: cargo automático`);
     else { d.wait = [...(d.wait || []), { user: m.id, item: it.id, at: Date.now() + it.min * 6e4 }].slice(-5000); ctx.save(); }
   }
@@ -88,7 +89,7 @@ K.add({
     const d = ctx.data(); const due = (d.wait || []).filter((w) => w.at <= now).slice(0, 50);
     if (!due.length) return;
     d.wait = d.wait.filter((w) => !due.includes(w)); ctx.save();
-    for (const w of due) { const it = ctx.items.find((x) => x.id === w.item && x.on); const m = it && (await ctx.guild.members.fetch(w.user).catch(() => null)); if (m) await K.giveRole(m, it.role, it.mode === 'add', `${BOT_NAME}: cargo automático`); }
+    for (const w of due) { const it = ctx.items.find((x) => x.id === w.item && x.on); const m = it && (await ctx.guild.members.fetch(w.user).catch(() => null)); if (m && (it.mode === 'add' || !WL.has(ctx.guild, m.id))) await K.giveRole(m, it.role, it.mode === 'add', `${BOT_NAME}: cargo automático`); }
   },
 });
 

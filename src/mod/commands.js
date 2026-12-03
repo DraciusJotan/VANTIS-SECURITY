@@ -9,6 +9,7 @@ const { SlashCommandBuilder, PermissionFlagsBits: P, MessageFlags, ChannelType, 
 const storage = require('../storage');
 const licensing = require('../licensing');
 const ui = require('../ui');
+const WL = require('../whitelist');
 const M = require('../messages');
 const { ts, truncate, errMsg, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
@@ -230,19 +231,21 @@ async function handleModCommand(interaction) {
         images: (m) => [...m.attachments.values()].some((a) => (a.contentType || '').startsWith('image/')) || m.embeds.some((e) => e.image || e.thumbnail),
         invites: (m) => /(discord\.gg|discord(app)?\.com\/invite)\//i.test(m.content), embeds: (m) => m.embeds.length > 0,
       }[filter] || (() => true);
+      if (only && WL.has(guild, only.id)) return reply(interaction, ui.error('Não é possível', WL.DENIED));
       const pick = [...fetched.values()]
+        .filter((m) => !WL.has(guild, m.author.id))
         .filter((m) => m.createdTimestamp > twoWeeks && !m.pinned)
         .filter((m) => (!only || m.author.id === only.id) && test(m) && (!contains || (m.content || '').toLowerCase().includes(contains)))
         .slice(0, n);
       const deleted = pick.length ? await interaction.channel.bulkDelete(pick, true) : new Map();
       const what = [only ? `de <@${only.id}>` : null, filter !== 'all' ? CLEAR_FILTERS.find((f) => f.value === filter).name.toLowerCase() : null, contains ? `com "${truncate(contains, 40)}"` : null].filter(Boolean).join(', ');
-      return reply(interaction, ui.success('Mensagens apagadas', `**${deleted.size}** mensagem(ns) apagada(s)${what ? ` (${what})` : ''}.\n-# Mensagens fixadas e com mais de 14 dias não são apagadas.`));
+      return reply(interaction, ui.success('Mensagens apagadas', `**${deleted.size}** mensagem(ns) apagada(s)${what ? ` (${what})` : ''}.\n-# Mensagens fixadas e com mais de 14 dias ou de quem está na whitelist não são apagadas.`));
     }
 
     if (name === 'softban') {
       const user = o.getUser('membro', true);
       const member = await guild.members.fetch(user.id).catch(() => null);
-      const why = C.hierarchyError(guild, actor, member);
+      const why = WL.has(guild, user.id) ? WL.DENIED : C.hierarchyError(guild, actor, member);
       if (why) return reply(interaction, ui.error('Não é possível', why));
       await interaction.deferReply(EPHEMERAL);
       const c = C.addCase(guild, { type: 'kick', userId: user.id, userTag: user.username, modId: interaction.user.id, reason: `Softban: ${reason}` });
@@ -287,6 +290,7 @@ async function handleModCommand(interaction) {
       if (role.managed || role.id === guild.id) return reply(interaction, ui.error('Cargo inválido', 'Esse cargo é de uma integração ou é o @everyone.'));
       if (actor.id !== guild.ownerId && role.position >= actor.roles.highest.position) return reply(interaction, ui.error('Não é possível', 'Esse cargo é igual ou acima do seu.'));
       if (role.position >= guild.members.me.roles.highest.position) return reply(interaction, ui.error('Não é possível', 'Esse cargo está acima do meu. Arraste o cargo do VANTIS para cima.'));
+      if (sub !== 'add' && member.id !== interaction.user.id && WL.has(guild, member.id)) return reply(interaction, ui.error('Não é possível', WL.DENIED));
       if (sub === 'add') await member.roles.add(role, `${BOT_NAME}: /role por ${interaction.user.username}`);
       else await member.roles.remove(role, `${BOT_NAME}: /role por ${interaction.user.username}`);
       return reply(interaction, ui.success(sub === 'add' ? 'Cargo dado' : 'Cargo removido', `<@&${role.id}> ${sub === 'add' ? 'dado a' : 'tirado de'} <@${member.id}>.`));
@@ -302,6 +306,7 @@ async function handleModCommand(interaction) {
       const user = o.getUser('membro', true);
       const member = await guild.members.fetch(user.id).catch(() => null);
       if (!member?.voice?.channelId) return reply(interaction, ui.error('Fora da voz', 'Essa pessoa não está em nenhum canal de voz.'));
+      if (member.id !== interaction.user.id && WL.has(guild, member.id)) return reply(interaction, ui.error('Não é possível', WL.DENIED));
       const target = name === 'move' ? o.getChannel('canal', true) : null;
       await member.voice.setChannel(target, `${BOT_NAME}: /${name} por ${interaction.user.username}`);
       return reply(interaction, ui.success(name === 'move' ? 'Membro movido' : 'Membro desconectado', name === 'move' ? `<@${member.id}> foi para <#${target.id}>.` : `<@${member.id}> saiu do canal de voz.`));

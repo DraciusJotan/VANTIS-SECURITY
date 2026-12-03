@@ -8,6 +8,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require('
 const storage = require('../storage');
 const licensing = require('../licensing');
 const ui = require('../ui');
+const WL = require('../whitelist');
 const M = require('../messages');
 const { ts, truncate, BOT_NAME } = require('../util');
 const { getMod } = require('./config');
@@ -31,7 +32,7 @@ async function sendLog(guild, mod, embed, kind) {
   if (ch?.isTextBased()) await ch.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => {});
 }
 
-const log = (context, title) => ui.base(`Logs  ·  ${context}`).setTitle(title);
+const log = (context, title) => ui.mod(`Logs  ·  ${context}`).setTitle(title);
 const fill = (tpl, member, guild) => String(tpl || '')
   .replace(/\{user\}/g, `<@${member.id}>`).replace(/\{username\}/g, member.user?.username || member.displayName || 'alguém')
   .replace(/\{server\}/g, guild.name).replace(/\{count\}/g, String(guild.memberCount));
@@ -81,7 +82,7 @@ async function onMemberAdd(member, info = null) {
   const ageDays = (Date.now() - member.user.createdTimestamp) / 864e5;
 
   // anti-alt: conta nova demais é expulsa
-  if (mod.minAccountAgeDays && ageDays < mod.minAccountAgeDays) {
+  if (mod.minAccountAgeDays && !WL.has(guild, member.id) && ageDays < mod.minAccountAgeDays) {
     const dm = ui.base('Entrada recusada').setTitle(`Sua conta é nova demais para ${truncate(guild.name, 150)}`)
       .setDescription(`Este servidor só aceita contas com pelo menos **${mod.minAccountAgeDays} dia(s)**. Tente de novo mais tarde.`);
     const out = M.build(guild, 'tooNew', M.varsOf(guild, member, { days: mod.minAccountAgeDays }), { embeds: [dm] });

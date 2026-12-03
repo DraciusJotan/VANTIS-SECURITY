@@ -14,6 +14,9 @@ const { BOT_NAME, truncate } = require('./util');
  */
 const RED = 0x8a0f1d; // vermelho escuro
 const BRAND = 'VANTIS SECURITY';
+// de qual produto veio o registro (canais de logs)
+const MOD = 'VANTIS MOD';
+const RAID = 'VANTIS ANTI-RAID';
 let botIcon = null;
 
 function setBotUser(user) {
@@ -21,18 +24,22 @@ function setBotUser(user) {
 }
 
 /** Embed base. `context` aparece no autor, ao lado do nome do bot. */
-function base(context) {
+function base(context, brand = BRAND) {
   return new EmbedBuilder()
     .setColor(RED)
-    .setAuthor({ name: typeof context === 'string' && context ? `${BRAND}  ·  ${context}` : BRAND, iconURL: botIcon || undefined })
-    .setFooter({ text: BRAND, iconURL: botIcon || undefined })
+    .setAuthor({ name: typeof context === 'string' && context ? `${brand}  ·  ${context}` : brand, iconURL: botIcon || undefined })
+    .setFooter({ text: brand, iconURL: botIcon || undefined })
     .setTimestamp();
 }
 
 /** Rodapé com uma referência (ex.: ID do incidente). */
-function footer(embed, text) {
-  return embed.setFooter({ text: truncate(`${BRAND}  ·  ${text}`, 2048), iconURL: botIcon || undefined });
+function footer(embed, text, brand = BRAND) {
+  return embed.setFooter({ text: truncate(`${brand}  ·  ${text}`, 2048), iconURL: botIcon || undefined });
 }
+
+/** Registros: dizem de qual produto vieram. */
+const mod = (context) => base(context, MOD);
+const raid = (context) => base(context, RAID);
 
 const FAIL_RE = /^(falha|não consegui|nenhuma|para recriar|o bot já|responsável não)/i;
 
@@ -76,4 +83,4 @@ function error(title, description, hint) {
   return e;
 }
 
-module.exports = { RED, BRAND, setBotUser, base, footer, actionLines, bullets, steps, onOff, field, spacer, row, success, info, warn, error };
+module.exports = { RED, BRAND, MOD, RAID, mod, raid, setBotUser, base, footer, actionLines, bullets, steps, onOff, field, spacer, row, success, info, warn, error };

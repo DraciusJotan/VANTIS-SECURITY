@@ -4,6 +4,7 @@
 const storage = require('../storage');
 const licensing = require('../licensing');
 const M = require('../messages');
+const WL = require('../whitelist');
 const { getMod } = require('./config');
 
 const MAX = 50;
@@ -72,7 +73,8 @@ async function onMessage(message) {
   if (!guild || message.author?.bot || message.webhookId || !message.member || !message.content) return false;
   const l = storage.getGuildState(guild.id).modReplies;
   if (!l?.length || !licensing.isActive(guild, 'mod') || !getMod(storage.getGuildState(guild.id)).enabled) return false;
-  const r = l.find((x) => x.on && (!x.channelIds.length || x.channelIds.includes(message.channelId)) && (!x.roleIds.length || x.roleIds.some((id) => message.member.roles.cache.has(id))) && x.triggers.some((t) => matches(message.content, t, x.match)));
+  const free = WL.has(guild, message.author.id);
+  const r = l.find((x) => x.on && !(free && x.remove) && (!x.channelIds.length || x.channelIds.includes(message.channelId)) && (!x.roleIds.length || x.roleIds.some((id) => message.member.roles.cache.has(id))) && x.triggers.some((t) => matches(message.content, t, x.match)));
   if (!r) return false;
   const key = `${guild.id}:${r.id}:${message.channelId}`;
   const now = Date.now();

@@ -200,7 +200,7 @@ async function submit(ctx, i, it) {
   const answers = it.questions.map((q, n) => { let v = draft[n] || ''; if (['short', 'long'].includes(q.kind)) try { v = i.fields.getTextInputValue(`q${n}`); } catch { v = ''; } return [q.label, v]; });
   const d = subs(ctx); const s = { id: ++d.seq, form: it.id, user: i.user.id, at: Date.now(), answers, status: 'open' };
   d.list = [s, ...d.list].slice(0, 1000); ctx.save();
-  const e = ui.base('Formulário').setTitle(`${it.name}  ·  #${s.id}`).setDescription(it.anon ? 'Resposta anônima' : `De <@${i.user.id}>`).addFields(answers.map(([a, b]) => ui.field(a, truncate(b, 1000) || '—')));
+  const e = ui.mod('Formulário').setTitle(`${it.name}  ·  #${s.id}`).setDescription(it.anon ? 'Resposta anônima' : `De <@${i.user.id}>`).addFields(answers.map(([a, b]) => ui.field(a, truncate(b, 1000) || '—')));
   const row = it.review ? [new ActionRowBuilder().addComponents(btn(`vm|forms|ok|${s.id}`, 'Aprovar', 'success'), btn(`vm|forms|no|${s.id}`, 'Recusar', 'danger'))] : [];
   const ment = it.mention.filter((r) => ctx.guild.roles.cache.has(r));
   const msg = await K.send(ctx.guild, it.to, { content: ment.map((r) => `<@&${r}>`).join(' ') || undefined, embeds: [e], components: row, allowedMentions: { roles: ment } });

@@ -8,6 +8,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const storage = require('../storage');
 const ui = require('../ui');
+const WL = require('../whitelist');
 const { ts, truncate, errMsg, BOT_NAME } = require('../util');
 const { getMod, stepsOf } = require('./config');
 const M = require('../messages');
@@ -63,7 +64,7 @@ function addCase(guild, { type, userId, userTag = null, modId, reason, durationM
 
 function caseEmbed(c) {
   const t = TYPES[c.type] || { label: c.type };
-  const e = ui.base(c.auto ? 'Moderação automática' : 'Moderação')
+  const e = ui.mod(c.auto ? 'Moderação automática' : 'Moderação')
     .setTitle(`Caso #${c.id}  ·  ${t.label}`)
     .addFields(
       ...ui.row(
@@ -74,7 +75,7 @@ function caseEmbed(c) {
       ui.field('Motivo', c.reason),
     )
     .setTimestamp(c.at);
-  return ui.footer(e, `Caso #${c.id}`);
+  return ui.footer(e, `Caso #${c.id}`, ui.MOD);
 }
 
 /** Botão que desfaz uma ação do automod e ensina o automod inteligente. */
@@ -122,6 +123,7 @@ function activeWarns(state, userId) {
 /** Pode `actor` agir sobre `target`? Devolve o motivo se não puder. */
 function hierarchyError(guild, actorMember, targetMember) {
   if (!targetMember) return null;
+  if (WL.has(guild, targetMember.id)) return WL.DENIED;
   if (targetMember.id === guild.ownerId) return 'Não dá para punir o Owner do Servidor.';
   if (targetMember.id === guild.client?.user?.id) return 'Não dá para me punir.';
   if (actorMember && actorMember.id !== guild.ownerId && targetMember.roles.highest.position >= actorMember.roles.highest.position) {
@@ -140,6 +142,7 @@ async function punish(guild, { kind, user, member, modId, reason, durationMs = n
   const state = storage.getGuildState(guild.id);
   const tag = user?.username || member?.user?.username || null;
   const userId = user?.id || member?.id;
+  if (kind !== 'unban' && kind !== 'untimeout' && WL.has(guild, userId)) throw new Error(WL.DENIED);
   const audit = truncate(`${BOT_NAME}: ${reason || 'sem motivo'}${auto ? ' (automático)' : ''}`, 500);
   const c = addCase(guild, { type: kind, userId, userTag: tag, modId, reason, durationMs, auto, hitId });
   let dm = false;
@@ -202,7 +205,7 @@ const ticking = new Set();
 /** Avisa a equipe (canal de casos; sem ele, o dono por DM) que o bot não consegue desbanir. */
 async function warnStuckBan(guild, b) {
   const mod = getMod(storage.getGuildState(guild.id));
-  const embed = ui.base('Moderação').setTitle('Não consegui desbanir')
+  const embed = ui.mod('Moderação').setTitle('Não consegui desbanir')
     .setDescription(`O banimento temporário de <@${b.userId}> (caso #${b.caseId}) acabou, mas não tenho permissão de **Banir membros**. Devolva a permissão ou desbana à mão. Vou tentar de novo a cada hora.`);
   const ch = mod.modLogChannelId && (await guild.channels.fetch(mod.modLogChannelId).catch(() => null));
   if (ch?.isTextBased()) {

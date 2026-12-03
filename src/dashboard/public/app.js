@@ -9,8 +9,8 @@
   const root = document.getElementById('app');
   const S = { me: null, data: null, guildId: null, tab: 'overview', dirty: {}, filter: 'all', poll: null, product: localStorage.getItem('vs_product') === 'mod' ? 'mod' : 'security', modDirty: {}, caseFilter: 'all', accountProduct: 'security' };
   // VANTIS Mod: área separada, com assinatura própria
-  const MOD_TABS = [['overview', 'Visão geral'], ['functions', 'Funções'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['rules', 'Regras'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Configuração'], ['history', 'Histórico']];
-  const MOD_TAB_ICON = { overview: 'pulse', functions: 'gear', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', messages: 'msg', replies: 'bot', invites: 'link', config: 'sliders', rules: 'shield', history: 'restore' };
+  const MOD_TABS = [['overview', 'Visão geral'], ['functions', 'Funções'], ['modules', 'Módulos'], ['cases', 'Casos'], ['appeals', 'Recursos'], ['staff', 'Equipe'], ['whitelist', 'Whitelist'], ['rules', 'Regras'], ['messages', 'Mensagens'], ['replies', 'Respostas'], ['invites', 'Convites'], ['config', 'Configuração'], ['history', 'Histórico']];
+  const MOD_TAB_ICON = { overview: 'pulse', functions: 'gear', modules: 'modules', cases: 'archive', appeals: 'undo', staff: 'users', whitelist: 'key', messages: 'msg', replies: 'bot', invites: 'link', config: 'sliders', rules: 'shield', history: 'restore' };
   const MOD_GROUPS = [['moderacao', 'Moderação'], ['automod', 'Automod'], ['ia', 'Anti-NSFW e gore'], ['logs', 'Logs'], ['convites', 'Convites'], ['entrada', 'Entrada de membros']];
   const canSeeMod = () => Boolean(S.me?.isOwner || S.me?.modLaunched);
   const isMod = () => S.product === 'mod' && canSeeMod();
@@ -19,14 +19,15 @@
     ['overview', 'Visão geral'],
     ['guia', 'Guia inicial'],
     ['modules', 'Módulos'],
+    ['whitelist', 'Whitelist'],
     ['messages', 'Mensagens'],
     ['config', 'Configuração'],
     ['backups', 'Backups'],
     ['incidents', 'Incidentes'],
   ];
-  const TAB_ICON = { overview: 'pulse', guia: 'shield', modules: 'modules', messages: 'msg', config: 'sliders', backups: 'archive', incidents: 'alert' };
+  const TAB_ICON = { overview: 'pulse', guia: 'shield', modules: 'modules', whitelist: 'key', messages: 'msg', config: 'sliders', backups: 'archive', incidents: 'alert' };
   // Subpáginas da Configuração (no Hub, abaixo de "Configuração").
-  const CONFIG_GROUPS = [['geral', 'Geral'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Backup'], ['trusted', 'Confiáveis'], ['access', 'Acesso']];
+  const CONFIG_GROUPS = [['geral', 'Geral'], ['entradas', 'Entradas'], ['protecao', 'Estrutura'], ['spam', 'Spam'], ['links', 'Links'], ['backup', 'Backup'], ['access', 'Acesso']];
   const GROUP_INTRO = {
     geral: 'Liga e desliga a proteção, define onde chegam os alertas e como o modo de emergência se comporta.',
     entradas: 'Detecta raids pela quantidade de pessoas entrando ao mesmo tempo e pela idade das contas.',
@@ -767,6 +768,7 @@
 
   // ---------------------------------------------------------------- servidor
   async function openGuild(id, tab) {
+    if (tab === 'trusted') tab = 'whitelist'; // endereço antigo
     const group = CONFIG_GROUPS.some(([g]) => g === tab);
     S.tab = TABS.some(([t]) => t === tab) ? tab : (group ? 'config' : 'overview');
     S.section = group ? tab : null;
@@ -795,7 +797,7 @@
     clearTimeout(S.poll);
     S.ownerView = false; S.accountView = false;
     if (S.data.restoring) S.poll = setTimeout(() => refresh().catch(() => {}), 3000);
-    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { overview: viewOverview, guia: viewGuide, modules: viewModules, messages: viewMessages, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
+    const view = S.data.limited ? viewLimited : S.data.locked ? viewLocked : { overview: viewOverview, guia: viewGuide, modules: viewModules, whitelist: viewWhitelist, messages: viewMessages, config: viewConfig, backups: viewBackups, incidents: viewIncidents }[S.tab];
     mount(shell(topbar(), el('main', { class: S.tab === 'overview' && !S.data.locked ? 'page home' : 'page', id: 'main' }, view()), footer(), saveBar()));
     if (S.tab === 'config') applyDeps(securitySpecs(), valueOf);
     flashPending();
@@ -1856,7 +1858,7 @@
   function renderModGuild() {
     clearTimeout(S.poll);
     const d = S.data;
-    const view = d.locked ? viewModLocked : { functions: S.modFeat ? viewFeature : viewFunctions, overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, messages: viewMessages, replies: viewReplies, invites: viewInvites, rules: viewRules, history: viewHistory, config: viewModConfig }[S.modTab];
+    const view = d.locked ? viewModLocked : { functions: S.modFeat ? viewFeature : viewFunctions, overview: viewModOverview, modules: viewModModules, cases: viewModCases, appeals: viewModAppeals, staff: viewModStaff, whitelist: viewWhitelist, messages: viewMessages, replies: viewReplies, invites: viewInvites, rules: viewRules, history: viewHistory, config: viewModConfig }[S.modTab];
     mount(shell(topbar(), el('main', { class: 'page', id: 'main' }, view()), footer(), modSaveBar()));
     if (!d.locked && S.modTab === 'config') applyDeps(modSpecs(), modValue);
     flashPending();
@@ -1879,7 +1881,7 @@
     const close = () => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', onDoc); };
     const onDoc = (e) => { if (!wrap.contains(e.target)) close(); };
     btn.addEventListener('click', (e) => { e.stopPropagation(); if (list.hidden) { list.hidden = false; btn.setAttribute('aria-expanded', 'true'); document.addEventListener('click', onDoc); } else close(); });
-    const tabs = d.locked ? [['overview', 'Situação']] : MOD_TABS;
+    const tabs = d.locked ? [['overview', 'Situação']] : MOD_TABS.filter(([t]) => t !== 'whitelist' || !(S.me.guilds || []).some((g) => g.id === S.guildId && g.modOnly));
     return el('nav', { class: 'hub-group guild', 'aria-label': 'Moderação do servidor' }, wrap,
       tabs.map(([id, label]) => {
         const active = S.modTab === id && !(id === 'config' && S.modSection) && !(id === 'functions' && S.modFeat);
@@ -2267,10 +2269,10 @@
     { area: 'Contra nuke', items: [
       { name: 'Limites por pessoa', desc: 'Pune quem apaga ou cria canais, cargos e permissões em massa.', icon: 'sliders', go: 'protecao' },
       { key: 'quarantineBots', name: 'Quarentena de bots', desc: 'Tira as permissões perigosas de bots que entram com Administrador.', icon: 'bot', go: 'protecao' },
-      { key: 'blockBotAdds', name: 'Bots não autorizados', desc: 'Expulsa na hora bots adicionados por quem não é confiável.', icon: 'bot', go: 'protecao' },
-      { key: 'revertDangerousPerms', name: 'Permissões perigosas', desc: 'Desfaz Administrador e permissões críticas dadas por não confiáveis.', icon: 'key', go: 'protecao' },
+      { key: 'blockBotAdds', name: 'Bots não autorizados', desc: 'Expulsa na hora bots adicionados por quem está fora da whitelist.', icon: 'bot', go: 'protecao' },
+      { key: 'revertDangerousPerms', name: 'Permissões perigosas', desc: 'Desfaz Administrador e permissões críticas dadas por quem está fora da whitelist.', icon: 'key', go: 'protecao' },
       { key: 'undoCreations', name: 'Limpeza do ataque', desc: 'Apaga os canais e cargos criados por quem passou do limite.', icon: 'undo', go: 'protecao' },
-      { key: 'protectServerSettings', name: 'Configurações do servidor', desc: 'Desfaz mudanças de nome, ícone, banner e verificação feitas por não confiáveis.', icon: 'gear', go: 'protecao' },
+      { key: 'protectServerSettings', name: 'Configurações do servidor', desc: 'Desfaz mudanças de nome, ícone, banner e verificação feitas por quem está fora da whitelist.', icon: 'gear', go: 'protecao' },
     ] },
     { area: 'Mensagens', items: [
       { name: 'Anti-spam', desc: 'Flood, mensagens repetidas e menções em massa.', icon: 'msg', go: 'spam' },
@@ -3271,9 +3273,6 @@
   function viewConfig() {
     const d = S.data;
     const only = S.section;
-    if (only === 'trusted') {
-      return [pageHead('Confiáveis', 'Quem pode mexer na estrutura do servidor sem disparar o anti-raid.'), trustedCard()];
-    }
     if (only === 'access') return [pageHead('Acesso', 'Quem pode ligar e desligar a proteção deste servidor.'), accessCard()];
     const groups = Object.entries(d.spec).filter(([id]) => !only || id === only);
     const cards = groups.map(([id, group]) =>
@@ -3325,28 +3324,60 @@
   }
 
   function trustedCard() {
-    const d = S.data;
-    const input = el('input', { id: 'trust-id', inputmode: 'numeric', placeholder: 'ID do usuário ou bot', 'aria-label': 'ID do usuário ou bot' });
     return el('section', { class: 'set-card', id: 'grp-trusted' },
-      el('div', { class: 'set-desc' }, el('h2', {}, 'Confiáveis'),
-        el('p', {}, 'Ignorados pelo anti-raid: podem mexer em canais, cargos e permissões sem disparar alarmes. Use só para admins e bots de confiança. O Owner do Servidor é sempre confiável.')),
-      el('div', { class: 'set-body wide' },
-        !d.access.isOwner ? el('p', { class: 'hint' }, 'Só o Owner do Servidor pode mudar esta lista.') : el('form', { class: 'trusted-form', onsubmit: async (e) => {
-          e.preventDefault();
-          try { await api('POST', `/api/guilds/${S.guildId}/trusted`, { userId: input.value.trim() }); toast('Adicionado aos confiáveis.'); await refresh(); }
-          catch (err) { toast(err.message, 'error'); }
-        } }, input, el('button', { class: 'btn', type: 'submit' }, 'Adicionar')),
-        el('div', { class: 'hint' }, 'Para copiar um ID: Discord → Configurações → Avançado → Modo desenvolvedor. Depois clique com o botão direito na pessoa → Copiar ID do usuário.'),
-        d.trusted.length
-          ? el('ul', { class: 'trust-list' }, d.trusted.map((u) =>
-              el('li', {},
-                u.avatarUrl ? el('img', { class: 'avatar', src: u.avatarUrl, alt: '' }) : el('span', { class: 'avatar' }, '?'),
-                el('div', { class: 'grow' }, el('b', {}, u.globalName || u.username || 'Usuário desconhecido', u.bot ? ' · bot' : ''), el('small', {}, u.username ? `@${u.username} · ${u.id}` : u.id)),
-                !d.access.isOwner ? null : el('button', { class: 'btn danger small', type: 'button', onclick: async () => {
-                  try { await api('DELETE', `/api/guilds/${S.guildId}/trusted/${u.id}`); toast('Removido dos confiáveis.'); await refresh(); }
-                  catch (e) { toast(e.message, 'error'); }
-                } }, 'Remover'))))
-          : el('p', { class: 'hint mt-16' }, 'Ninguém na lista ainda.')));
+      el('div', { class: 'set-desc' }, el('h2', {}, 'Whitelist'), el('p', {}, 'Contas com que o VANTIS não faz nada.')),
+      el('div', { class: 'set-body wide' }, el('a', { class: 'btn', href: `#/g/${S.guildId}/whitelist` }, 'Abrir a whitelist')));
+  }
+
+  /** Whitelist: uma lista só, igual no Security e no Mod. */
+  function viewWhitelist() {
+    const gid = S.guildId; const W = { type: 'people', q: '', rows: [], seq: 0 };
+    const tabs = el('div', { class: 'chips wl-tabs', role: 'tablist', 'aria-label': 'Quem mostrar' });
+    const note = el('p', { class: 'hint wl-note' }); const box = el('div', {}); const more = el('div', { class: 'wl-more' });
+    const q = el('input', { class: 'cmd-search', type: 'text', placeholder: 'Buscar por nome ou colar um ID', 'aria-label': 'Buscar na lista', autocomplete: 'off' });
+    const TYPES = [['people', 'Membros'], ['bots', 'Bots'], ['listed', 'Na whitelist']];
+    const paintTabs = () => tabs.replaceChildren(...TYPES.map(([id, label]) => el('button', { class: `chip${W.type === id ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(W.type === id), onclick: () => { if (W.type !== id) { W.type = id; paintTabs(); load(); } } }, label, W.counts && !(W.partial && id !== 'listed') ? ` ${W.counts[id]}` : '')));
+    const change = async (u, input) => {
+      input.disabled = true;
+      try {
+        if (input.checked) await api('POST', `/api/guilds/${gid}/trusted`, { userId: u.id }); else await api('DELETE', `/api/guilds/${gid}/trusted/${u.id}`);
+        u.listed = input.checked; W.counts.listed += u.listed ? 1 : -1;
+        toast(u.listed ? `${u.name} entrou na whitelist.` : `${u.name} saiu da whitelist.`);
+        if (S.data?.config?.trustedUserIds) S.data.config.trustedUserIds = u.listed ? [...S.data.config.trustedUserIds, u.id] : S.data.config.trustedUserIds.filter((x) => x !== u.id);
+        paint();
+      } catch (e) { input.checked = !input.checked; input.disabled = false; toast(e.message, 'error'); }
+    };
+    const row = (u) => {
+      const input = el('input', { type: 'checkbox', checked: u.listed, disabled: !W.canEdit, 'aria-label': `${u.name} na whitelist` });
+      input.addEventListener('change', () => change(u, input));
+      return el('li', { class: u.listed ? 'wl-on' : '' },
+        u.avatarUrl ? el('img', { class: 'avatar', src: u.avatarUrl, alt: '', loading: 'lazy' }) : el('span', { class: 'avatar' }, '?'),
+        el('div', { class: 'grow' }, el('b', {}, u.name, u.bot ? el('span', { class: 'wl-tag' }, 'Bot') : null, u.inServer ? null : el('span', { class: 'wl-tag' }, 'Fora do servidor')), el('small', {}, u.username ? `@${u.username} · ${u.id}` : u.id)),
+        u.owner ? el('span', { class: 'hint' }, 'Owner: sempre livre') : el('label', { class: 'toggle' }, input, el('span', {})));
+    };
+    const paint = () => {
+      paintTabs();
+      note.textContent = [W.canEdit ? '' : 'Só o Owner do Servidor pode mudar esta lista.', W.partial ? 'Servidor grande: a lista mostra uma parte. Use a busca para achar o resto.' : ''].filter(Boolean).join(' ');
+      note.hidden = !note.textContent;
+      box.replaceChildren(W.rows.length ? el('ul', { class: 'trust-list' }, W.rows.map(row)) : el('p', { class: 'hint' }, W.q ? 'Ninguém encontrado.' : W.type === 'listed' ? 'Ninguém na whitelist ainda.' : 'Nada para mostrar.'));
+      more.replaceChildren(...(W.next ? [el('button', { class: 'btn ghost', type: 'button', onclick: (e) => { e.currentTarget.disabled = true; load(W.next); } }, `Mostrar mais (${W.total - W.rows.length})`)] : []));
+    };
+    async function load(offset = 0) {
+      const seq = ++W.seq;
+      if (!offset) { box.replaceChildren(el('p', { class: 'hint' }, 'Carregando…')); more.replaceChildren(); }
+      try {
+        const x = await api('GET', `/api/guilds/${gid}/whitelist?type=${W.type}&offset=${offset}&q=${encodeURIComponent(W.q)}`);
+        if (seq !== W.seq) return; // a pessoa já trocou de aba ou de busca
+        W.rows = offset ? [...W.rows, ...x.rows] : x.rows;
+        Object.assign(W, { next: x.next, total: x.total, counts: x.counts, partial: x.partial, canEdit: x.canEdit });
+        paint();
+      } catch (e) { if (seq === W.seq) box.replaceChildren(el('p', { class: 'hint' }, e.message)); }
+    }
+    let timer; q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { W.q = q.value.trim(); load(); }, 300); });
+    paintTabs(); load();
+    return [pageHead('Whitelist', 'O VANTIS não faz nada com quem está aqui: não pune, não expulsa, não apaga mensagens e não tira cargos. Vale para o Anti-raid e para o Mod.'),
+      el('div', { class: 'form-msg info wl-warn' }, 'Use só com quem você confia muito. Se uma dessas contas for invadida, o VANTIS não vai impedir o ataque.'),
+      el('div', { class: 'cmd-toolbar' }, q), tabs, note, box, more];
   }
 
   function saveBar() {

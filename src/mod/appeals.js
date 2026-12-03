@@ -88,7 +88,7 @@ async function submit(guild, { userId, username, caseId, text }) {
   const mod = getMod(state);
   const ch = mod.modLogChannelId && (await guild.channels.fetch(mod.modLogChannelId).catch(() => null));
   if (ch?.isTextBased()) {
-    const e = ui.base('Recurso').setTitle(`Pedido de revisão  ·  Caso #${c.id}`)
+    const e = ui.mod('Recurso').setTitle(`Pedido de revisão  ·  Caso #${c.id}`)
       .setDescription(`<@${userId}> pediu revisão de: **${C.TYPES[c.type]?.label || c.type}**. Responda no Hub, em **Recursos**.`)
       .addFields(ui.field('Motivo da punição', truncate(c.reason, 300)), ui.field('O que a pessoa disse', truncate(t, 1000)));
     await ch.send({ embeds: [e], allowedMentions: { parse: [] } }).catch(() => {});

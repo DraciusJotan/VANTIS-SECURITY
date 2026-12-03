@@ -28,14 +28,14 @@ const INCIDENT_INFO = {
     next: [
       'Recrie o que foi apagado com `/backup restore id:{backup}`',
       'Revise quem tem a permissão **Gerenciar canais**',
-      'Se foi alguém de confiança, adicione em **Hub → Configuração → Confiáveis**',
+      'Se foi alguém de confiança, adicione em **Hub → Whitelist**',
     ],
   },
   channel_create: {
     emoji: '',
     label: 'Criação excessiva de canais',
     meaning: 'Uma pessoa criou muitos canais em pouco tempo. Atacantes fazem isso para poluir o servidor e espalhar spam.',
-    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em **Hub → Configuração → Confiáveis**'],
+    next: ['Confira se sobrou algum canal indesejado', 'Se foi um bot de confiança (tickets, etc.), adicione-o em **Hub → Whitelist**'],
   },
   role_create: {
     emoji: '',
@@ -58,8 +58,8 @@ const INCIDENT_INFO = {
   dangerous_perm: {
     emoji: '',
     label: 'Permissão crítica concedida',
-    meaning: 'Alguém que não está na lista de confiáveis deu uma permissão poderosa (como Administrador) a um cargo ou membro. Com ela, quem recebe pode destruir o servidor.',
-    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em **Hub → Configuração → Confiáveis** e refaça a alteração'],
+    meaning: 'Alguém que não está na whitelist deu uma permissão poderosa (como Administrador) a um cargo ou membro. Com ela, quem recebe pode destruir o servidor.',
+    next: ['Confirme com quem fez a alteração se ela era intencional', 'Se era legítima, adicione essa pessoa em **Hub → Whitelist** e refaça a alteração'],
   },
   ban_kick: {
     emoji: '',
@@ -104,8 +104,8 @@ const INCIDENT_INFO = {
   guild_update: {
     emoji: '',
     label: 'Servidor alterado sem autorização',
-    meaning: 'Alguém fora da lista de confiáveis mudou o nome, o ícone ou configurações do servidor. Raids fazem isso para "assinar" o ataque. O bot voltou tudo como estava.',
-    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em **Hub → Configuração → Confiáveis** e refaça'],
+    meaning: 'Alguém fora da whitelist mudou o nome, o ícone ou configurações do servidor. Raids fazem isso para "assinar" o ataque. O bot voltou tudo como estava.',
+    next: ['Confira se o nome e o ícone voltaram certo', 'Se a mudança era legítima, adicione a pessoa em **Hub → Whitelist** e refaça'],
   },
   rename: {
     emoji: '',
@@ -134,8 +134,8 @@ const INCIDENT_INFO = {
   bot_add: {
     emoji: '',
     label: 'Bot adicionado sem autorização',
-    meaning: 'Alguém que não está na lista de confiáveis adicionou um bot ao servidor. Bots de "nuke" entram assim, com permissão de administrador, para apagar tudo em segundos.',
-    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em **Hub → Configuração → Confiáveis** (ou o próprio bot) e convide-o de novo'],
+    meaning: 'Alguém que não está na whitelist adicionou um bot ao servidor. Bots de "nuke" entram assim, com permissão de administrador, para apagar tudo em segundos.',
+    next: ['Confirme com quem adicionou se o bot era esperado', 'Se for um bot legítimo, adicione o dono em **Hub → Whitelist** (ou o próprio bot) e convide-o de novo'],
   },
   webhook_create: {
     emoji: '',
@@ -239,7 +239,7 @@ function incidentEmbed(incident, guildId) {
   const latest = guildId ? listBackups(guildId).find((b) => !b.safety && !String(b.id).startsWith('imp-') && b.createdAt < incident.at)?.id || null : null;
 
   const embed = ui
-    .base(`Alerta de segurança  ·  ${sev.label}`)
+    .raid(`Alerta de segurança  ·  ${sev.label}`)
     .setTitle(meta.label)
     .setDescription(truncate(`${incident.summary}${meta.meaning ? `\n-# ${meta.meaning}` : ''}`, 4096))
     .addFields(...ui.row(
@@ -248,7 +248,7 @@ function incidentEmbed(incident, guildId) {
       incident.executorId ? ui.field('Responsável', `<@${incident.executorId}>\n-# \`${incident.executorId}\``) : null,
     ))
     .setTimestamp(incident.at);
-  ui.footer(embed, `Incidente ${incident.id}  ·  /security logs incidente:${incident.id}`);
+  ui.footer(embed, `Incidente ${incident.id}  ·  /security logs incidente:${incident.id}`, ui.RAID);
 
   if (incident.details.length) embed.addFields(ui.field('O que foi detectado', ui.bullets(incident.details)));
   if (incident.actions.length) embed.addFields(ui.field('O que o bot fez', ui.actionLines(incident.actions)));

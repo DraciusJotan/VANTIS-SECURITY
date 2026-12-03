@@ -5,6 +5,7 @@ const { PermissionFlagsBits: P } = require('discord.js');
 const K = require('./core');
 const M = require('../../messages');
 const ui = require('../../ui');
+const WL = require('../../whitelist');
 const { slash, bad, ok } = require('./entry');
 const { truncate, BOT_NAME } = require('../../util');
 
@@ -49,7 +50,7 @@ K.add({
       if (it.dm) sent = await m.author.send(out).catch(() => null);
       else if (it.to) sent = await K.send(ctx.guild, it.to, out);
       else sent = it.reply && !it.del ? await m.reply(out).catch(() => null) : await m.channel.send(out).catch(() => null);
-      if (it.del) await m.delete().catch(() => {});
+      if (it.del && !WL.has(ctx.guild, m.author.id)) await m.delete().catch(() => {});
       if (sent && it.delAfter) setTimeout(() => sent.delete().catch(() => {}), it.delAfter * 1000).unref?.();
       return false;
     },

@@ -121,7 +121,7 @@ async function finish(ctx, ch, t, byUser, kind, reason) {
   const log = p.log || ctx.cfg.log;
   if (log) {
     const text = await transcript(ch).catch(() => '');
-    const e = ui.base('Atendimento').setTitle(`#${t.n}  ·  ${done ? 'Resolvido' : 'Fechado'}`).addFields(...ui.row(ui.field('Pessoa', `<@${t.user}>`), ui.field('Painel', p.name), ui.field('Por', `<@${byUser.id}>`), ui.field('Aberto', ts(t.at, 'R')), ui.field('Atendido por', t.staff ? `<@${t.staff}>` : '—'), ui.field('Motivo', truncate(reason, 300) || '—')));
+    const e = ui.mod('Atendimento').setTitle(`#${t.n}  ·  ${done ? 'Resolvido' : 'Fechado'}`).addFields(...ui.row(ui.field('Pessoa', `<@${t.user}>`), ui.field('Painel', p.name), ui.field('Por', `<@${byUser.id}>`), ui.field('Aberto', ts(t.at, 'R')), ui.field('Atendido por', t.staff ? `<@${t.staff}>` : '—'), ui.field('Motivo', truncate(reason, 300) || '—')));
     await K.send(ctx.guild, log, { embeds: [e], files: text ? [new AttachmentBuilder(Buffer.from(text, 'utf8'), { name: `atendimento-${t.n}.txt` })] : [] });
   }
   const body = done ? p.resolvedMsg : p.closedMsg;

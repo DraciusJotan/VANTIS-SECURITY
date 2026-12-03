@@ -8,6 +8,7 @@ const licensing = require('./licensing');
 const autorestore = require('./autorestore');
 const { BOT_NAME, COLORS, runPool, errMsg, truncate, isReactionMessage } = require('./util');
 const ui = require('./ui');
+const WL = require('./whitelist');
 const M = require('./messages');
 const { realEdit } = require('./edits');
 const { canEditPerms } = require('./roleperms');
@@ -98,6 +99,7 @@ function isHostile(guild, userId) {
   const key = `${guild.id}:${userId}`;
   const h = hostiles.get(key);
   if (!h) return false;
+  if (WL.has(guild, userId)) { hostiles.delete(key); return false; }
   if (h.until < Date.now()) {
     hostiles.delete(key);
     return false;
@@ -436,6 +438,7 @@ async function undoCreation(guild, kind, targetId) {
 
 /** Aplica a medida configurada ao responsável. Devolve uma descrição do que foi feito. */
 async function punishExecutor(guild, userId, action, reason) {
+  if (WL.has(guild, userId)) return 'Nenhuma ação: a conta está na whitelist';
   if (action === 'none') return 'Nenhuma ação contra o responsável (configurado para só alertar)';
   if (action === 'ban') {
     return guild.members
@@ -522,12 +525,13 @@ async function checkMemberRoleGrant(guild, executorId, entry, added) {
   if (!critical.length) return;
 
   const actions = [];
-  if (config.revertDangerousPerms) {
+  if (WL.has(guild, entry.targetId)) actions.push('Cargo mantido: quem recebeu está na whitelist');
+  else if (config.revertDangerousPerms) {
     const member = await guild.members.fetch(entry.targetId).catch(() => null);
     const removable = critical.filter((r) => r.editable);
     if (member && removable.length) {
       await member.roles
-        .remove(removable, `${BOT_NAME}: cargo com permissão crítica concedido por usuário não confiável`)
+        .remove(removable, `${BOT_NAME}: cargo com permissão crítica concedido por alguém fora da whitelist`)
         .then(() => actions.push(`Cargo(s) removido(s) de <@${entry.targetId}>: ${removable.map((r) => r.name).join(', ')}`))
         .catch((e) => actions.push(`Falha ao remover cargo: ${errMsg(e)}`));
     } else {
@@ -593,7 +597,7 @@ async function handleBotAdd(guild, executorId, entry) {
   else if (!member.kickable) actions.push('Não consegui expulsar o bot (o cargo dele está acima do meu)');
   else {
     await member
-      .kick(`${BOT_NAME}: bot adicionado por usuário não confiável`)
+      .kick(`${BOT_NAME}: bot adicionado por alguém fora da whitelist`)
       .then(() => actions.push('Bot expulso'))
       .catch((e) => actions.push(`Falha ao expulsar o bot: ${errMsg(e)}`));
   }
@@ -602,7 +606,7 @@ async function handleBotAdd(guild, executorId, entry) {
     {
       type: 'bot_add',
       severity: 'high',
-      summary: `<@${executorId}> adicionou o bot **${name}** (\`${botId}\`) sem estar na lista de confiáveis.`,
+      summary: `<@${executorId}> adicionou o bot **${name}** (\`${botId}\`) sem estar na whitelist.`,
       executorId,
       actions,
     },
@@ -730,7 +734,7 @@ async function handleGuildUpdate(guild, executorId, entry) {
     {
       type: 'guild_update',
       severity: 'high',
-      summary: `<@${executorId}> alterou **${labels.join(', ')}** do servidor sem estar na lista de confiáveis.`,
+      summary: `<@${executorId}> alterou **${labels.join(', ')}** do servidor sem estar na whitelist.`,
       details: nameChange ? [`Nome: "${nameChange.old}" → "${nameChange.new}"`] : [],
       executorId,
       actions,
@@ -787,7 +791,7 @@ async function counterHostile(guild, executorId, entry) {
         break;
       case A.MemberRoleUpdate: {
         const added = (entry.changes?.find((c) => c.key === '$add')?.new || []).map((r) => guild.roles.cache.get(r.id)).filter((r) => r?.editable);
-        const member = added.length && (await guild.members.fetch(entry.targetId).catch(() => null));
+        const member = added.length && !WL.has(guild, entry.targetId) && (await guild.members.fetch(entry.targetId).catch(() => null));
         if (member) {
           await member.roles.remove(added, `${BOT_NAME}: ação de atacante desfeita`);
           done.push(`Cargo(s) dado(s) por ele removido(s) de <@${entry.targetId}>`);
@@ -796,7 +800,7 @@ async function counterHostile(guild, executorId, entry) {
       }
       case A.BotAdd: {
         const bot = await guild.members.fetch(entry.targetId).catch(() => null);
-        if (bot?.kickable) {
+        if (bot?.kickable && !WL.has(guild, bot.id)) {
           await bot.kick(`${BOT_NAME}: bot adicionado por atacante`);
           done.push('Bot adicionado por ele foi expulso');
         }
@@ -866,7 +870,7 @@ async function onSelfUpdate(oldMember, newMember) {
   if (!lost || onCooldown(`selfperm:${guild.id}`, 10 * 60_000)) return;
   const owner = await guild.fetchOwner().catch(() => null);
   const embed = ui
-    .base('Alerta de segurança')
+    .raid('Alerta de segurança')
     .setTitle('O VANTIS perdeu a permissão de Administrador')
     .setDescription(`Em **${guild.name}**, o VANTIS não consegue mais bloquear o servidor nem desfazer ataques.`)
     .addFields(ui.field('Se não foi você', ui.steps([
@@ -918,6 +922,7 @@ async function botRoleOf(member) {
 /** Cada cargo do bot com permissão perigosa: tira as permissões do cargo dele e retira os cargos comuns. */
 async function applyQuarantine(member, by, { always = false } = {}) {
   const guild = member.guild;
+  if (WL.has(guild, member.id)) return;
   await botRoleOf(member);
   const roles = new Map();
   const own = guild.roles.botRoleFor?.(member.user) || member.roles.botRole;
@@ -973,7 +978,7 @@ async function applyQuarantine(member, by, { always = false } = {}) {
     {
       type: 'bot_quarantine',
       severity,
-      summary: `O bot **${member.user.tag}** (\`${member.id}\`) ${what}.${by ? ` Convidado por <@${by}>, que não está nos confiáveis.` : ' Não deu para saber quem convidou.'}`,
+      summary: `O bot **${member.user.tag}** (\`${member.id}\`) ${what}.${by ? ` Convidado por <@${by}>, que não está na whitelist.` : ' Não deu para saber quem convidou.'}`,
       executorId: by || member.id,
       actions,
     },
@@ -995,9 +1000,10 @@ async function onButton(interaction) {
   const say = (content) => interaction.editReply({ content, allowedMentions: { parse: [] } });
   const guild = client.guilds?.cache.get(guildId);
   if (!guild || (interaction.guildId && interaction.guildId !== guildId)) { await say('Não encontrei este servidor.'); return true; }
-  if (!isExempt(guild, interaction.user.id)) { await say('Só o Owner do Servidor e os confiáveis podem decidir.'); return true; }
+  if (!isExempt(guild, interaction.user.id)) { await say('Só o Owner do Servidor e quem está na whitelist podem decidir.'); return true; }
   const state = getGuildState(guild.id);
   const member = await guild.members.fetch(botId).catch(() => null);
+  if (what === 'kick' && WL.has(guild, botId)) { await say(WL.DENIED); return true; }
   if (what === 'kick') {
     if (!member) await say('O bot já saiu do servidor.');
     else {

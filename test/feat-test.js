@@ -192,6 +192,29 @@ const on = async (id, cfg = {}) => { await K.setCfg(g, id, cfg, me); await K.set
   const exp = H.exportAll(g); exp.features.tickets.items[0].channel = '999999999999999999'; const n1 = K.ctx(g, 'tickets').items.length, nb = K.ctx(g, 'bloqueio').items.length; H.importAll(g, me, exp); H.importAll(g, me, exp); assert.equal(K.ctx(g, 'bloqueio').items.length, nb); assert(!K.active(g, 'tickets')); assert.equal(K.ctx(g, 'tickets').items.length, n1); ok('cópia entra desligada');
   await K.setOn(g, 'niveis', true, me); conf.updateMod(st, { enabled: false }); assert(!K.active(g, 'niveis')); conf.updateMod(st, { enabled: true }); ok('pausa para tudo');
 
+  // whitelist: nada acontece com quem está nela
+  const A = src('actions'), WL = src('whitelist'), C = src('mod/cases');
+  const livre = person({ username: 'livre' }), robo = person({ username: 'robo', bot: true });
+  A.setTrusted(g, livre.id, true); A.setTrusted(g, robo.id, true);
+  for (const kind of ['ban', 'tempban', 'kick', 'timeout', 'warn']) await assert.rejects(C.punish(g, { kind, member: livre, user: livre.user, modId: owner.id, reason: 'x', durationMs: 6e4 }), /whitelist/);
+  assert(!banned.includes(livre.id) && !kicked.includes(livre.id) && !livre.timedOut && !C.cases(st).some((c) => c.userId === livre.id));
+  for (const id of ['lento', 'autodelete', 'bloqueio']) await K.setOn(g, id, true, me).catch(() => {});
+  for (const id of ['lento', 'autodelete', 'bloqueio']) for (const x of K.ctx(g, id).items) await K.toggleItem(g, id, x.id, true, me);
+  const l1 = await say(livre, 'oi', outro), l2 = await say(livre, 'oi', outro), l3 = await say(robo, 'oi', outro); await wait(1200); assert([l1, l2, l3].every((x) => outro.store.has(x.id)));
+  const novo = person({ username: 'vendo nitro' }); A.setTrusted(g, novo.id, true); const nb2 = banned.length; assert.equal(await K.emit('memberAdd', g, novo), false); assert.equal(banned.length, nb2);
+  conf.updateMod(st, { automodEnabled: true, amInvites: true, minAccountAgeDays: 30 }); const jovem = person({ createdTimestamp: Date.now() }); A.setTrusted(g, jovem.id, true); await events.onMemberAdd(jovem); assert(!kicked.includes(jovem.id));
+  const am = mkMsg(geral, { content: 'https://discord.gg/abcdefg' }, livre.user); am.member = livre; await automod.onMessage(am); assert(!am.deleted);
+  conf.updateMod(st, { automodEnabled: false, minAccountAgeDays: 0 });
+  i = await cmd(g.members.cache.get(owner.id), 'ban', { membro: livre }); assert(!banned.includes(livre.id));
+  assert.equal((await WL.list(g, client, { type: 'bots' })).rows[0].id, robo.id); const pp = await WL.list(g, client, { type: 'people' }); assert(pp.rows.every((x) => !x.bot) && pp.rows[0].listed); assert.equal((await WL.list(g, client, { q: 'LIVRE' })).total, 1);
+  const fora = mkUser({ username: 'forabot', bot: true }); assert.equal((await WL.list(g, client, { type: 'bots', q: fora.id })).rows[0].inServer, false); assert(!(await WL.list(g, client, { type: 'bots' })).rows.some((x) => x.id === fora.id));
+  A.setTrusted(g, livre.id, false); await C.punish(g, { kind: 'timeout', member: livre, user: livre.user, modId: owner.id, reason: 'x', durationMs: 6e4 }); assert(livre.timedOut);
+  ok('whitelist: ninguém e nada mexe, pessoas separadas de bots');
+  // de onde veio o registro
+  const bra = (e) => e.data.author.name + '|' + e.data.footer.text;
+  assert.match(bra(C.caseEmbed(C.cases(st)[0])), /^VANTIS MOD .*|VANTIS MOD/); assert.match(bra(src('incidents').incidentEmbed({ id: 'x', at: Date.now(), type: 'spam', severity: 'low', summary: 'x', details: [], actions: [] }, g.id)), /^VANTIS ANTI-RAID .*|VANTIS ANTI-RAID/);
+  assert.match(bra(sent.find((y) => y.in === logs.id && y.m.embeds?.[0]?.data?.author?.name.includes('Registros')).m.embeds[0]), /^VANTIS MOD/); ok('registros dizem se são do Mod ou do Anti-raid');
+
   // site
   if (!process.env.DEMO) await K.setCfg(g, 'acesso', { roles: [staff.id] }, me);
   startDashboard(client, { port: PORT, host: 'localhost', baseUrl: BASE, clientSecret: 'x' }); await wait(300);
@@ -208,7 +231,7 @@ const on = async (id, cfg = {}) => { await K.setCfg(g, id, cfg, me); await K.set
   x = await api(so, 'POST', 'mod/features/tags/items', { name: 'site', body: { content: 'x' } }); assert.equal(x.status, 200); x = await api(so, 'POST', 'mod/features/tags/items', { name: 'site', body: { content: 'x' } }); assert.equal(x.status, 400); x = await api(so, 'GET', 'mod/features/nada'); assert.equal(x.status, 404); x = await api(so, 'GET', 'mod/features/estatisticas/panel?days=30'); assert.equal(x.body.rows.length, 30);
   const sa = await login(ana.user); x = await api(sa, 'GET', 'mod/features'); assert.equal(x.status, 403);
   const sz = await login(ze.user); x = await api(sz, 'GET', 'mod/features'); assert.equal(x.status, 403); x = await api(so, 'PUT', 'mod/features/acesso/on', { on: true }); assert.equal(x.status, 200);
-  x = await api(sz, 'GET', 'mod/features'); assert.equal(x.status, 200); x = await api(sz, 'PUT', 'mod/features/acesso/cfg', { roles: [vip.id] }); assert.equal(x.status, 403); x = await api(sz, 'POST', 'mod/history/import', exp); assert.equal(x.status, 403); x = await api(sz, 'GET', 'config'); assert.equal(x.status, 403); x = await api(sz, 'PUT', 'mod/features/tags/on', { on: false }); assert.equal(x.status, 200); ok('site: só admin e cargo com acesso, com limites');
+  x = await api(sz, 'GET', 'mod/features'); assert.equal(x.status, 200); x = await api(sz, 'PUT', 'mod/features/acesso/cfg', { roles: [vip.id] }); assert.equal(x.status, 403); x = await api(sz, 'POST', 'mod/history/import', exp); assert.equal(x.status, 403); x = await api(sz, 'GET', 'config'); assert.equal(x.status, 403); x = await api(sz, 'GET', 'whitelist'); assert.equal(x.status, 403); x = await api(so, 'GET', 'whitelist?type=bots'); assert.equal(x.status, 200); assert(x.body.canEdit && x.body.rows.length); x = await api(so, 'POST', 'trusted', { userId: ana.id }); assert.equal(x.status, 200); assert(WL.has(g, ana.id)); x = await api(so, 'DELETE', `trusted/${ana.id}`); assert(!WL.has(g, ana.id)); x = await api(sz, 'PUT', 'mod/features/tags/on', { on: false }); assert.equal(x.status, 200); ok('site: só admin e cargo com acesso, com limites');
   const meApi = await (await realFetch(`${BASE}/api/me`, { headers: { cookie: `vs_session=${sz}` } })).json(); assert(meApi.guilds[0].modOnly); ok('servidor aparece para o cargo com acesso');
   console.log('FUNÇÕES OK: todas as funções do Mod'); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

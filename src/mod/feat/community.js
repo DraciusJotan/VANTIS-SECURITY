@@ -7,6 +7,7 @@ const K = require('./core');
 const M = require('../../messages');
 const C = require('../cases');
 const ui = require('../../ui');
+const WL = require('../../whitelist');
 const { btn } = require('./tickets');
 const { keyOf, key } = require('./panels');
 const { slash, bad, ok, plain } = require('./entry');
@@ -25,7 +26,7 @@ const lastXp = new Map();
 async function levelRoles(ctx, member, level) {
   const l = ctx.items.filter((r) => r.on).sort((a, b) => a.level - b.level); const got = l.filter((r) => r.level <= level);
   const keep = new Set((ctx.cfg.stack ? got : got.slice(-1)).map((r) => r.role));
-  for (const r of l) await K.giveRole(member, r.role, keep.has(r.role), `${BOT_NAME}: nível ${level}`);
+  for (const r of l) if (keep.has(r.role) || !WL.has(ctx.guild, member.id)) await K.giveRole(member, r.role, keep.has(r.role), `${BOT_NAME}: nível ${level}`);
 }
 async function addXp(ctx, member, n, channel) {
   const xp = xpData(ctx); const before = levelOf(xp[member.id] || 0).level;
@@ -80,7 +81,7 @@ K.add({
 const ptData = (ctx) => ctx.data(() => ({ pts: {} })).pts;
 async function addPts(ctx, member, n) {
   const d = ptData(ctx); d[member.id] = Math.max(-1e9, Math.min(1e9, (d[member.id] || 0) + n)); if (!d[member.id]) delete d[member.id]; ctx.save();
-  for (const r of ctx.cfg.rewards) if (r.role) { const on = (d[member.id] || 0) >= r.at; if (on || ctx.cfg.lose) await K.giveRole(member, r.role, on, `${BOT_NAME}: pontos`); }
+  for (const r of ctx.cfg.rewards) if (r.role) { const on = (d[member.id] || 0) >= r.at; if (on || (ctx.cfg.lose && !WL.has(ctx.guild, member.id))) await K.giveRole(member, r.role, on, `${BOT_NAME}: pontos`); }
 }
 K.add({
   id: 'pontos', group: 'comunidade', name: 'Pontos', desc: 'A equipe dá pontos, ou eles vêm de palavras. Pontos viram cargos.', icon: 'modules', panel: true,

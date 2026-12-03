@@ -49,7 +49,7 @@ function put(ctx, ev, fields, { user, text } = {}) {
   const to = target(ctx.cfg, ev);
   if (!to) return;
   const [g, l] = EVENTS[ev];
-  const e = ui.base(`Registros  ·  ${g}`).setTitle(l).addFields(...ui.row(...fields.slice(0, 6).map(([a, b]) => ui.field(a, b))));
+  const e = ui.mod(`Registros  ·  ${g}`).setTitle(l).addFields(...ui.row(...fields.slice(0, 6).map(([a, b]) => ui.field(a, b))));
   if (text) e.addFields(ui.field('Conteúdo', truncate(text, 1000)));
   if (ctx.cfg.avatar && user?.displayAvatarURL) e.setThumbnail(user.displayAvatarURL({ size: 128 }));
   push(ctx.guild, to, e);

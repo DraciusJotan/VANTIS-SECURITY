@@ -14,6 +14,11 @@ const access = require('./access');
 const status = require('./status');
 const snapshots = require('./snapshots');
 const modAppeals = require('./mod/appeals');
+const utilData = require('./utility/data');
+const utilRoles = require('./utility/roles');
+const utilQueue = require('./utility/queue');
+const utilCommands = require('./utility/commands');
+const normalize = require('./utility/normalize');
 const licensing = require('./licensing');
 const { BOT_NAME } = require('./util');
 
@@ -35,9 +40,10 @@ const client = new Client({
     GatewayIntentBits.GuildModeration, // registro de auditoria em tempo real
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent, // privilegiado: detectar mensagens repetidas
+    GatewayIntentBits.GuildMessageReactions, // cargos por reação
     GatewayIntentBits.GuildVoiceStates, // VANTIS Mod: logs de canais de voz
   ],
-  partials: [Partials.GuildMember, Partials.Message, Partials.Channel],
+  partials: [Partials.GuildMember, Partials.Message, Partials.Channel, Partials.Reaction, Partials.User],
 });
 
 // VANTIS Mod (moderação: assinatura separada do Security)
@@ -47,7 +53,7 @@ const modEvents = require('./mod/events');
 const modCases = require('./mod/cases');
 
 const securityCommandData = buildCommands().map((c) => c.toJSON());
-const modCommandData = modCommands.buildModCommands().map((c) => c.toJSON());
+const modCommandData = [...modCommands.buildModCommands().map((c) => c.toJSON()), ...utilCommands.buildUtilityCommands()];
 const registeredWithMod = new Map(); // guildId -> se os comandos do Mod estão registrados
 
 /** Os comandos do Mod aparecem depois do lançamento, ou antes disso só onde o Mod já está ativo (ex.: dono). */
@@ -57,7 +63,8 @@ const wantsModCommands = (guild) => Boolean(licensing.settings().modLaunched || 
 async function registerCommands(guild) {
   const withMod = wantsModCommands(guild);
   try {
-    await guild.commands.set(withMod ? [...securityCommandData, ...modCommandData] : securityCommandData);
+    const extra = withMod && normalize.allowed(guild) ? normalize.buildCommands() : []; // só no servidor Normalize
+    await guild.commands.set(withMod ? [...securityCommandData, ...modCommandData, ...extra] : securityCommandData);
     registeredWithMod.set(guild.id, withMod);
   } catch (e) {
     console.error(`[comandos] Falha ao registrar em ${guild.name}: ${e.message}`);
@@ -232,6 +239,20 @@ client.once(Events.ClientReady, async (c) => {
   setTimeout(refundCheck, 2 * 60_000).unref();
   setInterval(refundCheck, 60 * 60_000).unref();
   setInterval(() => tick().catch((e) => console.error('[tick]', e)), 60_000);
+  // filas e cargos com prazo: relógio próprio, mais rápido
+  let utilBusy = false;
+  setInterval(async () => {
+    if (utilBusy) return;
+    utilBusy = true;
+    try {
+      for (const guild of client.guilds.cache.values()) {
+        const u = storage.allStates().some(([id]) => id === utilData.key(guild.id)) ? utilData.data(guild.id) : null;
+        if (!u) continue;
+        if (u.tempRoles.length) await utilRoles.tick(guild).catch((e) => console.error('[cargos]', e.message));
+        if (u.queues.length || u.cleanup.length || u.matches.length) await utilQueue.tick(guild).catch((e) => console.error('[fila]', e.message));
+      }
+    } finally { utilBusy = false; }
+  }, 5000).unref();
   tick().catch((e) => console.error('[tick]', e));
 });
 
@@ -306,7 +327,11 @@ function startDashboardIfConfigured() {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
+    if (interaction.isAutocomplete() && utilCommands.UTILITY_COMMANDS.has(interaction.commandName)) return await utilCommands.autocomplete(interaction);
     if (interaction.isAutocomplete()) return await handleAutocomplete(interaction);
+    if ((interaction.isMessageComponent() || interaction.isModalSubmit()) && ((await utilRoles.onComponent(interaction)) || (await utilQueue.onComponent(interaction)))) return;
+    if (interaction.isChatInputCommand() && interaction.inGuild() && normalize.COMMANDS.has(interaction.commandName)) return await normalize.handle(interaction);
+    if (interaction.isChatInputCommand() && interaction.inGuild() && utilCommands.UTILITY_COMMANDS.has(interaction.commandName)) return await utilCommands.handle(interaction);
     if (interaction.isButton() && (await modEvents.onButton(interaction))) return;
     if (interaction.isChatInputCommand() && interaction.inGuild() && modCommands.MOD_COMMANDS.has(interaction.commandName)) {
       return await modCommands.handleModCommand(interaction);
@@ -344,6 +369,11 @@ client.on(Events.GuildBanAdd, safe('log: ban', (ban) => modEvents.onBan(ban, tru
 client.on(Events.GuildBanRemove, safe('log: unban', (ban) => modEvents.onBan(ban, false)));
 client.on(Events.GuildMemberUpdate, safe('log: membro', modEvents.onMemberUpdate));
 client.on(Events.VoiceStateUpdate, safe('log: voz', modEvents.onVoiceUpdate));
+// Utilitário: cargos e filas
+client.on(Events.VoiceStateUpdate, safe('fila: voz', utilQueue.onVoice));
+client.on(Events.GuildMemberRemove, safe('fila: saída', utilQueue.onMemberRemove));
+client.on(Events.MessageReactionAdd, safe('cargos: reação', (r, u) => utilRoles.onReaction(r, u, true)));
+client.on(Events.MessageReactionRemove, safe('cargos: reação', (r, u) => utilRoles.onReaction(r, u, false)));
 client.on(Events.GuildAuditLogEntryCreate, safe('auditoria', antiraid.onAuditLogEntry));
 client.on(Events.MessageCreate, safe('mensagem', antiraid.onMessage));
 client.on(Events.MessageCreate, safe('menção ao bot', require('./commands').handleMention));
@@ -353,9 +383,11 @@ client.on(Events.GuildMemberRemove, safe('cargos autorizados', access.onMemberRe
 client.on(Events.GuildMemberUpdate, safe('permissões do VANTIS', antiraid.onSelfUpdate));
 
 // Mudou canal ou cargo: agenda um backup automático (3 min depois da última mudança).
-client.on(Events.ChannelCreate, (c) => touchStructure(c.guild));
-client.on(Events.ChannelDelete, (c) => touchStructure(c.guild));
-client.on(Events.ChannelUpdate, (_o, c) => touchStructure(c.guild));
+// Canais temporários das partidas não contam: senão cada partida geraria um backup e empurraria os bons para fora.
+const touchChannel = (c) => c.guild && setTimeout(() => { if (!utilData.isTempChannel(c.guild.id, c.id)) touchStructure(c.guild); }, 2000).unref();
+client.on(Events.ChannelCreate, touchChannel);
+client.on(Events.ChannelDelete, touchChannel);
+client.on(Events.ChannelUpdate, (_o, c) => touchChannel(c));
 client.on(Events.GuildRoleCreate, (r) => touchStructure(r.guild));
 client.on(Events.GuildRoleDelete, (r) => touchStructure(r.guild));
 client.on(Events.GuildRoleUpdate, (_o, r) => touchStructure(r.guild));

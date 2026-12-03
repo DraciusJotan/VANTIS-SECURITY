@@ -206,11 +206,11 @@ guild.members.me = makeMember('bot');
   console.log('spam OK —', state.incidents[0].actions.join(' | '));
 
 
-  // 9. bot adicionado por não confiável é expulso
+  // 9. bot adicionado por não confiável fica em quarentena, com a pergunta no alerta
   const intruder = makeMember('nukebot', { ageDays: 1 }); intruder.user.bot = true; intruder.user.tag = 'NukeBot#0001';
   await antiraid.onAuditLogEntry({ action: AuditLogEvent.BotAdd, executorId: 'evil3', targetId: 'nukebot', changes: [] }, guild);
-  assert.ok(log.some((l) => l[0] === 'kick' && l[1] === 'nukebot'), 'bot intruso deveria ser expulso');
-  assert.equal(state.incidents[0].type, 'bot_add');
+  assert.ok(!log.some((l) => l[0] === 'kick' && l[1] === 'nukebot'), 'bot sem permissão perigosa não é expulso sem perguntar');
+  assert.equal(state.incidents[0].type, 'bot_quarantine');
   console.log('bot add OK —', state.incidents[0].actions.join(' | '));
   await lockdown.deactivate(guild, {}).catch(() => {});
 

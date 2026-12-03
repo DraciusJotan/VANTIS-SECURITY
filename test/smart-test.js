@@ -54,8 +54,8 @@ const isAdmin = (r) => r.permissions.has(P.Administrator, false);
   // 3. o aviso do Discord não chegou: consulta o registro de auditoria
   r = mkRole('D', admin, 5, true); b = mkBot(r); guild.fetchAuditLogs = async () => ({ entries: new Collection([['1', { targetId: b.id, executorId: OWNER, createdTimestamp: Date.now() }]]) });
   await enter(b, null); assert.ok(isAdmin(r)); guild.fetchAuditLogs = noLogs;
-  // 4. convidado por quem não é de confiança: não verificado sai, verificado fica em quarentena
-  r = mkRole('E', admin, 5, true); b = mkBot(r); await enter(b, ADMIN); assert.ok(b.kicked); assert.equal(st.incidents.filter((x) => x.type === 'bot_add').length, 1);
+  // 4. convidado por quem não é de confiança: fica sem permissões até alguém decidir
+  r = mkRole('E', admin, 5, true); b = mkBot(r); await enter(b, ADMIN); assert.ok(!b.kicked); assert.ok(!isAdmin(r)); assert.equal(st.incidents.filter((x) => x.type === 'bot_quarantine' && x.summary.includes(b.id)).length, 1); assert.match(await press('kick', b.id, OWNER, false), /expulso/); assert.ok(b.kicked);
   r = mkRole('F', admin, 5, true); b = mkBot(r, { verified: true }); await enter(b, ADMIN); assert.ok(!b.kicked); assert.ok(isAdmin(r)); assert.equal(st.incidents[0].type, 'bot_verified'); // verificado: whitelist na hora
   st.config.whitelistVerified = false; r = mkRole('F2', admin, 5, true); b = mkBot(r, { verified: true }); await enter(b, ADMIN); assert.ok(!b.kicked); assert.ok(!isAdmin(r)); // desligado: quarentena, como antes
   assert.match(await press('kick', b.id, OWNER, false), /expulso/); assert.ok(b.kicked);

@@ -27,7 +27,9 @@ const status = require('../status');
 const snapshots = require('../snapshots');
 const { score } = require('../score');
 const { CONFIG_SPEC } = require('../config');
-const { INCIDENT_INFO } = require('../incidents');
+const { INCIDENT_INFO, whyText } = require('../incidents');
+const observe = require('../observe');
+const conflicts = require('../conflicts');
 const { botHealth } = require('../commands');
 const { BOT_NAME, errMsg } = require('../util');
 const { termsHtml } = require('./terms');
@@ -264,17 +266,24 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
       sales: salesInfo(session),
       lastRestore: lastRestore.get(guild.id) || null,
       activity: activityByDay(state.incidents, 14),
+      observeUntil: observe.until(guild),
+      canUndo: antiraid.isExempt(guild, session.user.id),
       incidents: state.incidents.slice(0, 60).map((i) => ({
         id: i.id,
         at: i.at,
         type: i.type,
         label: INCIDENT_INFO[i.type]?.label || i.type,
-        meaning: INCIDENT_INFO[i.type]?.meaning || '',
+        meaning: (!i.observed && INCIDENT_INFO[i.type]?.meaning) || '',
         severity: i.severity,
         summary: plainMentions(i.summary, guild),
         executor: i.executorId ? plainMentions(`<@${i.executorId}>`, guild) : null,
         details: i.details.map((d) => plainMentions(d, guild)),
         actions: i.actions.map((a) => plainMentions(a, guild)),
+        why: whyText(i, state.config),
+        go: i.why ? `${i.why.section}/${i.why.key}` : null,
+        canUndo: Boolean(i.undo?.length),
+        undoneAt: i.undoneAt || null,
+        observed: Boolean(i.observed),
       })),
     };
   }
@@ -391,7 +400,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
         if (rest.length === 2 && method === 'DELETE') { messages.reset(guild, rest[1]); return ok(`voltou a mensagem ${rest[1]} ao padrão`); }
       }
       if (rest[0] === 'style' && method === 'PUT') return ok('mudou a aparência', { style: messages.setStyle(guild, body) });
-      if (rest[0] === 'setup' && method === 'POST') return ok('usou a configuração com um clique', await autosetup.run(guild));
+      if (rest[0] === 'setup' && method === 'POST') return ok('usou a configuração com um clique', await autosetup.run(guild, session.user.id));
       if (modOn && rest[0] === 'replies') {
         if (!rest[1] && method === 'POST') return ok('criou uma resposta', { reply: replies.create(guild, body) });
         if (rest[1] && method === 'PUT') return ok('mudou uma resposta', { reply: replies.update(guild, rest[1], body) });
@@ -411,6 +420,7 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     if (!rest.length && method === 'GET') {
       const base = {
         product: 'mod',
+        conflicts: conflicts.list(guild),
         guild: { id: guild.id, name: guild.name, iconUrl: guild.iconURL({ size: 128 }), memberCount: guild.memberCount },
         license: withSubscriberName(licensing.status(guild, 'mod')),
         account: accountView(session.user.id, 'mod'),
@@ -849,6 +859,25 @@ function startDashboard(client, { port, host, baseUrl, clientSecret }) {
     // Sem assinatura, só dá para ativar key e destrancar o servidor.
     if (!licensing.isActive(guild) && !(rest[0] === 'unlock' && method === 'POST') && !(rest[0] === 'trusted' && licensing.isActive(guild, 'mod'))) {
       return fail(res, 402, 'Este servidor não tem assinatura ativa. Ative uma key no Hub, em seu perfil → Assinatura.');
+    }
+
+    // POST /api/guilds/:id/undo — foi engano: devolve o que o alerta tirou
+    if (rest[0] === 'undo' && method === 'POST') {
+      if (!antiraid.isExempt(guild, by)) return fail(res, 403, 'Só o Owner do Servidor e quem está na whitelist podem desfazer.');
+      try { return json(res, 200, await antiraid.undoIncident(guild, String(body.id || ''), by)); } catch (e) { return fail(res, 400, e.message); }
+    }
+
+    // POST /api/guilds/:id/observe — modo de observação (0 = encerrar)
+    if (rest[0] === 'observe' && method === 'POST') {
+      const days = Number(body.days);
+      if (days === 0) {
+        if (observe.stop(guild)) access.recordOwnerAction(guild, by, `<@${by}> encerrou o modo de observação. A proteção completa está ligada.`).catch(() => {});
+        return json(res, 200, { observeUntil: null });
+      }
+      if (!(await access.canToggle(guild, by))) return fail(res, 403, 'Só o Owner do Servidor, ou quem ele autorizou, pode ligar o modo de observação.');
+      try { observe.start(guild, days); } catch (e) { return fail(res, 400, e.message); }
+      access.recordOwnerAction(guild, by, `<@${by}> ligou o modo de observação por ${days} dias. Até lá o VANTIS só avisa e não age.`).catch(() => {});
+      return json(res, 200, { observeUntil: observe.until(guild) });
     }
 
     // PATCH /api/guilds/:id/config

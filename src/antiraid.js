@@ -13,6 +13,8 @@ const M = require('./messages');
 const { realEdit } = require('./edits');
 const { canEditPerms } = require('./roleperms');
 const { findScamHost } = require('./scamlinks');
+const observe = require('./observe');
+const undo = require('./undo');
 
 /** Permissões que, concedidas de repente, indicam tomada de controle. */
 const CRITICAL_BITS = P.Administrator | P.ManageGuild | P.ManageRoles | P.ManageWebhooks;
@@ -74,7 +76,7 @@ function init(c) {
 
 function isExempt(guild, userId) {
   if (!userId) return true;
-  if (userId === client.user.id || userId === guild.ownerId) return true;
+  if (userId === client?.user?.id || userId === guild.ownerId) return true;
   return WL.has(guild, userId);
 }
 
@@ -87,7 +89,7 @@ const hostiles = new Map();
 const HOSTILE_MS = 30 * 60_000;
 
 function markHostile(guild, userId, level = 'nuke') {
-  if (!userId || isExempt(guild, userId)) return;
+  if (!userId || isExempt(guild, userId) || observe.active(guild)) return;
   lastHostile.set(guild.id, Date.now());
   const key = `${guild.id}:${userId}`;
   const cur = hostiles.get(key);
@@ -98,7 +100,7 @@ function markHostile(guild, userId, level = 'nuke') {
 function isHostile(guild, userId) {
   const key = `${guild.id}:${userId}`;
   const h = hostiles.get(key);
-  if (!h) return false;
+  if (!h || observe.active(guild)) return false;
   if (WL.has(guild, userId)) { hostiles.delete(key); return false; }
   if (h.until < Date.now()) {
     hostiles.delete(key);
@@ -137,9 +139,14 @@ const permNames = (bits) => new PermissionsBitField(bits).toArray().join(', ');
  * Ataque confirmado: ativa o bloqueio (se configurado), roda a contenção específica
  * do ataque em paralelo, registra o incidente e alerta os administradores.
  */
-async function triggerEmergency(guild, { type, summary, details = [], executorId = null, containment = null }) {
+async function triggerEmergency(guild, { type, summary, details = [], executorId = null, containment = null, why = null, would = [] }) {
   const { config } = getGuildState(guild.id);
   const actions = [];
+  if (observe.active(guild)) {
+    return onlyWatch(guild, { type, severity: 'critical', summary, details, executorId, why }, [
+      ...(config.autoLockdown ? ['Ativaria o modo de emergência'] : []), ...would, ...(config.autoRestore ? ['Restauraria o último backup'] : [])]);
+  }
+  const back = []; // o que dá para devolver se foi engano
 
   const lockTask = (async () => {
     if (lockdown.isActive(guild.id)) return ['Modo de emergência já estava ativo'];
@@ -151,12 +158,14 @@ async function triggerEmergency(guild, { type, summary, details = [], executorId
       durationMin: config.autoUnlockMin,
     });
     if (r.already || r.busy) return ['Modo de emergência já estava sendo ativado'];
+    const since = getGuildState(guild.id).lockdown?.since;
+    if (since) back.push({ k: 'lock', since });
     const out = [`Modo de emergência ativado: envio de mensagens bloqueado em ${r.locked}/${r.total} canais`, ...r.extras];
     if (config.autoUnlockMin > 0) out.push(`Desbloqueio automático em ${config.autoUnlockMin} min`);
     return out;
   })().catch((e) => [`Falha ao ativar o modo de emergência: ${errMsg(e)}`]);
 
-  const containTask = containment ? containment().catch((e) => [`Falha na contenção: ${errMsg(e)}`]) : Promise.resolve([]);
+  const containTask = containment ? containment(back).catch((e) => [`Falha na contenção: ${errMsg(e)}`]) : Promise.resolve([]);
 
   const [lockActions, containActions] = await Promise.all([lockTask, containTask]);
   actions.push(...lockActions, ...containActions);
@@ -164,16 +173,27 @@ async function triggerEmergency(guild, { type, summary, details = [], executorId
   // Ataque neutralizado: agenda a restauração automática do backup de antes do ataque.
   if (getGuildState(guild.id).config.autoRestore) {
     autorestore.schedule(guild, type);
+    back.push({ k: 'restore' });
     actions.push('Restauração automática agendada: assim que o ataque parar, o servidor volta ao último backup de antes dele');
   }
 
   // Evita uma enxurrada de alertas iguais durante o mesmo ataque.
   if (onCooldown(`emerg:${guild.id}:${type}`, 60_000)) {
-    addIncident(guild, { type, severity: 'critical', summary, details, executorId, actions });
+    addIncident(guild, { type, severity: 'critical', summary, details, executorId, actions, why, undo: back });
     return;
   }
-  await report(guild, { type, severity: 'critical', summary, details, executorId, actions }, { ping: true });
+  await report(guild, { type, severity: 'critical', summary, details, executorId, actions, why, undo: back }, { ping: true });
 }
+
+/** Por que o VANTIS agiu: qual ajuste do Hub decidiu. */
+const WHY = (section, key, text = null) => ({ section, key, text });
+
+/** Modo de observação: só conta o que teria feito. */
+async function onlyWatch(guild, data, would) {
+  if (onCooldown(`obs:${guild.id}:${data.type}:${data.executorId || ''}`, 60_000)) return;
+  await report(guild, { ...data, observed: true, actions: would.length ? would : ['Só avisaria'] });
+}
+const PUNISH = { none: 'Não puniria o responsável', strip: 'Tiraria os cargos do responsável', kick: 'Expulsaria o responsável', ban: 'Baniria o responsável' };
 
 // ---------------------------------------------------------------------------
 // Entradas
@@ -228,13 +248,16 @@ async function onMemberAdd(member) {
 
   let type = null;
   let wave = null;
+  let why = null;
   let summary = '';
   if (joins.length >= config.joinLimit) {
     type = 'join_flood';
+    why = WHY('entradas', 'joinLimit');
     wave = joins;
     summary = `${joins.length} membros entraram em ${config.joinWindowSec}s (limite: ${config.joinLimit}).`;
   } else if (young.length >= config.newAccountLimit) {
     type = 'suspicious_accounts';
+    why = WHY('entradas', 'newAccountLimit');
     wave = young;
     summary = `${young.length} contas com menos de ${config.minAccountAgeDays} dias entraram em ${config.newAccountWindowSec}s (limite: ${config.newAccountLimit}).`;
   }
@@ -244,6 +267,7 @@ async function onMemberAdd(member) {
     const clones = cloneWave(recent, recent[recent.length - 1], config);
     if (clones) {
       type = 'suspicious_accounts';
+      why = WHY('entradas', clones.why.startsWith('com nomes') ? 'cloneNames' : 'cloneBatch');
       wave = clones.list;
       summary = `${clones.list.length} contas ${clones.why} entraram em 5 minutos.`;
     }
@@ -255,7 +279,7 @@ async function onMemberAdd(member) {
   clearBucket(youngKey);
 
   const details = wave.slice(0, 15).map((w) => `<@${w.id}> — conta com ${w.ageDays.toFixed(1)} dias`);
-  const containment = async () => {
+  const containment = async (back) => {
     if (config.raidJoinAction === 'none') return ['Membros da onda mantidos (ação configurada: nenhuma)'];
     const reason = `${BOT_NAME}: participou de uma onda de entradas (raid)`;
     const ids = [...new Set(wave.map((w) => w.id))].filter((id) => !isExempt(guild, id));
@@ -265,11 +289,13 @@ async function onMemberAdd(member) {
       if (m) await m.kick(reason);
     });
     const ok = results.filter((r) => r.ok).length;
+    if (config.raidJoinAction === 'ban' && ok) back.push({ k: 'unban', userIds: ids });
     const verb = config.raidJoinAction === 'ban' ? 'banidos' : 'expulsos';
     return [`${ok}/${ids.length} membros da onda ${verb}`];
   };
 
-  await triggerEmergency(guild, { type, summary, details, containment });
+  const would = config.raidJoinAction === 'none' ? [] : [`${config.raidJoinAction === 'ban' ? 'Baniria' : 'Expulsaria'} ${new Set(wave.map((w) => w.id)).size} membro(s) da onda`];
+  await triggerEmergency(guild, { type, summary, details, containment, why, would });
 }
 
 // ---------------------------------------------------------------------------
@@ -392,7 +418,7 @@ async function track(guild, executorId, kind, entry, extra = {}) {
   if (events.length < limit) return;
 
   // Já contido há pouco: só desfaz a ação nova, sem novo alerta.
-  if (onCooldown(`nuke:${guild.id}:${executorId}`, 30_000)) {
+  if (!observe.active(guild) && onCooldown(`nuke:${guild.id}:${executorId}`, 30_000)) {
     await counterHostile(guild, executorId, entry);
     return;
   }
@@ -400,8 +426,8 @@ async function track(guild, executorId, kind, entry, extra = {}) {
   markHostile(guild, executorId);
 
   const reason = `${BOT_NAME}: ${events.length} ${info.noun} em ${config.actionWindowSec}s`;
-  const containment = async () => {
-    const actions = [await punishExecutor(guild, executorId, config.executorAction, reason)];
+  const containment = async (back) => {
+    const actions = [await punishExecutor(guild, executorId, config.executorAction, reason, back)];
     actions.push(...(await undoEverything(guild, executorId)));
     actions.push('Responsável marcado como atacante por 30 min: qualquer nova ação dele é desfeita na hora');
     if (kind === 'channel_delete' || kind === 'role_delete') {
@@ -416,6 +442,8 @@ async function track(guild, executorId, kind, entry, extra = {}) {
     details: events.slice(0, 15).map((e) => e.label),
     executorId,
     containment,
+    why: WHY('protecao', info.limitKey, limit < config[info.limitKey] ? 'O limite é menor porque este bot chegou há menos de 24 horas.' : null),
+    would: [PUNISH[config.executorAction], ...(CREATION_KINDS.has(kind) && config.undoCreations ? ['Apagaria o que a pessoa criou'] : []), ...(kind === 'rename' ? ['Voltaria os nomes antigos'] : [])],
   });
 }
 
@@ -441,13 +469,13 @@ async function undoCreation(guild, kind, targetId) {
 }
 
 /** Aplica a medida configurada ao responsável. Devolve uma descrição do que foi feito. */
-async function punishExecutor(guild, userId, action, reason) {
+async function punishExecutor(guild, userId, action, reason, back = []) {
   if (WL.has(guild, userId)) return 'Nenhuma ação: a conta está na whitelist';
   if (action === 'none') return 'Nenhuma ação contra o responsável (configurado para só alertar)';
   if (action === 'ban') {
     return guild.members
       .ban(userId, { reason })
-      .then(() => 'Responsável banido')
+      .then(() => { back.push({ k: 'unban', userIds: [userId] }); return 'Responsável banido'; })
       .catch((e) => `Falha ao banir o responsável: ${errMsg(e)}`);
   }
   const member = await guild.members.fetch(userId).catch(() => null);
@@ -471,7 +499,7 @@ async function punishExecutor(guild, userId, action, reason) {
   }
   return member.roles
     .set([...keep.keys()], reason)
-    .then(() => `Removidos ${removable.size} cargos do responsável${keep.size ? ` (${keep.size} acima do meu cargo ficaram)` : ''}`)
+    .then(() => { back.push({ k: 'roles', userId, roleIds: [...removable.keys()] }); return `Removidos ${removable.size} cargos do responsável${keep.size ? ` (${keep.size} acima do meu cargo ficaram)` : ''}`; })
     .catch((e) => `Falha ao remover os cargos do responsável: ${errMsg(e)}`);
 }
 
@@ -498,11 +526,16 @@ async function checkRolePermissions(guild, executorId, entry, change) {
 
   const role = guild.roles.cache.get(entry.targetId);
   const actions = [];
+  const why = WHY('protecao', 'revertDangerousPerms');
+  const summary = `<@${executorId}> concedeu **${permNames(suspicious)}** ao cargo ${isEveryone ? '@everyone' : `<@&${entry.targetId}>`}.`;
+  const severity = suspicious & P.Administrator || isEveryone ? 'high' : 'medium';
+  if (observe.active(guild)) return onlyWatch(guild, { type: 'dangerous_perm', severity, summary, executorId, why }, config.revertDangerousPerms ? ['Voltaria as permissões do cargo'] : []);
+  const back = [];
   if (config.revertDangerousPerms) {
     if (canEditPerms(guild, role)) {
       await role
         .setPermissions(oldBits, `${BOT_NAME}: permissão perigosa revertida`)
-        .then(() => actions.push('Permissões do cargo revertidas'))
+        .then(() => { actions.push('Permissões do cargo revertidas'); if (!isEveryone) back.push({ k: 'perm', roleId: role.id, bits: String(gained) }); })
         .catch((e) => actions.push(`Falha ao reverter: ${errMsg(e)}`));
     } else {
       actions.push('Não consegui reverter (cargo acima do meu)');
@@ -512,10 +545,12 @@ async function checkRolePermissions(guild, executorId, entry, change) {
     guild,
     {
       type: 'dangerous_perm',
-      severity: suspicious & P.Administrator || isEveryone ? 'high' : 'medium',
-      summary: `<@${executorId}> concedeu **${permNames(suspicious)}** ao cargo ${isEveryone ? '@everyone' : `<@&${entry.targetId}>`}.`,
+      severity,
+      summary,
       executorId,
       actions,
+      why,
+      undo: back,
     },
     { ping: true },
   );
@@ -529,6 +564,10 @@ async function checkMemberRoleGrant(guild, executorId, entry, added) {
   if (!critical.length) return;
 
   const actions = [];
+  const back = [];
+  const why = WHY('protecao', 'revertDangerousPerms');
+  const summary = `<@${executorId}> deu a <@${entry.targetId}> cargo(s) com permissão crítica: ${critical.map((r) => `<@&${r.id}>`).join(', ')}.`;
+  if (observe.active(guild)) return onlyWatch(guild, { type: 'dangerous_perm', severity: 'high', summary, executorId, why }, config.revertDangerousPerms && !WL.has(guild, entry.targetId) ? ['Tiraria o cargo de quem recebeu'] : []);
   if (WL.has(guild, entry.targetId)) actions.push('Cargo mantido: quem recebeu está na whitelist');
   else if (config.revertDangerousPerms) {
     const member = await guild.members.fetch(entry.targetId).catch(() => null);
@@ -536,7 +575,7 @@ async function checkMemberRoleGrant(guild, executorId, entry, added) {
     if (member && removable.length) {
       await member.roles
         .remove(removable, `${BOT_NAME}: cargo com permissão crítica concedido por alguém fora da whitelist`)
-        .then(() => actions.push(`Cargo(s) removido(s) de <@${entry.targetId}>: ${removable.map((r) => r.name).join(', ')}`))
+        .then(() => { actions.push(`Cargo(s) removido(s) de <@${entry.targetId}>: ${removable.map((r) => r.name).join(', ')}`); back.push({ k: 'roles', userId: entry.targetId, roleIds: removable.map((r) => r.id) }); })
         .catch((e) => actions.push(`Falha ao remover cargo: ${errMsg(e)}`));
     } else {
       actions.push('Não consegui remover o cargo (acima do meu ou membro saiu)');
@@ -547,9 +586,11 @@ async function checkMemberRoleGrant(guild, executorId, entry, added) {
     {
       type: 'dangerous_perm',
       severity: 'high',
-      summary: `<@${executorId}> deu a <@${entry.targetId}> cargo(s) com permissão crítica: ${critical.map((r) => `<@&${r.id}>`).join(', ')}.`,
+      summary,
       executorId,
       actions,
+      why,
+      undo: back,
     },
     { ping: true },
   );
@@ -577,9 +618,7 @@ async function inviterOf(guild, botId) {
   return e?.executorId || null;
 }
 
-const isVerifiedBot = (user) => WL.isVerified(user);
-
-/** Bot adicionado por alguém fora da lista de confiáveis: verificado pelo Discord vai para a quarentena; os outros saem na hora. */
+/** Bot adicionado por alguém fora da whitelist: fica sem permissões perigosas até alguém decidir no alerta. */
 async function handleBotAdd(guild, executorId, entry) {
   const { config } = getGuildState(guild.id);
   if (!config.blockBotAdds) return;
@@ -590,33 +629,8 @@ async function handleBotAdd(guild, executorId, entry) {
   judged.add(k);
   if (judged.size > 2000) judged.delete(judged.values().next().value);
   const member = await guild.members.fetch(botId).catch(() => null);
-  if (member && WL.has(guild, botId)) return; // verificado pelo Discord: já está na whitelist
-  const name = member?.user.tag || entry.target?.tag || entry.target?.username || botId;
-  if (config.quarantineBots && isVerifiedBot(member?.user)) {
-    await applyQuarantine(member, executorId, { always: true });
-    return;
-  }
-  markHostile(guild, botId); // até ser expulso, o bot intruso é tratado como atacante
-  const actions = [];
-  if (!member) actions.push('O bot já tinha saído do servidor');
-  else if (!member.kickable) actions.push('Não consegui expulsar o bot (o cargo dele está acima do meu)');
-  else {
-    await member
-      .kick(`${BOT_NAME}: bot adicionado por alguém fora da whitelist`)
-      .then(() => actions.push('Bot expulso'))
-      .catch((e) => actions.push(`Falha ao expulsar o bot: ${errMsg(e)}`));
-  }
-  await report(
-    guild,
-    {
-      type: 'bot_add',
-      severity: 'high',
-      summary: `<@${executorId}> adicionou o bot **${name}** (\`${botId}\`) sem estar na whitelist.`,
-      executorId,
-      actions,
-    },
-    { ping: true },
-  );
+  if (!member || WL.has(guild, botId)) return; // já saiu, ou é verificado pelo Discord e está na whitelist
+  await applyQuarantine(member, executorId, { always: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -729,8 +743,17 @@ async function handleGuildUpdate(guild, executorId, entry) {
   const { config } = getGuildState(guild.id);
   if (!config.protectServerSettings) return;
   const actions = [];
+  const why = WHY('protecao', 'protectServerSettings');
+  if (observe.active(guild)) {
+    const names = (entry.changes || []).map((c) => GUILD_FIELDS[c.key]?.[1] || GUILD_IMAGES[c.key]?.[2]).filter(Boolean);
+    if (names.length) await onlyWatch(guild, { type: 'guild_update', severity: 'high', summary: `<@${executorId}> alterou **${names.join(', ')}** do servidor sem estar na whitelist.`, executorId, why }, ['Voltaria como estava']);
+    return;
+  }
   const labels = await revertGuildSettings(guild, entry, actions);
   if (!labels.length) return;
+  // imagens não dão para refazer: o Discord apaga a nova quando a antiga volta
+  const data = Object.fromEntries((entry.changes || []).filter((c) => GUILD_FIELDS[c.key] && c.old !== undefined && c.new !== undefined).map((c) => [GUILD_FIELDS[c.key][0], c.new]));
+  const redo = Object.keys(data).length ? [{ k: 'guild', data }] : [];
   markHostile(guild, executorId, 'suspect');
   actions.push('Responsável em observação por 30 min: outras mudanças dele serão desfeitas');
   const nameChange = entry.changes?.find((c) => c.key === 'name');
@@ -743,6 +766,8 @@ async function handleGuildUpdate(guild, executorId, entry) {
       details: nameChange ? [`Nome: "${nameChange.old}" → "${nameChange.new}"`] : [],
       executorId,
       actions,
+      why,
+      undo: redo,
     },
     { ping: true },
   );
@@ -758,7 +783,9 @@ async function handlePrune(guild, executorId, entry) {
     type: 'prune',
     summary: `<@${executorId}> expulsou **${removed} membros** de uma vez usando a limpeza de membros.`,
     executorId,
-    containment: async () => [await punishExecutor(guild, executorId, config.executorAction, `${BOT_NAME}: limpeza de membros em massa`)],
+    why: WHY('protecao', 'executorAction'),
+    would: [PUNISH[config.executorAction]],
+    containment: async (back) => [await punishExecutor(guild, executorId, config.executorAction, `${BOT_NAME}: limpeza de membros em massa`, back)],
   });
 }
 
@@ -855,8 +882,10 @@ async function selfAttack(guild, executorId, { what, fix }) {
     type: 'self_attack',
     summary: `<@${executorId}> ${what}. Isso costuma ser o primeiro passo de um ataque.`,
     executorId,
-    containment: async () => {
-      const actions = [await punishExecutor(guild, executorId, config.executorAction === 'none' ? 'strip' : config.executorAction, `${BOT_NAME}: tentou desarmar o bot de segurança`)];
+    why: WHY('protecao', 'executorAction'),
+    would: [PUNISH[config.executorAction === 'none' ? 'strip' : config.executorAction], 'Pegaria as permissões de volta'],
+    containment: async (back) => {
+      const actions = [await punishExecutor(guild, executorId, config.executorAction === 'none' ? 'strip' : config.executorAction, `${BOT_NAME}: tentou desarmar o bot de segurança`, back)];
       try {
         actions.push(await fix());
       } catch (e) {
@@ -935,6 +964,10 @@ async function applyQuarantine(member, by, { always = false } = {}) {
   for (const r of member.roles.cache?.values?.() || []) if (r.id !== guild.id) roles.set(r.id, r);
   const bad = [...roles.values()].filter((r) => r.permissions.bitfield & QUARANTINE_BITS);
   if (!bad.length && !always) return;
+  const why = WHY('protecao', always ? 'blockBotAdds' : 'quarantineBots');
+  if (observe.active(guild)) {
+    return onlyWatch(guild, { type: 'bot_quarantine', severity: 'medium', summary: `O bot **${member.user.tag}** (\`${member.id}\`) entrou${by ? `, convidado por <@${by}>, que não está na whitelist` : ''}.`, executorId: by || member.id, why }, bad.length ? ['Tiraria as permissões perigosas do bot até alguém decidir'] : []);
+  }
 
   const actions = [];
   const saved = [];
@@ -986,6 +1019,7 @@ async function applyQuarantine(member, by, { always = false } = {}) {
       summary: `O bot **${member.user.tag}** (\`${member.id}\`) ${what}.${by ? ` Convidado por <@${by}>, que não está na whitelist.` : ' Não deu para saber quem convidou.'}`,
       executorId: by || member.id,
       actions,
+      why,
     },
     {
       ping: true,
@@ -998,7 +1032,24 @@ async function applyQuarantine(member, by, { always = false } = {}) {
 }
 
 /** Botões do alerta (no canal de logs ou na DM do Owner). Devolve true se era daqui. */
+const undoIncident = (guild, id, by) => undo.run(guild, id, by, (g, who) => hostiles.delete(`${g.id}:${who}`));
+
+async function onUndo(interaction) {
+  const [, guildId, incidentId] = interaction.customId.split('|');
+  await interaction.deferReply(interaction.guildId ? { flags: MessageFlags.Ephemeral } : {});
+  const say = (content) => interaction.editReply({ content: truncate(content, 1900), allowedMentions: { parse: [] } });
+  const guild = client.guilds?.cache.get(guildId);
+  if (!guild || (interaction.guildId && interaction.guildId !== guildId)) { await say('Não encontrei este servidor.'); return true; }
+  if (!isExempt(guild, interaction.user.id)) { await say('Só o Owner do Servidor e quem está na whitelist podem desfazer.'); return true; }
+  try {
+    const { done, failed } = await undoIncident(guild, incidentId, interaction.user.id);
+    await say(`${failed.length ? 'Desfeito em parte. Clique de novo para tentar o resto.' : 'Desfeito.'}\n${ui.bullets([...done, ...failed.map((f) => `Não deu: ${f}`)])}\n-# Para não acontecer de novo com essa conta, coloque-a em Hub → Acesso → Whitelist.`);
+  } catch (e) { await say(errMsg(e)); }
+  return true;
+}
+
 async function onButton(interaction) {
+  if (interaction.customId?.startsWith('vundo|')) return onUndo(interaction);
   if (!interaction.customId?.startsWith('vbot|')) return false;
   const [, what, guildId, botId] = interaction.customId.split('|');
   await interaction.deferReply(interaction.guildId ? { flags: MessageFlags.Ephemeral } : {});
@@ -1080,7 +1131,15 @@ async function checkLinks(message, member) {
   }
   if (!type) return false;
 
+  const scam = type === 'scam_link';
+  const why = WHY('links', scam ? 'blockScamLinks' : 'blockInvites');
+  const about = `<@${message.author.id}> enviou ${scam ? 'um link de golpe' : 'um convite de outro servidor'} em <#${message.channelId}>: \`${found}\``;
+  if (observe.active(guild)) {
+    await onlyWatch(guild, { type, severity: scam ? 'medium' : 'low', summary: about, executorId: message.author.id, why }, ['Apagaria a mensagem', ...(scam && config.linkTimeoutMin > 0 ? [`Daria um castigo de ${config.linkTimeoutMin} min`] : [])]);
+    return false;
+  }
   const actions = [];
+  const back = [];
   await message
     .delete()
     .then(() => actions.push('Mensagem apagada'))
@@ -1090,7 +1149,7 @@ async function checkLinks(message, member) {
   if (isScam && config.linkTimeoutMin > 0 && member?.moderatable) {
     await member
       .timeout(config.linkTimeoutMin * 60_000, `${BOT_NAME}: link de golpe`)
-      .then(() => actions.push(`Castigo de ${config.linkTimeoutMin} min aplicado`))
+      .then(() => { actions.push(`Castigo de ${config.linkTimeoutMin} min aplicado`); back.push({ k: 'timeout', userId: message.author.id, until: Date.now() + config.linkTimeoutMin * 60_000 }); })
       .catch((e) => actions.push(`Falha ao aplicar castigo: ${errMsg(e)}`));
   }
 
@@ -1109,8 +1168,7 @@ async function checkLinks(message, member) {
     .then((out) => out && message.author.send(out))
     .catch(() => {});
 
-  const summary = `<@${message.author.id}> enviou ${isScam ? 'um link de golpe' : 'um convite de outro servidor'} em <#${message.channelId}>: \`${found}\``;
-  const data = { type, severity: isScam ? 'medium' : 'low', summary, executorId: message.author.id, actions };
+  const data = { type, severity: isScam ? 'medium' : 'low', summary: about, executorId: message.author.id, actions, why, undo: back };
   // Limita alertas para não inundar o canal de logs numa onda de golpes.
   if (hit(`linkalerts:${guild.id}`, 60_000).length > 5) addIncident(guild, data);
   else await report(guild, data);
@@ -1188,6 +1246,7 @@ async function onMessage(message) {
         triggerEmergency(guild, {
           type: 'spam_raid',
           summary: `${wave.length} mensagens de ${users} contas novas em 10 segundos.`,
+          why: WHY('entradas', 'minAccountAgeDays'),
         }).catch((e) => console.error('[raid de spam]', e));
       }
     }
@@ -1213,17 +1272,27 @@ async function onMessage(message) {
   const everyonePings = message.mentions.everyone ? hit(`everyone:${guild.id}:${who}`, 60_000).length : 0;
 
   let reason = null;
+  let key = 'spamMessages';
   if (recent >= config.spamMessages) reason = `${recent} mensagens em ${config.spamWindowSec}s`;
-  else if (dups >= config.spamDuplicates) reason = `${dups} mensagens idênticas`;
-  else if (mentions >= config.spamMentions) reason = `${mentions} menções numa única mensagem`;
-  else if (everyonePings >= 2) reason = `${everyonePings} menções a @everyone/@here em 1 minuto`;
+  else if (dups >= config.spamDuplicates) { key = 'spamDuplicates'; reason = `${dups} mensagens idênticas`; }
+  else if (mentions >= config.spamMentions) { key = 'spamMentions'; reason = `${mentions} menções numa única mensagem`; }
+  else if (everyonePings >= 2) { key = 'spamMentions'; reason = `${everyonePings} menções a @everyone/@here em 1 minuto`; }
   else if (hash && hash.length >= 5) {
     // Várias contas mandando o mesmo texto: típico de raid com contas automatizadas.
     const same = hit(`same:${guild.id}:${hash}`, 15_000, { who });
     const users = new Set(same.map((s) => s.who)).size;
+    if (users >= 4) key = 'spamDuplicates';
     if (users >= 4) reason = `mesma mensagem enviada por ${users} contas em 15s`;
   }
   if (!reason) return;
+  // limites fixos (@everyone repetido, mesma mensagem de várias contas) não têm número no Hub
+  const limited = ['spamMessages', 'spamDuplicates', 'spamMentions'].includes(key) && !/^mesma|@everyone/.test(reason);
+  const why = WHY('spam', key, limited ? `Limite: ${config[key]}${key === 'spamMessages' ? ` em ${config.spamWindowSec}s` : ''}.` : null);
+  if (observe.active(guild)) {
+    clearBucket(msgKey);
+    return onlyWatch(guild, { type: 'spam', severity: 'medium', summary: `${isWebhook ? `Webhook **${message.author.username}**` : `<@${authorId}>`} em <#${message.channelId}>: ${reason}.`, executorId: isWebhook ? null : authorId, why },
+      [`Apagaria ${msgs.length} mensagem(ns)`, ...(isWebhook ? ['Excluiria o webhook'] : message.author.bot ? ['Expulsaria o bot'] : config.spamTimeoutMin > 0 ? [`Daria um castigo de ${config.spamTimeoutMin} min`] : [])]);
+  }
 
   // Já tratado há pouco: só apaga.
   if (onCooldown(`spam:${guild.id}:${who}`, 10_000)) {
@@ -1231,13 +1300,14 @@ async function onMessage(message) {
     return;
   }
   clearBucket(msgKey);
-  await handleSpammer(message, msgs, reason, isWebhook);
+  await handleSpammer(message, msgs, reason, isWebhook, why);
 }
 
-async function handleSpammer(message, msgs, reason, isWebhook) {
+async function handleSpammer(message, msgs, reason, isWebhook, why) {
   const guild = message.guild;
   const { config } = getGuildState(guild.id);
   const actions = [];
+  const back = [];
 
   // Apaga as mensagens recentes da pessoa, canal por canal.
   const byChannel = new Map();
@@ -1268,6 +1338,7 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
         .timeout(config.spamTimeoutMin * 60_000, `${BOT_NAME}: spam (${reason})`)
         .then(() => {
           actions.push(`Castigo de ${config.spamTimeoutMin} min aplicado`);
+          back.push({ k: 'timeout', userId: message.author.id, until: Date.now() + config.spamTimeoutMin * 60_000 });
           const dm = ui
             .base('Aviso')
             .setTitle('Você recebeu um castigo temporário')
@@ -1298,19 +1369,21 @@ async function handleSpammer(message, msgs, reason, isWebhook) {
   const spammers = hit(`spammers:${guild.id}`, 30_000, { who: executorId || message.webhookId });
   const distinct = new Set(spammers.map((s) => s.who)).size;
   if (distinct >= config.raidSpamUsers) {
-    addIncident(guild, { type: 'spam', severity: 'medium', summary, executorId, actions });
+    addIncident(guild, { type: 'spam', severity: 'medium', summary, executorId, actions, why, undo: back });
     await triggerEmergency(guild, {
       type: 'spam_raid',
       summary: `${distinct} contas fazendo spam ao mesmo tempo (limite: ${config.raidSpamUsers}).`,
       details: [summary],
+      why: WHY('spam', 'raidSpamUsers'),
     });
     return;
   }
 
   // Limita alertas individuais para não inundar o canal de logs.
   const recentAlerts = hit(`spamalerts:${guild.id}`, 60_000).length;
-  if (recentAlerts > 5) addIncident(guild, { type: 'spam', severity: 'medium', summary, executorId, actions });
-  else await report(guild, { type: 'spam', severity: 'medium', summary, executorId, actions });
+  const data = { type: 'spam', severity: 'medium', summary, executorId, actions, why, undo: back };
+  if (recentAlerts > 5) addIncident(guild, data);
+  else await report(guild, data);
 }
 
-module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onMessageEdit, onChannelCreate, onSelfUpdate, onButton, triggerEmergency, findScamHost, isHostile, hasActiveHostiles, activeHostileIds };
+module.exports = { init, onMemberAdd, onAuditLogEntry, onMessage, onMessageEdit, onChannelCreate, onSelfUpdate, onButton, undoIncident, isExempt, triggerEmergency, findScamHost, isHostile, hasActiveHostiles, activeHostileIds };

@@ -110,6 +110,8 @@ async function tick() {
     }
 
     await sendLicenseNotices(guild).catch((e) => console.error('[assinatura]', e.message));
+    if (require('./observe').ended(guild) && licensing.isActive(guild)) await report(guild, { type: 'observe_end', severity: 'low', summary: 'O modo de observação terminou.', actions: ['Proteção completa ligada'] }).catch(() => {});
+    await require('./weekly').tick(guild).catch((e) => console.error('[resumo]', e.message));
 
     const { config } = state;
     if (!licensing.isActive(guild) || !config.backupIntervalHours || runningBackups.has(guild.id)) continue;

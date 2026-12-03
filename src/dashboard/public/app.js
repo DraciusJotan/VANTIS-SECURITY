@@ -938,6 +938,20 @@
     return svg;
   }
 
+  async function setObserve(days) {
+    if (days && !(await confirmBox({ title: `Só observar por ${days} dias?`, text: 'Enquanto durar, o VANTIS **não barra ataques**: só avisa o que teria feito. Depois a proteção completa liga sozinha.', ok: 'Só observar' }))) return;
+    try { await api('POST', `/api/guilds/${S.guildId}/observe`, { days }); toast(days ? 'Modo de observação ligado.' : 'Proteção completa ligada.'); await refresh(); }
+    catch (e) { toast(e.message, 'error'); }
+  }
+  /** Para quem ainda quer ver como o VANTIS decide, antes de deixar agir. */
+  function observeCard() {
+    const d = S.data;
+    if (d.observeUntil || !d.config.enabled || d.lockdown || !d.access.canToggle) return null;
+    return el('section', { class: 'preset-card' },
+      el('div', {}, el('h2', {}, 'Só observar'), el('p', {}, 'Está começando? Veja o que o VANTIS faria, sem ele agir. Ataques não são barrados nesse tempo.')),
+      el('div', { class: 'row-actions' }, [3, 7].map((n) => el('button', { class: 'btn ghost', type: 'button', onclick: () => setObserve(n) }, `Observar por ${n} dias`))));
+  }
+
   function viewOverview() {
     const d = S.data;
     const day = Date.now() - 86_400_000;
@@ -959,6 +973,12 @@
       line = 'O anti-raid está desligado e nada está sendo monitorado.';
       meta = 'Ligue de novo para voltar a proteger entradas, canais, cargos e mensagens.';
       actions = [el('button', { class: 'btn hero-cta', type: 'button', onclick: () => saveConfig({ enabled: true }) }, 'Ligar proteção')];
+    } else if (d.observeUntil) {
+      state = 'state-paused';
+      word = 'Observando';
+      line = 'O VANTIS só avisa o que teria feito. Ataques não são barrados.';
+      meta = `A proteção completa liga sozinha em ${fmtDate(d.observeUntil)}.`;
+      actions = [el('button', { class: 'btn hero-cta', type: 'button', onclick: () => setObserve(0) }, 'Ligar a proteção completa agora')];
     } else {
       state = 'state-ok';
       word = 'Protegido';
@@ -989,7 +1009,7 @@
     const signal = scoreCard(d);
 
     const recent = d.incidents.slice(0, 3);
-    return [hero, stats, setupCard(), activityCard(d.activity || []), el('div', { class: 'section' }, signal),
+    return [hero, stats, setupCard(), observeCard(), activityCard(d.activity || []), el('div', { class: 'section' }, signal),
       el('div', { class: 'section' },
         el('div', { class: 'section-head' },
           el('div', {}, el('h2', {}, 'Últimos incidentes'), el('p', {}, 'O que o bot detectou e fez mais recentemente.')),
@@ -1781,10 +1801,11 @@
     const cfg = JSON.parse(JSON.stringify(feat.cfg));
     const save = el('button', { class: 'btn', type: 'button', disabled: true, onclick: async () => { const r = await featCall('PUT', `${feat.id}/cfg`, cfg, 'Opções salvas. Já estão valendo.'); if (r) redraw(); } }, 'Salvar opções');
     const sw = feat.always ? null : el('label', { class: 'toggle big', title: feat.on ? 'Desligar' : 'Ligar' }, el('input', { type: 'checkbox', checked: feat.on, 'aria-label': `${feat.name}: ${feat.on ? 'ligada' : 'desligada'}`, onchange: async (e) => {
-      const on = e.target.checked; e.target.disabled = true;
+      const t = e.target; const on = t.checked; t.disabled = true;
+      if (on && !(await clashOk(feat.id, feat.name))) { t.checked = false; t.disabled = false; return; }
       const unsaved = on && !save.disabled ? await featCall('PUT', `${feat.id}/cfg`, cfg) : true; // liga já com o que está escrito
       const r = unsaved && (await featCall('PUT', `${feat.id}/on`, { on }, `${feat.name}: ${on ? 'ligado' : 'desligado'}.`));
-      if (!r) { e.target.checked = !on; e.target.disabled = false; return; }
+      if (!r) { t.checked = !on; t.disabled = false; return; }
       renderModGuild();
     } }), el('span', {}));
     const L = feat.list;
@@ -1803,6 +1824,7 @@
     return [
       el('div', { class: 'feat-head' }, pageHead(feat.name, feat.desc), sw),
       feat.help ? el('p', { class: 'form-msg info' }, feat.help) : null,
+      clashOf(feat.id).length ? el('p', { class: 'form-msg info' }, `${clashOf(feat.id).join(', ')} também costuma fazer isso. Se já faz aqui, use só um dos dois.`) : null,
       S.data.mod.enabled ? null : el('p', { class: 'form-msg info' }, 'A moderação está pausada: nada funciona até você ligar em Todos os módulos.'),
       feat.commands.length ? el('p', { class: 'hint' }, 'Comandos: ', feat.commands.map((c) => [el('code', {}, `/${c}`), ' '])) : null,
       feat.fields.length ? el('section', { class: 'feat-opts' }, el('h2', {}, 'Opções'), featForm(feat.fields, cfg, () => { save.disabled = false; }), el('div', { class: 'row-actions' }, save, feat.actions.map((a) => el('button', { class: `btn small${a.danger ? ' danger' : ' ghost'}`, type: 'button', onclick: async () => { if (a.confirm && !(await confirmBox({ title: `${a.label}?`, text: a.confirm, ok: a.label }))) return; if (await featCall('POST', `${feat.id}/action/${a.id}`, {})) redraw(); } }, a.label)))) : null,
@@ -1882,9 +1904,15 @@
     ];
   }
 
+  /** Outro bot do servidor costuma fazer o mesmo: pergunta antes de ligar. */
+  const clashOf = (key) => S.data.conflicts?.[key] || [];
+  async function clashOk(key, name) {
+    const bots = clashOf(key);
+    return !bots.length || confirmBox({ title: `Ligar ${name}?`, text: `${bots.join(', ')} também costuma fazer isso. Se já faz aqui, vai sair **tudo em dobro**. Desligue lá antes.`, ok: 'Ligar assim mesmo', danger: false });
+  }
   function featTile(m, done) {
     return el('article', { class: `module${m.on ? ' live' : ''}` },
-      el('div', { class: 'module-head' }, el('span', { class: 'module-ico' }, icon(m.icon)), m.always ? null : el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: m.on, 'aria-label': `${m.name}: ${m.on ? 'ligada' : 'desligada'}`, onchange: async (e) => { const on = e.target.checked; const r = await featCall('PUT', `${m.id}/on`, { on }, `${m.name}: ${on ? 'ligado' : 'desligado'}.`); if (!r) { e.target.checked = !on; if (on) location.hash = `#/g/${S.guildId}/m/${m.id}`; } else { m.on = on; done(); } } }), el('span', {}))),
+      el('div', { class: 'module-head' }, el('span', { class: 'module-ico' }, icon(m.icon)), m.always ? null : el('label', { class: 'toggle' }, el('input', { type: 'checkbox', checked: m.on, 'aria-label': `${m.name}: ${m.on ? 'ligada' : 'desligada'}`, onchange: async (e) => { const t = e.target; const on = t.checked; if (on && !(await clashOk(m.id, m.name))) { t.checked = false; return; } const r = await featCall('PUT', `${m.id}/on`, { on }, `${m.name}: ${on ? 'ligado' : 'desligado'}.`); if (!r) { t.checked = !on; if (on) location.hash = `#/g/${S.guildId}/m/${m.id}`; } else { m.on = on; done(); } } }), el('span', {}))),
       el('h3', {}, m.name), el('p', {}, m.desc), el('div', { class: 'module-foot' }, el('span', { class: 'module-state' }, m.always ? 'Sempre ativo' : m.on ? 'Ligado' : 'Desligado', m.n ? ` · ${m.n}` : ''), el('a', { href: `#/g/${S.guildId}/m/${m.id}` }, 'Ajustar')));
   }
 
@@ -2199,6 +2227,7 @@
   }
 
   async function toggleModModule(m, on, ctl) {
+    if (on && !(await clashOk(m.key, m.name))) { if (ctl) ctl.checked = false; return; }
     if (ctl) ctl.disabled = true;
     try {
       const r = await api('PATCH', `/api/guilds/${S.guildId}/mod`, { [m.key]: on });
@@ -2322,7 +2351,7 @@
     { area: 'Contra nuke', items: [
       { name: 'Limites por pessoa', desc: 'Pune quem apaga ou cria canais, cargos e permissões em massa.', icon: 'sliders', go: 'protecao' },
       { key: 'quarantineBots', name: 'Quarentena de bots', desc: 'Tira as permissões perigosas de bots que entram com Administrador.', icon: 'bot', go: 'protecao' },
-      { key: 'blockBotAdds', name: 'Bots não autorizados', desc: 'Expulsa na hora bots adicionados por quem está fora da whitelist.', icon: 'bot', go: 'protecao' },
+      { key: 'blockBotAdds', name: 'Bots não autorizados', desc: 'Segura as permissões do bot e pergunta se é para liberar ou expulsar.', icon: 'bot', go: 'protecao' },
       { key: 'revertDangerousPerms', name: 'Permissões perigosas', desc: 'Desfaz Administrador e permissões críticas dadas por quem está fora da whitelist.', icon: 'key', go: 'protecao' },
       { key: 'undoCreations', name: 'Limpeza do ataque', desc: 'Apaga os canais e cargos criados por quem passou do limite.', icon: 'undo', go: 'protecao' },
       { key: 'protectServerSettings', name: 'Configurações do servidor', desc: 'Desfaz mudanças de nome, ícone, banner e verificação feitas por quem está fora da whitelist.', icon: 'gear', go: 'protecao' },
@@ -3592,17 +3621,31 @@
   }
 
   // ---------------------------------------------------------------- incidentes
+  async function undoIncident(i, b) {
+    if (!(await confirmBox({ title: 'Foi engano?', text: 'O VANTIS devolve o que dá: cargos, permissões, castigos, banimentos e o bloqueio. **Mensagens apagadas, canais apagados e expulsões não voltam por aqui.**', ok: 'Desfazer' }))) return;
+    b.disabled = true;
+    try {
+      const r = await api('POST', `/api/guilds/${S.guildId}/undo`, { id: i.id });
+      for (const f of r.failed) toast(f, 'error');
+      if (r.done.length) toast(r.done.join('. ') + '.');
+      await refresh();
+    } catch (e) { toast(e.message, 'error'); b.disabled = false; }
+  }
   function incidentItem(i) {
     return el('details', { class: `inc ${i.severity}` },
       el('summary', {},
-        el('div', { class: 'inc-title' }, i.label, el('span', { class: `sig ${i.severity}` }, SEV[i.severity] || i.severity)),
+        el('div', { class: 'inc-title' }, i.label, el('span', { class: `sig ${i.severity}` }, SEV[i.severity] || i.severity), i.observed ? el('span', { class: 'sig idle' }, 'Só observado') : null, i.undoneAt ? el('span', { class: 'sig idle' }, 'Desfeito') : null),
         el('div', { class: 'inc-when', title: fmtDate(i.at) }, ago(i.at)),
         el('div', { class: 'inc-sum' }, rich(i.summary))),
       el('div', { class: 'inc-body' },
         i.meaning ? el('div', { class: 'recs' }, el('h4', {}, 'O que isso significa'), el('div', { class: 'muted' }, i.meaning)) : null,
         i.executor ? el('div', {}, el('h4', {}, 'Responsável'), el('div', {}, i.executor)) : null,
         i.details.length ? el('div', {}, el('h4', {}, 'O que foi detectado'), el('ul', {}, i.details.map((x) => el('li', {}, rich(x))))) : null,
-        i.actions.length ? el('div', {}, el('h4', {}, 'O que o bot fez'), el('ul', {}, i.actions.map((x) => el('li', {}, rich(x))))) : null,
+        i.actions.length ? el('div', {}, el('h4', {}, i.observed ? 'O que o bot faria' : 'O que o bot fez'), el('ul', {}, i.actions.map((x) => el('li', {}, rich(x))))) : null,
+        i.why ? el('div', {}, el('h4', {}, i.observed ? 'Por que avisou' : 'Por que agiu'), el('div', { class: 'muted' }, i.why)) : null,
+        i.go || (i.canUndo && S.data.canUndo) ? el('div', { class: 'row-actions' },
+          i.canUndo && S.data.canUndo ? el('button', { class: 'btn small', type: 'button', onclick: (e) => undoIncident(i, e.currentTarget) }, 'Foi engano: desfazer') : null,
+          i.go ? el('a', { class: 'btn ghost small', href: `#/g/${S.guildId}/${i.go}` }, 'Mudar este ajuste') : null) : null,
         el('div', { class: 'inc-foot' }, `${fmtDate(i.at)} · incidente ${i.id}`)));
   }
 
@@ -3648,7 +3691,8 @@
       return openModGuild(mm[1], mm[2] || 'overview');
     }
     S.modDirty = {};
-    const m = location.hash.match(/^#\/g\/(\d+)(?:\/(\w+))?/);
+    const m = location.hash.match(/^#\/g\/(\d+)(?:\/(\w+))?(?:\/(\w+))?/);
+    if (m?.[3] && m[2] !== 'm') S.flashKey = m[3]; // link do alerta: abre direto no ajuste
     // quem tem só acesso ao Mod não entra na área do Security
     if (m && canSeeMod() && (S.me.guilds || []).some((g) => g.id === m[1] && g.modOnly)) { location.replace(`#/g/${m[1]}/m/functions`); return; }
     if (m && S.product === 'mod') { S.product = 'security'; localStorage.setItem('vs_product', 'security'); }

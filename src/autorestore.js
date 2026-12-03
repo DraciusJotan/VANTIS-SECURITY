@@ -128,5 +128,7 @@ function done(guild) {
 }
 
 const pending = (guildId) => timers.has(guildId);
+/** Tira da fila (o alerta foi engano). Devolve true se havia uma. */
+function cancel(guild) { const had = pending(guild.id); done(guild); return had; }
 
-module.exports = { init, schedule, pending };
+module.exports = { init, schedule, pending, cancel };

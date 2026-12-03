@@ -10,6 +10,7 @@ const DEFAULT_CONFIG = {
   logChannelId: null,
   alertRoleId: null,
   trustedUserIds: [],
+  weeklySummary: true, // resumo semanal no canal de alertas
   whitelistVerified: true, // bots verificados pelo Discord entram sozinhos na whitelist
   whitelistRemoved: [], // bots verificados que o Owner tirou à mão: não voltam sozinhos
   autoLockdown: true,
@@ -93,6 +94,7 @@ const CONFIG_SPEC = {
       { opt: 'lockdown_automatico', key: 'autoLockdown', type: 'bool', label: 'Emergência automática ao detectar ataque', help: 'Ao detectar um ataque, o bot bloqueia o servidor sozinho, sem esperar um admin.' },
       { opt: 'desbloqueio_auto_min', key: 'autoUnlockMin', dependsOn: { key: 'autoLockdown' }, type: 'int', min: 0, max: 10080, label: 'Desbloqueio automático (min, 0 = manual)', help: 'Depois de quantos minutos o bloqueio automático é desfeito. 0 = só um admin desbloqueia.' },
       { opt: 'bloquear_entradas', key: 'blockJoinsInLockdown', type: 'bool', label: 'Impedir entradas durante o bloqueio', help: 'Durante o bloqueio, pausa os convites e expulsa quem conseguir entrar.' },
+      { opt: 'resumo_semanal', key: 'weeklySummary', type: 'bool', label: 'Resumo semanal', help: 'Uma vez por semana, conta no canal de alertas o que o VANTIS detectou. Precisa do canal de alertas.' },
       { opt: 'elevar_verificacao', key: 'raiseVerification', type: 'bool', label: 'Elevar nível de verificação no bloqueio', help: 'Durante o bloqueio, exige o nível máximo de verificação (telefone verificado).' },
     ],
   },
@@ -126,7 +128,7 @@ const CONFIG_SPEC = {
       { opt: 'desfazer_criacoes', key: 'undoCreations', type: 'bool', label: 'Apagar canais/cargos criados pelo atacante', help: 'Apaga automaticamente os canais e cargos criados por quem passou do limite.' },
       { opt: 'reverter_permissoes', key: 'revertDangerousPerms', type: 'bool', label: 'Reverter permissões perigosas concedidas', help: 'Desfaz na hora quando alguém fora da whitelist concede Administrador ou permissões críticas.' },
       { opt: 'quarentena_bots', key: 'quarantineBots', type: 'bool', label: 'Quarentena de bots novos', help: 'Bot convidado pelo Owner ou por alguém da whitelist entra normalmente. Qualquer outro tem as permissões perigosas retiradas até alguém clicar em Liberar ou Expulsar no alerta.' },
-      { opt: 'bloquear_bots', key: 'blockBotAdds', type: 'bool', label: 'Expulsar bots adicionados por quem está fora da whitelist', help: 'Se alguém fora da whitelist adicionar um bot, ele é expulso na hora. Bot verificado pelo Discord só vai para a quarentena, se ela estiver ligada.' },
+      { opt: 'bloquear_bots', key: 'blockBotAdds', type: 'bool', label: 'Segurar bots adicionados por quem está fora da whitelist', help: 'O bot fica sem as permissões perigosas e o alerta pergunta: liberar ou expulsar. Se não der para tirar as permissões, ele é expulso. Bot verificado pelo Discord só vai para a quarentena, se ela estiver ligada.' },
       { opt: 'renomeacoes', key: 'renameLimit', type: 'int', min: 1, max: 50, label: 'Renomeações de canal/cargo', help: 'Quantos canais/cargos uma pessoa pode renomear dentro da janela. Raids costumam renomear tudo com o nome do grupo.' },
       { opt: 'proteger_servidor', key: 'protectServerSettings', type: 'bool', label: 'Proteger nome, ícone e configurações do servidor', help: 'Se alguém fora da whitelist mudar nome, ícone, banner, verificação ou outras configurações do servidor, o bot desfaz na hora.' },
       { opt: 'criacao_webhooks', key: 'webhookCreateLimit', type: 'int', min: 1, max: 50, label: 'Criações de webhook', help: 'Quantos webhooks uma pessoa pode criar dentro da janela. Webhooks em massa são usados para spam.' },

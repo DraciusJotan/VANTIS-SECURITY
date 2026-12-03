@@ -5,6 +5,8 @@ const { ChannelType, PermissionFlagsBits: P } = require('discord.js');
 const storage = require('./storage');
 const licensing = require('./licensing');
 const modConfig = require('./mod/config');
+const sizes = require('./sizes');
+const { ALL_SPECS } = require('./actions');
 const { errMsg, BOT_NAME } = require('./util');
 
 const alive = (guild, id) => Boolean(id && guild.channels.cache.has(id));
@@ -29,6 +31,8 @@ function plan(guild) {
     const old = existingLog(guild);
     steps.push({ id: 'log', text: old ? `Usar #${old.name} para os alertas e registros` : 'Criar o canal privado #vantis-logs (só quem tem Administrador vê)' });
   }
+  const fit = sec ? sizes.suggest(guild, config) : {};
+  if (Object.keys(fit).length) steps.push({ id: 'size', text: `Ajustar os limites a ${guild.memberCount.toLocaleString('pt-BR')} membros (${Object.entries(fit).map(([k, v]) => `${ALL_SPECS.find((s) => s.key === k).label}: ${config[k]} → ${v}`).join('; ')})` });
   if (modOn && (needLog || alive(guild, mod.logChannelId)) && !mod.logMessages && !mod.logMembers) steps.push({ id: 'logs', text: 'Registrar mensagens apagadas, entradas e saídas' });
   if (modOn && (!mod.automodEnabled || !mod.smartEnabled)) steps.push({ id: 'smart', text: 'Ligar o automod inteligente' });
   if (modOn && !mod.dmOnAction) steps.push({ id: 'dm', text: 'Avisar por DM quem for punido' });
@@ -36,7 +40,7 @@ function plan(guild) {
   return steps;
 }
 
-async function run(guild) {
+async function run(guild, byId = null) {
   const steps = new Set(plan(guild).map((s) => s.id));
   const state = storage.getGuildState(guild.id);
   const done = [];
@@ -52,6 +56,10 @@ async function run(guild) {
       if (licensing.isActive(guild) && !alive(guild, state.config.logChannelId)) state.config.logChannelId = channel.id;
       done.push(`Alertas e registros em #${channel.name}`);
     } catch (e) { failed.push(`Canal de logs: ${errMsg(e)}`); }
+  }
+  if (steps.has('size')) {
+    const { errors } = require('./actions').applyConfig(guild, sizes.suggest(guild, state.config), byId);
+    if (errors.length) failed.push(...errors); else done.push('Limites ajustados ao tamanho do servidor');
   }
   if (modOn) {
     const mod = modConfig.getMod(state);

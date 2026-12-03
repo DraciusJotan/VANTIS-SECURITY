@@ -1603,3 +1603,5 @@ html { color-scheme: dark; }
 .wl-auto { margin: 0 0 18px; }
 .wl-auto small { display: block; }
 .wl-tag.auto { border-color: rgba(64, 196, 128, .4); color: #8fe0b4; }
+
+.preset-card > .row-actions, .inc-body .row-actions { display: flex; flex-wrap: wrap; gap: 10px; }

@@ -1,8 +1,10 @@
 'use strict';
 
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { getGuildState, saveGuildState, listBackups } = require('./storage');
 const { COLORS, incidentId, truncate, ts } = require('./util');
 const ui = require('./ui');
+const { CONFIG_SPEC } = require('./config');
 
 /**
  * Texto de cada tipo de incidente: título, explicação em linguagem simples e o que fazer em seguida.
@@ -88,6 +90,18 @@ const INCIDENT_INFO = {
     label: 'Bot novo em quarentena',
     meaning: 'Um bot que não foi convidado por alguém de confiança entrou no servidor. Bots de raid entram assim, então o VANTIS segura as permissões perigosas até alguém decidir.',
     next: ['Se você conhece o bot, clique em **Liberar o bot**: as permissões voltam sozinhas', 'Se não conhece, clique em **Expulsar o bot**'],
+  },
+  undone: {
+    emoji: '',
+    label: 'Engano desfeito',
+    meaning: 'O Owner ou alguém da whitelist disse que um alerta foi engano, e o VANTIS devolveu o que dava.',
+    next: [],
+  },
+  observe_end: {
+    emoji: '',
+    label: 'Modo de observação encerrado',
+    meaning: 'A partir de agora o VANTIS age de verdade quando detecta um ataque.',
+    next: [],
   },
   bot_allowed: {
     emoji: '',
@@ -232,10 +246,31 @@ function addIncident(guild, data) {
     executorId: data.executorId || null,
     details: (data.details || []).map((d) => truncate(d, 300)).slice(0, 20),
     actions: (data.actions || []).map((a) => truncate(a, 300)).slice(0, 20),
+    ...(data.why ? { why: data.why } : {}),
+    ...(data.undo?.length ? { undo: data.undo } : {}),
+    ...(data.observed ? { observed: true } : {}),
   };
   state.incidents.unshift(incident);
   saveGuildState(guild.id);
   return incident;
+}
+
+/** "Por que agiu", em uma frase: o texto do alerta e o ajuste do Hub que decidiu. */
+function whyText(incident, config) {
+  const spec = incident.why && CONFIG_SPEC[incident.why.section]?.options.find((o) => o.key === incident.why.key);
+  if (!spec) return null;
+  const v = config?.[spec.key];
+  const now = spec.type === 'int' ? `: agora em ${v}` : spec.type === 'choice' ? `: ${spec.choices.find((c) => c.value === v)?.name || v}` : '';
+  return `${incident.why.text ? `${incident.why.text} ` : ''}Ajuste do Hub: ${CONFIG_SPEC[incident.why.section].title} → ${spec.label}${now}.`;
+}
+
+/** Botões do alerta: desfazer e abrir o ajuste no Hub. */
+function buttons(guild, incident) {
+  const row = [];
+  if (incident.undo?.length) row.push(new ButtonBuilder().setCustomId(`vundo|${guild.id}|${incident.id}`).setLabel('Foi engano: desfazer').setStyle(ButtonStyle.Secondary));
+  const hub = require('./commands').dashboardUrl?.();
+  if (incident.why && /^https?:\/\//.test(hub || '')) row.push(new ButtonBuilder().setLabel('Mudar este ajuste').setStyle(ButtonStyle.Link).setURL(`${hub.replace(/\/+$/, '')}/#/g/${guild.id}/${incident.why.section}/${incident.why.key}`));
+  return row.length ? [new ActionRowBuilder().addComponents(row)] : [];
 }
 
 function incidentEmbed(incident, guildId) {
@@ -246,8 +281,8 @@ function incidentEmbed(incident, guildId) {
 
   const embed = ui
     .raid(`Alerta de segurança  ·  ${sev.label}`)
-    .setTitle(meta.label)
-    .setDescription(truncate(`${incident.summary}${meta.meaning ? `\n-# ${meta.meaning}` : ''}`, 4096))
+    .setTitle(incident.observed ? `Observação: ${meta.label}` : meta.label)
+    .setDescription(truncate(`${incident.summary}${meta.meaning && !incident.observed ? `\n-# ${meta.meaning}` : ''}`, 4096))
     .addFields(...ui.row(
       ui.field('Gravidade', `\`${SEVERITY_BAR[incident.severity] || '■■□□'}\`  ${sev.label}`),
       ui.field('Quando', `${ts(incident.at, 'T')}\n-# ${ts(incident.at, 'R')}`),
@@ -257,13 +292,15 @@ function incidentEmbed(incident, guildId) {
   ui.footer(embed, `Incidente ${incident.id}  ·  /security logs incidente:${incident.id}`, ui.RAID);
 
   if (incident.details.length) embed.addFields(ui.field('O que foi detectado', ui.bullets(incident.details)));
-  if (incident.actions.length) embed.addFields(ui.field('O que o bot fez', ui.actionLines(incident.actions)));
+  if (incident.actions.length) embed.addFields(incident.observed ? ui.field('O que o bot faria', `${ui.bullets(incident.actions)}\n-# Modo de observação ligado: nada foi feito.`) : ui.field('O que o bot fez', ui.actionLines(incident.actions)));
+  const why = guildId && whyText(incident, getGuildState(guildId).config);
+  if (why) embed.addFields(ui.field(incident.observed ? 'Por que avisou' : 'Por que agiu', why));
 
   const next = meta.next
     .filter((n) => latest || !n.includes('{backup}'))
     .map((n) => n.replace('{backup}', latest || ''))
     .map((n) => n.replace(/Painel → /g, 'Hub → '));
-  if (next.length) embed.addFields(ui.field('Próximos passos', ui.steps(next)));
+  if (next.length && !incident.observed) embed.addFields(ui.field('Próximos passos', ui.steps(next)));
   return embed;
 }
 
@@ -273,6 +310,7 @@ function incidentEmbed(incident, guildId) {
  */
 async function alert(guild, incident, { ping = false, dmOwner = false, components = [] } = {}) {
   const { config } = getGuildState(guild.id);
+  components = [...components, ...buttons(guild, incident)];
   const embed = incidentEmbed(incident, guild.id);
   let sent = false;
 
@@ -314,4 +352,4 @@ async function report(guild, data, opts) {
   return incident;
 }
 
-module.exports = { addIncident, alert, report, incidentEmbed, INCIDENT_INFO, INCIDENT_LABELS, SEVERITY, SEVERITY_LABEL, SEVERITY_BAR };
+module.exports = { addIncident, alert, report, incidentEmbed, whyText, INCIDENT_INFO, INCIDENT_LABELS, SEVERITY, SEVERITY_LABEL, SEVERITY_BAR };

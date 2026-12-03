@@ -30,7 +30,7 @@ function score(guild) {
     { id: 'everyone', points: 4, ok: !(everyone & DANGEROUS), label: '@everyone sem permissões perigosas', why: 'Qualquer membro poderia causar estrago. Ajuste no Discord, em Cargos.' },
     { id: 'perms', points: 3, ok: Boolean(c.revertDangerousPerms), label: 'Desfazer permissões perigosas', why: 'Impede que alguém dê Administrador a um invasor.', set: { revertDangerousPerms: true }, go: 'protecao' },
     { id: 'quarantine', points: 2, ok: Boolean(c.quarantineBots), label: 'Quarentena de bots novos', why: 'Bots de ataque já entram com Administrador.', set: { quarantineBots: true }, go: 'protecao' },
-    { id: 'botadd', points: 2, ok: Boolean(c.blockBotAdds), label: 'Expulsar bots não autorizados', why: 'Só pessoas confiáveis devem adicionar bots.', set: { blockBotAdds: true }, go: 'protecao' },
+    { id: 'botadd', points: 2, ok: Boolean(c.blockBotAdds), label: 'Segurar bots não autorizados', why: 'Só pessoas confiáveis devem adicionar bots.', set: { blockBotAdds: true }, go: 'protecao' },
     { id: 'settings', points: 2, ok: Boolean(c.protectServerSettings), label: 'Proteger nome e ícone', why: 'Desfaz mudanças feitas por quem não é confiável.', set: { protectServerSettings: true }, go: 'protecao' },
     { id: 'scam', points: 2, ok: Boolean(c.blockScamLinks), label: 'Bloquear links de golpe', why: 'Protege os membros de roubo de conta.', set: { blockScamLinks: true }, go: 'links' },
   ];

@@ -232,6 +232,10 @@ const on = async (id, cfg = {}) => { await K.setCfg(g, id, cfg, me); await K.set
   if (process.env.DEMO) {
     const d = K.data(g, 'estatisticas'); for (let n = 1; n < 40; n++) d.days[new Date(Date.now() - n * DAY).toISOString().slice(0, 10)] = { msgs: 50 + ((n * 37) % 90), joins: n % 7, leaves: n % 4, members: 300 - n, chat: 10 + (n % 9), cmds: { ban: n % 3 }, ch: { [geral.id]: 40 }, voice: n % 5 };
     for (const id of ['tickets', 'forms', 'cargos']) await K.setOn(g, id, true, me).catch(() => {});
+    g.memberCount = 6000; mkMember(mkUser({ username: 'Ticket Tool', bot: true })); mkMember(mkUser({ username: 'MEE6', bot: true }));
+    const I = src('incidents'); const vil = mkMember(mkUser({ username: 'moderador' }), 0n);
+    I.addIncident(g, { type: 'spam', severity: 'medium', observed: true, summary: `<@${vil.id}>: 7 mensagens em 5s.`, executorId: vil.id, actions: ['Apagaria 7 mensagem(ns)'], why: { section: 'spam', key: 'spamMessages', text: 'Limite: 7 em 5s.' } });
+    I.addIncident(g, { type: 'channel_delete', severity: 'critical', summary: `<@${vil.id}> fez 4 exclusões de canal/categoria em 30s (limite: 3).`, executorId: vil.id, actions: ['Removidos 1 cargos do responsável'], why: { section: 'protecao', key: 'channelDeleteLimit' }, undo: [{ k: 'roles', userId: vil.id, roleIds: [vip.id] }] });
     const l = await realFetch(`${BASE}/login`, { redirect: 'manual' }); console.log('STATE', new URL(l.headers.get('location')).searchParams.get('state')); return;
   }
   const api = async (sid, method, u, body) => { const x = await realFetch(`${BASE}/api/guilds/${g.id}/${u}`, { method, headers: { cookie: `vs_session=${sid}`, 'x-requested-with': 'vantis-dashboard', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: x.status, body: await x.json() }; };
